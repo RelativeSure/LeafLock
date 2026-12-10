@@ -34,9 +34,8 @@ fi
 
 # Check common component directories
 check_dir() {
-  local dir="$1"
+  dir="$1"
   if [ -d "src/$dir" ]; then
-    local DOCS_IN_DIR
     DOCS_IN_DIR=$(find "src/$dir" -name "*.md" -type f 2>/dev/null || true)
     if [ -n "$DOCS_IN_DIR" ]; then
       if [ "$VIOLATIONS" -eq 0 ]; then
@@ -45,10 +44,14 @@ check_dir() {
         echo ""
       fi
       echo "   In src/$dir/:"
+      # A heredoc (POSIX, works under sh/dash) keeps the loop in this shell so
+      # VIOLATIONS survives; a pipeline would run it in a subshell.
       while read -r file; do
         echo "     - ${file#"src/$dir/"}"
         VIOLATIONS=$((VIOLATIONS + 1))
-      done <<< "$DOCS_IN_DIR"
+      done <<DOCS
+$DOCS_IN_DIR
+DOCS
     fi
   fi
 }
