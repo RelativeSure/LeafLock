@@ -1,4 +1,5 @@
-{{- if .Values.backend.autoscaling.enabled }}
+{{- if and .Values.backend.enabled .Values.backend.autoscaling.enabled }}
+---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -33,8 +34,8 @@ spec:
           averageUtilization: {{ .Values.backend.autoscaling.targetMemoryUtilizationPercentage }}
     {{- end }}
 {{- end }}
+{{- if and .Values.frontend.enabled .Values.frontend.autoscaling.enabled }}
 ---
-{{- if .Values.frontend.autoscaling.enabled }}
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:

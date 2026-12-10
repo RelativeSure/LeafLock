@@ -79,7 +79,7 @@ spec:
               app.kubernetes.io/instance: {{ .Release.Name }}
       ports:
         - protocol: TCP
-          port: {{ .Values.postgresql.primary.service.ports.postgresql | default 5432 }}
+          port: {{ include "leaflock.postgresql.port" . }}
     {{- end }}
     {{- if .Values.redis.enabled }}
     # Allow connection to Redis
@@ -90,9 +90,10 @@ spec:
               app.kubernetes.io/instance: {{ .Release.Name }}
       ports:
         - protocol: TCP
-          port: {{ .Values.redis.master.service.ports.redis | default 6379 }}
+          port: {{ include "leaflock.redis.port" . }}
     {{- end }}
     {{- end }}
+{{- if .Values.frontend.enabled }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -154,6 +155,7 @@ spec:
         - protocol: TCP
           port: {{ .Values.backend.containerPort }}
     {{- end }}
+{{- end }}
 ---
 {{- if .Values.postgresql.enabled }}
 apiVersion: networking.k8s.io/v1
@@ -181,7 +183,7 @@ spec:
               {{- include "leaflock.backend.selectorLabels" . | nindent 14 }}
       ports:
         - protocol: TCP
-          port: {{ .Values.postgresql.primary.service.ports.postgresql | default 5432 }}
+          port: {{ include "leaflock.postgresql.port" . }}
 {{- end }}
 ---
 {{- if .Values.redis.enabled }}
@@ -210,6 +212,6 @@ spec:
               {{- include "leaflock.backend.selectorLabels" . | nindent 14 }}
       ports:
         - protocol: TCP
-          port: {{ .Values.redis.master.service.ports.redis | default 6379 }}
+          port: {{ include "leaflock.redis.port" . }}
 {{- end }}
 {{- end }}

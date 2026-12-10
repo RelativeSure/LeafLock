@@ -1,4 +1,5 @@
-{{- if .Values.backend.podDisruptionBudget.enabled }}
+{{- if and .Values.backend.enabled .Values.backend.podDisruptionBudget.enabled }}
+---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -19,8 +20,8 @@ spec:
     matchLabels:
       {{- include "leaflock.backend.selectorLabels" . | nindent 6 }}
 {{- end }}
+{{- if and .Values.frontend.enabled .Values.frontend.podDisruptionBudget.enabled }}
 ---
-{{- if .Values.frontend.podDisruptionBudget.enabled }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:

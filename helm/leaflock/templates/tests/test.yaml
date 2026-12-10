@@ -20,14 +20,15 @@ spec:
         - sh
         - -c
         - |
-          echo "Testing backend health endpoint..."
-          curl -f http://{{ include "leaflock.backend.serviceName" . }}:{{ .Values.backend.service.port }}/api/v1/health || exit 1
-          echo "Backend health check passed!"
+          echo "Testing backend liveness endpoint..."
+          curl -fsS http://{{ include "leaflock.backend.serviceName" . }}:{{ .Values.backend.service.port }}/api/v1/health/live || exit 1
+          echo "Backend liveness check passed!"
 
           echo "Testing backend readiness endpoint..."
-          curl -f http://{{ include "leaflock.backend.serviceName" . }}:{{ .Values.backend.service.port }}/api/v1/ready || exit 1
+          curl -fsS http://{{ include "leaflock.backend.serviceName" . }}:{{ .Values.backend.service.port }}/api/v1/health/ready || exit 1
           echo "Backend readiness check passed!"
 
+    {{- if .Values.frontend.enabled }}
     - name: frontend-test
       image: {{ include "leaflock.tests.image" . }}
       command:
@@ -35,14 +36,15 @@ spec:
         - -c
         - |
           echo "Testing frontend availability..."
-          curl -f http://{{ include "leaflock.frontend.serviceName" . }}:{{ .Values.frontend.service.port }}/ || exit 1
+          curl -fsS -o /dev/null http://{{ include "leaflock.frontend.serviceName" . }}:{{ .Values.frontend.service.port }}/ || exit 1
           echo "Frontend availability test passed!"
 
           echo "Testing frontend can reach backend through proxy..."
-          curl -f http://{{ include "leaflock.frontend.serviceName" . }}:{{ .Values.frontend.service.port }}/api/v1/health || exit 1
+          curl -fsS http://{{ include "leaflock.frontend.serviceName" . }}:{{ .Values.frontend.service.port }}/api/v1/health/live || exit 1
           echo "Frontend to backend proxy test passed!"
 
           echo "All tests completed successfully!"
+    {{- end }}
 {{- end }}
 
 {{/*

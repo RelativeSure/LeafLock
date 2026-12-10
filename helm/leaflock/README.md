@@ -64,20 +64,20 @@ kubectl create namespace leaflock
 #### Development Installation
 
 ```bash
+helm dependency build ./helm/leaflock
 helm install leaflock ./helm/leaflock \
   --namespace leaflock \
-  --values ./helm/leaflock/values-dev.yaml \
-  --set secrets.clerkSecretKey="$(openssl rand -base64 64)" \
-  --set secrets.serverEncryptionKey="$(openssl rand -base64 32)"
+  --values ./helm/leaflock/values-dev.yaml
 ```
+
+`values-dev.yaml` generates `AUTH_SECRET` on first install and keeps it on upgrade.
 
 #### Production Installation
 
 ```bash
-# Create production secrets first
-kubectl create secret generic leaflock-secret \
-  --from-literal=clerk-secret-key="$(openssl rand -base64 64)" \
-  --from-literal=server-encryption-key="$(openssl rand -base64 32)" \
+# Create production secrets first. AUTH_SECRET is required (>= 32 characters).
+kubectl create secret generic leaflock-auth \
+  --from-literal=auth-secret="$(openssl rand -base64 48)" \
   --namespace leaflock
 
 kubectl create secret generic leaflock-postgresql-prod \
@@ -93,6 +93,7 @@ kubectl create secret generic leaflock-redis-prod \
 helm install leaflock ./helm/leaflock \
   --namespace leaflock \
   --values ./helm/leaflock/values-prod.yaml \
+  --set secrets.existingSecret=leaflock-auth \
   --set ingress.hosts[0].host="leaflock.yourdomain.com" \
   --set config.backend.corsOrigins="https://leaflock.yourdomain.com"
 ```
@@ -136,14 +137,55 @@ frontend:
     tag: "1.0.0"
 ```
 
-#### Security Configuration
+#### Secrets
+
+The backend reads one secret, `AUTH_SECRET`. It signs sessions and derives the
+keys for MFA secrets and share links, so it must not change after the first
+install. With `APP_ENV=production` the backend exits if it is shorter than
+32 characters. Sources, in order of precedence:
 
 ```yaml
 secrets:
-  # Base64 encoded Clerk secret key (64 bytes recommended)
-  clerkSecretKey: ""
-  # Base64 encoded server encryption key (32 bytes required)  
-  serverEncryptionKey: ""
+  existingSecret: ""              # 1. existing Secret (recommended for production)
+  existingSecretKey: "auth-secret"
+  authSecret: ""                  # 2. plain-text value, stored in <release>-leaflock-secret
+  autoGenerate: true              # 3. random 64 characters, kept across upgrades
+```
+
+`values-prod.yaml` sets `autoGenerate: false`, so rendering fails until
+`secrets.existingSecret` is set. A generated Secret carries
+`helm.sh/resource-policy: keep` and survives `helm uninstall`.
+
+#### Backend Settings
+
+`config.backend` is rendered into the ConfigMap and loaded with `envFrom`
+(`backend/config/config.go`):
+
+| Value | Env var | Default |
+|-------|---------|---------|
+| `appEnv` | `APP_ENV` | `production` |
+| `corsOrigins` | `CORS_ORIGINS` | `https://leaflock.app` |
+| `frontendUrl` | `FRONTEND_URL` | `https://leaflock.app` |
+| `enableRegistration` | `ENABLE_REGISTRATION` | `true` |
+| `trustProxyHeaders` | `TRUST_PROXY_HEADERS` | `false` |
+| `enableMetrics` | `ENABLE_METRICS` | `true` |
+| `logLevel` | `LOG_LEVEL` | `info` |
+
+`config.smtp.*` maps to `SMTP_*`; the password comes from `config.smtp.existingSecret`.
+Database and Redis settings come from the subcharts (`POSTGRESQL_*`, `REDIS_URL`,
+`REDIS_PASSWORD`), or from `externalDatabase` / `externalRedis` when the subcharts
+are disabled.
+
+#### Frontend
+
+The frontend image runs Caddy (`frontend/Caddyfile`). The chart sets `PORT`
+from `frontend.containerPort` (default `8080`) and `BACKEND_INTERNAL_URL` to the
+backend service, so `/api/*` is proxied in-cluster. Override the upstream with
+`frontend.backendInternalUrl`.
+
+#### Security Configuration
+
+```yaml
 
 # RBAC and security contexts are enabled by default
 rbac:
@@ -267,8 +309,8 @@ EOF
 #### Sealed Secrets
 ```bash
 # Using sealed-secrets
-kubectl create secret generic leaflock-secret \
-  --from-literal=clerk-secret-key="..." \
+kubectl create secret generic leaflock-auth \
+  --from-literal=auth-secret="$(openssl rand -base64 48)" \
   --dry-run=client -o yaml | \
   kubeseal -o yaml > sealed-secret.yaml
 ```
@@ -293,8 +335,7 @@ All pods run with:
 ### 4. TLS Everywhere
 
 - Ingress terminates TLS
-- PostgreSQL uses SSL
-- Backend validates certificates
+- PostgreSQL uses TLS when `postgresql.tls.enabled` is true (set in `values-prod.yaml`); the backend then connects with `sslmode=require`
 
 ## Monitoring and Observability
 
@@ -316,11 +357,14 @@ monitoring:
 
 ### Health Checks
 
-The chart includes comprehensive health checks:
+| Probe | Backend | Frontend (Caddy) |
+|-------|---------|------------------|
+| Startup | `/api/v1/health/live` | - |
+| Liveness | `/api/v1/health/live` | `/health` |
+| Readiness | `/api/v1/health/ready` | `/health` |
 
-- **Liveness Probes**: Detect hung processes
-- **Readiness Probes**: Traffic routing control  
-- **Startup Probes**: Handle slow initialization
+`helm test` checks both backend endpoints, `GET /` on the frontend, and
+`/api/v1/health/live` through the frontend proxy.
 
 ### Logging
 
@@ -349,7 +393,7 @@ kubectl exec -it deployment/leaflock-backend -n leaflock -- \
 ```bash
 # Check backend health
 kubectl port-forward svc/leaflock-backend 8080:8080 -n leaflock
-curl http://localhost:8080/api/v1/health
+curl http://localhost:8080/api/v1/health/ready
 ```
 
 #### 3. TLS Certificate Issues
@@ -364,10 +408,9 @@ kubectl describe certificate leaflock-tls -n leaflock
 Enable debug logging:
 
 ```yaml
-backend:
-  env:
-    LOG_LEVEL: debug  # Accepted: debug | info | warn | error | fatal (default info)
-    # LOGLEVEL (without the underscore) is also recognized for existing setups
+config:
+  backend:
+    logLevel: debug  # debug | info | warn | error | fatal (default info)
 
 postgresql:
   primary:

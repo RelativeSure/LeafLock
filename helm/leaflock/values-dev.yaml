@@ -3,8 +3,6 @@
 # Reduce resource requirements for development
 backend:
   replicaCount: 1
-  env:
-
   resources:
     requests:
       cpu: 50m
@@ -43,7 +41,6 @@ frontend:
 ingress:
   enabled: true
   annotations:
-    nginx.ingress.kubernetes.io/rewrite-target: /
     nginx.ingress.kubernetes.io/ssl-redirect: "false"
     nginx.ingress.kubernetes.io/force-ssl-redirect: "false"
   hosts:
@@ -64,7 +61,11 @@ ingress:
 # Development configuration
 config:
   backend:
+    appEnv: "development"
     corsOrigins: "http://leaflock.dev.local,http://localhost:3000"
+    frontendUrl: "http://leaflock.dev.local"
+    enableRegistration: true
+    logLevel: "debug"
 
 # PostgreSQL development configuration
 postgresql:
@@ -95,17 +96,11 @@ postgresql:
       work_mem = 2MB
       maintenance_work_mem = 32MB
 
-      # Disable SSL in development
-      ssl = off
-
       # Reduced logging for development
       log_statement = 'none'
       log_duration = off
       log_connections = off
       log_disconnections = off
-
-      # Extensions
-      shared_preload_libraries = 'pgcrypto'
 
 # Redis development configuration
 redis:
@@ -128,15 +123,8 @@ redis:
 
     # Development Redis configuration
     configuration: |
-      # Network and connection
-      bind 0.0.0.0
-      port 6379
-
       # Disable persistence in development for faster startup
       appendonly no
-
-      # Less restrictive security for development
-      # (keeping rename commands for debugging)
 
       # Memory management
       maxmemory-policy allkeys-lru
@@ -152,8 +140,8 @@ networkPolicy:
 monitoring:
   enabled: false
 
-# Development secrets (these should be overridden with proper values)
+# AUTH_SECRET: generated on first install and kept on upgrade
 secrets:
-  clerkPublishableKey: ""
-  clerkSecretKey: ""
-  serverEncryptionKey: "ZGV2LXNlcnZlci1rZXktY2hhbmdlLW1lLWluLXByb2R1Y3Rpb24="
+  existingSecret: ""
+  authSecret: ""
+  autoGenerate: true

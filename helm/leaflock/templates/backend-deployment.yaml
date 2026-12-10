@@ -46,6 +46,7 @@ spec:
       affinity:
         {{- toYaml .Values.backend.affinity | nindent 8 }}
       {{- end }}
+      {{- if or .Values.postgresql.enabled .Values.redis.enabled }}
       initContainers:
         # Wait for database to be ready
         {{- if .Values.postgresql.enabled }}
@@ -55,7 +56,7 @@ spec:
             - sh
             - -c
             - |
-              until pg_isready -h {{ include "leaflock.postgresql.serviceName" . }} -p {{ .Values.postgresql.primary.service.ports.postgresql | default 5432 }} -U {{ .Values.postgresql.auth.username | default "postgres" }}; do
+              until pg_isready -h {{ include "leaflock.postgresql.serviceName" . }} -p {{ include "leaflock.postgresql.port" . }} -U {{ .Values.postgresql.auth.username | default "postgres" }}; do
                 echo "Waiting for PostgreSQL to be ready..."
                 sleep 2
               done
@@ -66,23 +67,26 @@ spec:
         {{- if .Values.redis.enabled }}
         - name: wait-for-redis
           image: redis:8-alpine@sha256:6cbef353e480a8a6e7f10ec545f13d7d3fa85a212cdcc5ffaf5a1c818b9d3798
+          {{- if .Values.redis.auth.enabled }}
           env:
             - name: REDIS_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.redis.auth.existingSecret | default (printf "%s-redis" .Release.Name) }}
-                  key: {{ .Values.redis.auth.existingSecretPasswordKey | default "redis-password" }}
+                  name: {{ include "leaflock.redis.secretName" . }}
+                  key: {{ include "leaflock.redis.secretKey" . }}
+          {{- end }}
           command:
             - sh
             - -c
             - |
-              until redis-cli -h {{ include "leaflock.redis.serviceName" . }} -p {{ .Values.redis.master.service.ports.redis | default 6379 }} -a "$REDIS_PASSWORD" ping; do
+              until redis-cli -h {{ include "leaflock.redis.serviceName" . }} -p {{ include "leaflock.redis.port" . }} --no-auth-warning ${REDIS_PASSWORD:+-a "$REDIS_PASSWORD"} ping | grep -q PONG; do
                 echo "Waiting for Redis to be ready..."
                 sleep 2
               done
           securityContext:
             {{- toYaml .Values.backend.securityContext | nindent 12 }}
         {{- end }}
+      {{- end }}
       containers:
         - name: backend
           image: {{ include "leaflock.backend.image" . }}
@@ -91,6 +95,9 @@ spec:
             - name: http
               containerPort: {{ .Values.backend.containerPort }}
               protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "leaflock.configMapName" . }}
           env:
             {{- include "leaflock.backend.env" . | nindent 12 }}
           {{- if .Values.backend.livenessProbe.enabled }}
