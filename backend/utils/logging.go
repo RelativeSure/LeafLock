@@ -111,7 +111,7 @@ func LogRequestError(c *fiber.Ctx, context string, err error, metadata ...interf
 			"user_id", userID.String(),
 			"method", c.Method(),
 			"path", c.Path(),
-			"ip", c.IP(),
+			"ip", ClientIP(c),
 			"context", context,
 			"error", err,
 		}

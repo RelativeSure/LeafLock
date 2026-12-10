@@ -11,6 +11,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // Test helpers.go functions
@@ -166,50 +167,65 @@ func TestIsPublicIP(t *testing.T) {
 	}
 }
 
+// Regression (#827): a client could pick its own rate-limit bucket by sending
+// X-Forwarded-For or CF-Connecting-IP. In app.Test the TCP peer is 0.0.0.0.
 func TestClientIP(t *testing.T) {
-	TrustProxyHeaders.Store(false)
+	t.Cleanup(func() { _ = ConfigureClientIP(nil, false, "") })
 
 	app := fiber.New()
-	app.Get("/client", func(c *fiber.Ctx) error {
-		return c.SendString(ClientIP(c))
-	})
-
-	resp, err := app.Test(httptest.NewRequest("GET", "/client", nil))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	app.Get("/client", func(c *fiber.Ctx) error { return c.SendString(ClientIP(c)) })
+	get := func(t *testing.T, headers map[string]string) string {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/client", nil)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := app.Test(req, -1)
+		require.NoError(t, err)
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return string(body)
 	}
-	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
-	_ = resp.Body.Close()
-
-	TrustProxyHeaders.Store(true)
 
 	tests := []struct {
-		name   string
-		header string
-		value  string
-		expect string
+		name    string
+		trusted []string
+		private bool
+		header  string
+		headers map[string]string
+		want    string
 	}{
-		{"CF connecting", "CF-Connecting-IP", "1.2.3.4", "1.2.3.4"},
-		{"XFF public", "X-Forwarded-For", "8.8.8.8, 10.0.0.1", "8.8.8.8"},
-		{"XFF private fallback", "X-Forwarded-For", "10.0.0.1, 192.168.1.1", "10.0.0.1"},
+		{"no trust: forged XFF ignored", nil, false, "",
+			map[string]string{"X-Forwarded-For": "1.2.3.4"}, "0.0.0.0"},
+		{"no trust: CF header ignored", nil, false, "",
+			map[string]string{"CF-Connecting-IP": "1.2.3.4"}, "0.0.0.0"},
+		{"untrusted peer: XFF ignored", []string{"10.0.0.0/8"}, false, "",
+			map[string]string{"X-Forwarded-For": "1.2.3.4"}, "0.0.0.0"},
+		{"trusted peer: single hop", []string{"0.0.0.0"}, false, "",
+			map[string]string{"X-Forwarded-For": "203.0.113.9"}, "203.0.113.9"},
+		{"trusted peer: client-forged entry is skipped", []string{"0.0.0.0/32"}, false, "",
+			map[string]string{"X-Forwarded-For": "1.1.1.1, 203.0.113.9"}, "203.0.113.9"},
+		{"chain: skip trusted ingress hop", []string{"0.0.0.0/32", "10.0.0.0/8"}, false, "",
+			map[string]string{"X-Forwarded-For": "6.6.6.6, 198.51.100.7, 10.1.2.3"}, "198.51.100.7"},
+		{"all hops trusted: leftmost trusted", []string{"0.0.0.0/32", "10.0.0.0/8"}, false, "",
+			map[string]string{"X-Forwarded-For": "10.0.0.5"}, "10.0.0.5"},
+		{"malformed hop stops the walk", []string{"0.0.0.0/32"}, false, "",
+			map[string]string{"X-Forwarded-For": "203.0.113.9, not-an-ip"}, "0.0.0.0"},
+		{"X-Real-IP is never used", []string{"0.0.0.0/32"}, false, "",
+			map[string]string{"X-Real-IP": "1.2.3.4"}, "0.0.0.0"},
+		{"configured edge header from trusted peer", []string{"0.0.0.0/32"}, false, "CF-Connecting-IP",
+			map[string]string{"CF-Connecting-IP": "198.51.100.1", "X-Forwarded-For": "203.0.113.9"}, "198.51.100.1"},
+		{"private shorthand does not trust public peers", nil, true, "",
+			map[string]string{"X-Forwarded-For": "1.2.3.4"}, "0.0.0.0"},
 	}
-
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest("GET", "/client", nil)
-			req.Header.Set("X-Real-IP", "203.0.113.1")
-			if tc.header != "" {
-				req.Header.Set(tc.header, tc.value)
-			}
-			resp, err := app.Test(req, -1)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			body, _ := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
-			assert.Equal(t, tc.expect, string(body))
+			require.NoError(t, ConfigureClientIP(tc.trusted, tc.private, tc.header))
+			assert.Equal(t, tc.want, get(t, tc.headers))
 		})
 	}
+
+	require.Error(t, ConfigureClientIP([]string{"not-a-cidr"}, false, ""))
 }
 
 // Test validation.go functions

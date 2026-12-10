@@ -335,7 +335,14 @@ config:
     frontendUrl: "https://leaflock.app"
     # Allow new accounts to register
     enableRegistration: true
-    # Trust X-Forwarded-For / X-Real-IP; enable only behind a trusted ingress
+    # Peers allowed to set X-Forwarded-For (CIDRs, comma-separated). The
+    # backend Service is cluster-internal, so the pod/node ranges are trusted;
+    # the client is the rightmost untrusted X-Forwarded-For hop.
+    trustedProxies: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+    # Optional single-IP header from a trusted edge, e.g. "CF-Connecting-IP".
+    # Leave empty unless every request passes through that edge.
+    clientIpHeader: ""
+    # Legacy shorthand: trust private ranges when trustedProxies is empty
     trustProxyHeaders: false
     # Expose /metrics for the ServiceMonitor
     enableMetrics: true

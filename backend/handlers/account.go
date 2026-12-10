@@ -13,6 +13,7 @@ import (
 	"leaflock/config"
 	"leaflock/crypto"
 	"leaflock/database"
+	"leaflock/utils"
 )
 
 // AccountHandler handles account management requests
@@ -590,7 +591,7 @@ func (h *AccountHandler) ExportData(c *fiber.Ctx) error {
 }
 
 func (h *AccountHandler) logAudit(ctx context.Context, userID uuid.UUID, action, resourceType string, resourceID uuid.UUID, c *fiber.Ctx) {
-	encryptedIP, err := h.crypto.Encrypt([]byte(c.IP()))
+	encryptedIP, err := h.crypto.Encrypt([]byte(utils.ClientIP(c)))
 	if err != nil {
 		log.Printf("failed to encrypt audit log IP: %v", err)
 		encryptedIP = nil

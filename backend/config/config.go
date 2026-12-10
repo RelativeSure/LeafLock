@@ -35,8 +35,12 @@ type Config struct {
 	SessionDuration    time.Duration
 	Environment        string
 	TrustProxyHeaders  bool
-	RateLimitMode      string
-	LogLevel           string
+	// TrustedProxies lists CIDRs/IPs allowed to set X-Forwarded-For.
+	TrustedProxies []string
+	// ClientIPHeader optionally names a single-IP header from a trusted edge.
+	ClientIPHeader string
+	RateLimitMode  string
+	LogLevel       string
 
 	// Email/SMTP configuration
 	SMTPEnabled  bool
@@ -141,6 +145,8 @@ func LoadConfig() *Config {
 		SessionDuration:    24 * time.Hour,
 		Environment:        GetEnvOrDefault("APP_ENV", "development"),
 		TrustProxyHeaders:  GetEnvAsBool("TRUST_PROXY_HEADERS", false),
+		TrustedProxies:     splitList(os.Getenv("TRUSTED_PROXIES")),
+		ClientIPHeader:     strings.TrimSpace(os.Getenv("CLIENT_IP_HEADER")),
 		RateLimitMode:      GetEnvOrDefault("RATE_LIMIT_MODE", "progressive"),
 		LogLevel:           logLevel,
 		// SMTP configuration
@@ -341,4 +347,15 @@ func resolveAuthSecret(environment string) string {
 		return devAuthSecret
 	}
 	return secret
+}
+
+// splitList splits a comma-separated env value, dropping empty entries.
+func splitList(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

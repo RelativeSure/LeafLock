@@ -59,6 +59,9 @@ func main() {
 	configStart := time.Now()
 	config := appconfig.LoadConfig()
 	utils.TrustProxyHeaders.Store(config.TrustProxyHeaders)
+	if err := utils.ConfigureClientIP(config.TrustedProxies, config.TrustProxyHeaders, config.ClientIPHeader); err != nil {
+		log.Fatalf("Invalid TRUSTED_PROXIES: %v", err)
+	}
 	log.Printf("⏱️  Configuration loaded in %v", time.Since(configStart))
 
 	// Track application start time for uptime calculation

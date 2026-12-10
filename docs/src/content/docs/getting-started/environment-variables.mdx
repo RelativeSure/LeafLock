@@ -115,12 +115,30 @@ description: Complete reference for all LeafLock environment variables
 
 ---
 
+#### TRUSTED_PROXIES
+**Required**: No (but set it whenever the backend sits behind a proxy)
+**Type**: Comma-separated CIDRs or IPs
+**Default**: empty (no proxy is trusted)
+**Example**: `172.30.84.10` (compose), `10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7` (Helm)
+**Description**: Peers allowed to set `X-Forwarded-For`. The client address used for rate limits, account lockout and audit logs is the rightmost untrusted `X-Forwarded-For` hop (`backend/utils/network.go`, `ClientIP`). Requests from any other peer are identified by their TCP address and forwarded headers are ignored. If this is empty while the backend is behind a proxy, every client shares the proxy's rate-limit bucket.
+
+---
+
+#### CLIENT_IP_HEADER
+**Required**: No
+**Type**: Header name
+**Default**: empty
+**Example**: `CF-Connecting-IP`
+**Description**: A single-IP header set by a trusted edge (for example Cloudflare). Only read when the peer is in `TRUSTED_PROXIES`. Leave empty unless every request passes through that edge; otherwise clients can set it themselves.
+
+---
+
 #### TRUST_PROXY_HEADERS
 **Required**: No
 **Type**: Boolean (`true` or `false`)
-**Default**: `true`
+**Default**: `false`
 **Example**: `true`
-**Description**: Trust `X-Forwarded-For` headers from reverse proxies (Cloudflare, NGINX, Railway).
+**Description**: Shorthand that trusts private and loopback ranges when `TRUSTED_PROXIES` is empty. Prefer `TRUSTED_PROXIES`.
 
 ---
 
@@ -317,7 +335,8 @@ ENABLE_REGISTRATION=false
 
 # Production settings
 APP_ENV=production
-TRUST_PROXY_HEADERS=true
+# The proxy (or ingress) addresses allowed to set X-Forwarded-For
+TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7
 
 # Metrics (optional)
 ENABLE_METRICS=true
