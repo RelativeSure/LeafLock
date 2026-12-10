@@ -25,7 +25,7 @@ RUN go build \
       -o entrypoint ./cmd/entrypoint && \
     chmod +x /app/entrypoint
 
-FROM alpine:3.23@sha256:51183f2cfa6320055da30872f211093f9ff1d3cf06f39a0bdb212314c5dc7375
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
 
 RUN apk --no-cache add ca-certificates tzdata
 
