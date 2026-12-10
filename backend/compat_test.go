@@ -73,7 +73,7 @@ func seedDefaultAdminUser(db appdb.Database, crypto *appcrypto.CryptoService, cf
 }
 
 func LoadConfig() *appconfig.Config {
-	// Zero-knowledge: SERVER_ENCRYPTION_KEY no longer used (encryption keys derived from Clerk secret)
+	// Server-side encryption keys are derived from AUTH_SECRET
 	return appconfig.LoadConfig()
 }
 
@@ -89,7 +89,7 @@ func runCleanupTasks(ctx context.Context, db appdb.Database) {
 	services.RunCleanupTasks(ctx, db)
 }
 
-// AuthHandler compatibility wrapper used by legacy tests.
+// AuthHandler wraps auth.Handler for the package-level tests.
 type AuthHandler struct {
 	db     appdb.Database
 	redis  *redis.Client
@@ -103,7 +103,7 @@ func (h *AuthHandler) handler() *auth.Handler {
 	if !ok {
 		panic("AuthHandler requires *pgxpool.Pool, not database.Database interface")
 	}
-	authService := auth.NewService(db, h.redis, string(h.config.ClerkSecretKey))
+	authService := auth.NewService(db, h.redis, h.config.AuthSecret)
 	return auth.NewHandler(authService, &MockEmailServiceCompat{}, auth.LoadConfig())
 }
 

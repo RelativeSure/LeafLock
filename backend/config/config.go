@@ -23,19 +23,20 @@ type Config struct {
 	RedisPassword string
 
 	// EncryptionKey removed - zero-knowledge architecture (no global encryption key)
-	ClerkPublishableKey string
-	ClerkSecretKey      string
-	Port                string
-	AllowedOrigins      []string
-	MaxLoginAttempts    int
-	LockoutDuration     time.Duration
-	IPLockoutDuration   time.Duration
-	MaxIPLoginAttempts  int
-	SessionDuration     time.Duration
-	Environment         string
-	TrustProxyHeaders   bool
-	RateLimitMode       string
-	LogLevel            string
+	// AuthSecret keys session, MFA and server-managed (share link,
+	// attachment, template) encryption. Changing it invalidates all of them.
+	AuthSecret         string
+	Port               string
+	AllowedOrigins     []string
+	MaxLoginAttempts   int
+	LockoutDuration    time.Duration
+	IPLockoutDuration  time.Duration
+	MaxIPLoginAttempts int
+	SessionDuration    time.Duration
+	Environment        string
+	TrustProxyHeaders  bool
+	RateLimitMode      string
+	LogLevel           string
 
 	// Email/SMTP configuration
 	SMTPEnabled  bool
@@ -152,9 +153,7 @@ func LoadConfig() *Config {
 		SMTPUseTLS:   GetEnvAsBool("SMTP_USE_TLS", true),
 		SMTPInsecure: GetEnvAsBool("SMTP_INSECURE", false),
 		FrontendURL:  GetEnvOrDefault("FRONTEND_URL", "https://leaflock.app"),
-		// Clerk authentication configuration
-		ClerkPublishableKey: GetEnvOrDefault("CLERK_PUBLISHABLE_KEY", ""),
-		ClerkSecretKey:      GetEnvOrDefault("CLERK_SECRET_KEY", ""),
+		AuthSecret:   resolveAuthSecret(GetEnvOrDefault("APP_ENV", "development")),
 	}
 }
 
@@ -322,4 +321,24 @@ func buildDatabaseURLFromEnv() string {
 	q.Set("sslmode", sslmode)
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+// devAuthSecret is only used outside production when AUTH_SECRET is unset.
+const devAuthSecret = "leaflock-insecure-development-secret-do-not-use"
+
+// resolveAuthSecret returns AUTH_SECRET. Production requires at least 32
+// characters; other environments fall back to devAuthSecret when it is unset.
+func resolveAuthSecret(environment string) string {
+	secret := strings.TrimSpace(os.Getenv("AUTH_SECRET"))
+	if environment == "production" {
+		if len(secret) < 32 {
+			log.Fatalf("💥 [FATAL] AUTH_SECRET must be set to at least 32 characters in production")
+		}
+		return secret
+	}
+	if secret == "" {
+		log.Println("⚠️  [WARNING] AUTH_SECRET not set; using an insecure development secret")
+		return devAuthSecret
+	}
+	return secret
 }

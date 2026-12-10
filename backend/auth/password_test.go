@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,7 +274,7 @@ func (suite *PasswordManagerTestSuite) TestCreateResetToken_Success() {
 
 	// Mock database Exec
 	suite.mockDB.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "INSERT INTO password_reset_tokens")
+		return strings.Contains(sql, "INSERT INTO password_reset_tokens")
 	}), userID, mock.Anything, mock.MatchedBy(func(arg interface{}) bool {
 		expiresAt, ok := arg.(time.Time)
 		if !ok {
@@ -329,12 +330,12 @@ func (suite *PasswordManagerTestSuite) TestVerifyResetToken_ValidToken() {
 
 	mockRow := &MockRow{}
 	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "verify_attempts")
+		return strings.Contains(sql, "verify_attempts")
 	}), mock.Anything).Return(mockRow)
 	suite.mockDB.On("Exec",
 		mock.Anything,
 		mock.MatchedBy(func(sql string) bool {
-			return contains(sql, "UPDATE password_reset_tokens")
+			return strings.Contains(sql, "UPDATE password_reset_tokens")
 		}),
 		mock.Anything,
 		mock.Anything,
@@ -397,7 +398,7 @@ func (suite *PasswordManagerTestSuite) TestVerifyResetToken_AlreadyUsed() {
 	suite.mockDB.On("Exec",
 		mock.Anything,
 		mock.MatchedBy(func(sql string) bool {
-			return contains(sql, "UPDATE password_reset_tokens")
+			return strings.Contains(sql, "UPDATE password_reset_tokens")
 		}),
 		mock.Anything,
 		mock.Anything,
@@ -446,7 +447,7 @@ func (suite *PasswordManagerTestSuite) TestVerifyResetToken_Expired() {
 	suite.mockDB.On("Exec",
 		mock.Anything,
 		mock.MatchedBy(func(sql string) bool {
-			return contains(sql, "UPDATE password_reset_tokens")
+			return strings.Contains(sql, "UPDATE password_reset_tokens")
 		}),
 		mock.Anything,
 		mock.Anything,
@@ -520,7 +521,7 @@ func (suite *PasswordManagerTestSuite) TestVerifyResetToken_AttemptWindowResets(
 	suite.mockDB.On("Exec",
 		mock.Anything,
 		mock.MatchedBy(func(sql string) bool {
-			return contains(sql, "UPDATE password_reset_tokens")
+			return strings.Contains(sql, "UPDATE password_reset_tokens")
 		}),
 		mock.Anything,
 		mock.Anything,
@@ -571,12 +572,12 @@ func (suite *PasswordManagerTestSuite) TestCompletePasswordReset_Success() {
 	// Mock VerifyResetToken
 	mockRow := &MockRow{}
 	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "verify_attempts")
+		return strings.Contains(sql, "verify_attempts")
 	}), mock.Anything).Return(mockRow)
 	suite.mockDB.On("Exec",
 		mock.Anything,
 		mock.MatchedBy(func(sql string) bool {
-			return contains(sql, "UPDATE password_reset_tokens")
+			return strings.Contains(sql, "UPDATE password_reset_tokens")
 		}),
 		mock.Anything,
 		mock.Anything,
@@ -605,17 +606,17 @@ func (suite *PasswordManagerTestSuite) TestCompletePasswordReset_Success() {
 	mockTx := &MockTx{}
 	suite.mockDB.On("Begin", mock.Anything).Return(mockTx, nil)
 	mockTx.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "UPDATE users")
+		return strings.Contains(sql, "UPDATE users")
 	}), mock.Anything, mock.Anything, mock.Anything, userID).Return(int64(1), nil)
 	mockTx.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "UPDATE password_reset_tokens")
+		return strings.Contains(sql, "UPDATE password_reset_tokens")
 	}), userID).Return(int64(1), nil)
 	mockTx.On("Commit", mock.Anything).Return(nil)
 	mockTx.On("Rollback", mock.Anything).Return(nil)
 
 	// Mock audit log
 	suite.mockDB.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "INSERT INTO audit_log")
+		return strings.Contains(sql, "INSERT INTO audit_log")
 	}), mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(int64(1), nil)
 
 	err = suite.pm.CompletePasswordReset(ctx, token, newPassword)
@@ -655,7 +656,7 @@ func (suite *PasswordManagerTestSuite) TestCompletePasswordReset_WeakPassword() 
 	suite.mockDB.On("Exec",
 		mock.Anything,
 		mock.MatchedBy(func(sql string) bool {
-			return contains(sql, "UPDATE password_reset_tokens")
+			return strings.Contains(sql, "UPDATE password_reset_tokens")
 		}),
 		mock.Anything,
 		mock.Anything,
@@ -703,7 +704,7 @@ func (suite *PasswordManagerTestSuite) TestCompletePasswordReset_TransactionFail
 	suite.mockDB.On("Exec",
 		mock.Anything,
 		mock.MatchedBy(func(sql string) bool {
-			return contains(sql, "UPDATE password_reset_tokens")
+			return strings.Contains(sql, "UPDATE password_reset_tokens")
 		}),
 		mock.Anything,
 		mock.Anything,
@@ -748,7 +749,7 @@ func (suite *PasswordManagerTestSuite) TestInvalidateAllResetTokens_Success() {
 	userID := uuid.New()
 
 	suite.mockDB.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "UPDATE password_reset_tokens") && contains(sql, "used = true")
+		return strings.Contains(sql, "UPDATE password_reset_tokens") && strings.Contains(sql, "used = true")
 	}), userID).Return(int64(3), nil) // 3 tokens invalidated
 
 	err := suite.pm.InvalidateAllResetTokens(ctx, userID)
@@ -777,7 +778,7 @@ func (suite *PasswordManagerTestSuite) TestCleanupExpiredTokens_Success() {
 	ctx := context.Background()
 
 	suite.mockDB.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "DELETE FROM password_reset_tokens")
+		return strings.Contains(sql, "DELETE FROM password_reset_tokens")
 	})).Return(int64(5), nil) // 5 tokens cleaned up
 
 	err := suite.pm.CleanupExpiredTokens(ctx)

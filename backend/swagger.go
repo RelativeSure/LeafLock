@@ -9,12 +9,12 @@ import (
 //go:embed docs/openapi.json
 var openAPIFS embed.FS
 
-// AdminOnlyFromEnv has been removed - admin access is now managed through Clerk
+// AdminOnlyFromEnv has been removed; admin status comes from users.is_admin.
 // This function returns a handler that denies all access for backward compatibility
 func AdminOnlyFromEnv() fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
-			"error": "Bootstrap admin access removed - use Clerk authentication",
+			"error": "Bootstrap admin access removed",
 		})
 	}
 }

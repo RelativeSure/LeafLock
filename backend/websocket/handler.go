@@ -4,11 +4,9 @@ import (
 	"context"
 	"log"
 
-	"github.com/clerk/clerk-sdk-go/v2/jwt"
 	"github.com/gofiber/contrib/websocket"
 	"github.com/google/uuid"
 
-	"leaflock/config"
 	"leaflock/database"
 )
 
@@ -19,55 +17,17 @@ func HandleWebSocket(c *websocket.Conn, hub *Hub, db database.Database) {
 		_ = c.Close() // Best effort cleanup
 	}()
 
-	// Extract note ID, user ID, and token from query params
-	noteIDStr := c.Query("note_id")
-	userIDStr := c.Query("user_id")
-	tokenStr := c.Query("token")
-
-	// Validate Clerk session token
-	if tokenStr == "" {
-		log.Printf("WebSocket connection rejected: missing token")
+	// The session token is validated during the HTTP upgrade (see routes.go),
+	// which stores the authenticated user ID in the connection locals.
+	userID, ok := c.Locals("user_id").(uuid.UUID)
+	if !ok || userID == uuid.Nil {
+		log.Printf("WebSocket connection rejected: unauthenticated")
 		return
 	}
 
-	// Parse and validate Clerk JWT token
-	cfg := config.LoadConfig()
-	if cfg.ClerkSecretKey == "" {
-		log.Printf("WebSocket connection rejected: Clerk not configured")
-		return
-	}
-
-	// Validate Clerk session token
-	claims, err := jwt.Verify(context.Background(), &jwt.VerifyParams{
-		Token: tokenStr,
-	})
-	if err != nil {
-		log.Printf("WebSocket connection rejected: invalid Clerk token: %v", err)
-		return
-	}
-
-	// Extract user ID from Clerk claims
-	clerkUserID := claims.Subject
-	if clerkUserID == "" {
-		log.Printf("WebSocket connection rejected: missing user ID in Clerk claims")
-		return
-	}
-
-	// Verify the user ID from query matches the Clerk user ID
-	if clerkUserID != userIDStr {
-		log.Printf("WebSocket connection rejected: user ID mismatch (Clerk: %s, Query: %s)", clerkUserID, userIDStr)
-		return
-	}
-
-	noteID, err := uuid.Parse(noteIDStr)
+	noteID, err := uuid.Parse(c.Query("note_id"))
 	if err != nil {
 		log.Printf("Invalid note ID: %v", err)
-		return
-	}
-
-	userID, err := uuid.Parse(userIDStr)
-	if err != nil {
-		log.Printf("Invalid user ID: %v", err)
 		return
 	}
 

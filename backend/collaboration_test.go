@@ -51,7 +51,7 @@ func TestCollaborationFeatures(t *testing.T) {
 		Addr: mr.Addr(),
 	})
 
-	authService := auth.NewService(dbPool, rdb, string(cfg.ClerkSecretKey))
+	authService := auth.NewService(dbPool, rdb, cfg.AuthSecret)
 
 	// Create collaboration handler
 	handler := &CollaborationHandler{

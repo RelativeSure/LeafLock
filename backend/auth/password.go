@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	// Argon2id parameters (same as legacy for compatibility)
+	// Argon2id parameters
 	Argon2Time      = 3
 	Argon2Memory    = 64 * 1024 // 64MB
 	Argon2Threads   = 4
