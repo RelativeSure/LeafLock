@@ -1,4 +1,4 @@
-FROM node:25-alpine@sha256:fd164609b5ab0c6d49bac138ae06c347e72261ec6ae1de32b6aa9f5ee2271110 AS builder
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS builder
 
 # CRITICAL: Railway cache buster - change this line to force rebuild
 RUN set -eux \
@@ -10,10 +10,7 @@ WORKDIR /app
 ARG VITE_API_URL=http://localhost:8080
 ENV VITE_API_URL=$VITE_API_URL
 
-ARG VITE_CLERK_PUBLISHABLE_KEY
-ENV VITE_CLERK_PUBLISHABLE_KEY=$VITE_CLERK_PUBLISHABLE_KEY
-
-RUN npm install -g pnpm@10.18.3
+RUN npm install -g pnpm@10.24.0
 
 COPY package.json pnpm-lock.yaml ./
 

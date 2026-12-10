@@ -15,21 +15,47 @@ const setupSocialService = async () => {
 describe('socialService', () => {
   beforeEach(() => {
     localStorage.clear()
-    localStorage.setItem('token', 'test-token')
     vi.clearAllMocks()
   })
 
   describe('collaboration', () => {
     it('retrieves collaborators for a note', async () => {
-      const collaborators = [{ id: '1', email: 'user1@example.com', permission: 'read' }]
-
       const { socialService, requestSpy } = await setupSocialService()
-      requestSpy.mockResolvedValue(collaborators)
+      requestSpy.mockResolvedValue({
+        collaborators: [
+          {
+            id: '1',
+            note_id: 'note-1',
+            user_id: 'user-1',
+            user_email: 'user1@example.com',
+            permission: 'read',
+            can_edit: false,
+            can_delete: false,
+            can_share: false,
+            can_comment: true,
+            created_at: '2024-01-01T00:00:00Z',
+          },
+        ],
+      })
 
       const result = await socialService.getCollaborators('note-1')
 
       expect(requestSpy).toHaveBeenCalledWith('/notes/note-1/collaborators')
-      expect(result).toEqual(collaborators)
+      expect(result).toEqual([
+        {
+          id: '1',
+          noteId: 'note-1',
+          userId: 'user-1',
+          email: 'user1@example.com',
+          permission: 'read',
+          canEdit: false,
+          canDelete: false,
+          canShare: false,
+          canComment: true,
+          expiresAt: undefined,
+          createdAt: '2024-01-01T00:00:00Z',
+        },
+      ])
     })
 
     it('shares a note with provided user email and permission', async () => {
@@ -76,21 +102,6 @@ describe('socialService', () => {
       )
     })
 
-    it('updates collaborator permission', async () => {
-      const { socialService, requestSpy } = await setupSocialService()
-      requestSpy.mockResolvedValue({})
-
-      await socialService.updateCollaboratorPermission('note-1', 'user-123', 'write')
-
-      expect(requestSpy).toHaveBeenCalledWith(
-        '/notes/note-1/collaborators/user-123',
-        expect.objectContaining({
-          method: 'PUT',
-          body: JSON.stringify({ permission: 'write' }),
-        })
-      )
-    })
-
     it('retrieves shared notes', async () => {
       const sharedNotes = [
         { id: 'note-1', title: 'Shared Note 1' },
@@ -98,12 +109,12 @@ describe('socialService', () => {
       ]
 
       const { socialService, requestSpy } = await setupSocialService()
-      requestSpy.mockResolvedValue(sharedNotes)
+      requestSpy.mockResolvedValue({ notes: sharedNotes })
 
       const result = await socialService.getSharedNotes()
 
       expect(requestSpy).toHaveBeenCalledWith('/collaborations')
-      expect(result).toEqual(sharedNotes)
+      expect(result.map((note) => note.id)).toEqual(['note-1', 'note-2'])
     })
   })
 
@@ -203,7 +214,7 @@ describe('socialService', () => {
       ]
 
       const { socialService, requestSpy } = await setupSocialService()
-      requestSpy.mockResolvedValue(shareLinks)
+      requestSpy.mockResolvedValue({ share_links: shareLinks })
 
       const result = await socialService.getNoteShareLinks('note-1')
 
@@ -218,7 +229,7 @@ describe('socialService', () => {
       ]
 
       const { socialService, requestSpy } = await setupSocialService()
-      requestSpy.mockResolvedValue(allShareLinks)
+      requestSpy.mockResolvedValue({ share_links: allShareLinks })
 
       const result = await socialService.getAllShareLinks()
 

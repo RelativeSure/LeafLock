@@ -4,7 +4,6 @@ import { useState, useEffect } from 'react'
 import { useNotesStore } from '../../stores/notesStore'
 import { useToast } from '../../hooks/use-toast'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Badge } from '@/components/ui/badge'
@@ -44,7 +43,6 @@ import {
   Trash2,
   Clock,
   User,
-  FileText,
   Calendar,
   Settings,
   GitCompare,
@@ -63,8 +61,6 @@ export function VersionHistoryDialog({ noteId, noteTitle, children }: VersionHis
   const [open, setOpen] = useState(false)
   const [versions, setVersions] = useState<NoteVersion[]>([])
   const [loading, setLoading] = useState(false)
-  const [showCreateDialog, setShowCreateDialog] = useState(false)
-  const [changeDescription, setChangeDescription] = useState('')
   const [showRestoreDialog, setShowRestoreDialog] = useState(false)
   const [versionToRestore, setVersionToRestore] = useState<NoteVersion | null>(null)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
@@ -79,7 +75,6 @@ export function VersionHistoryDialog({ noteId, noteTitle, children }: VersionHis
   const [isSavingRetention, setIsSavingRetention] = useState(false)
 
   const {
-    createNoteVersion,
     getNoteVersions,
     restoreNoteVersion,
     deleteNoteVersion,
@@ -116,30 +111,11 @@ export function VersionHistoryDialog({ noteId, noteTitle, children }: VersionHis
     }
   }, [open, noteId])
 
-  const handleCreateVersion = async () => {
-    if (!changeDescription.trim()) {
-      toast.error('Please enter a description for this version.')
-      return
-    }
-
-    try {
-      await createNoteVersion(noteId, changeDescription)
-      toast.success('Version saved', {
-        description: 'A new version has been saved successfully.',
-      })
-      setChangeDescription('')
-      setShowCreateDialog(false)
-      loadVersions()
-    } catch (error) {
-      toast.error('Failed to create version.')
-    }
-  }
-
   const handleRestoreVersion = async () => {
     if (!versionToRestore) return
 
     try {
-      await restoreNoteVersion(versionToRestore.id)
+      await restoreNoteVersion(noteId, versionToRestore.versionNumber)
       toast.success('Version restored', {
         description: `Restored to version from ${format(new Date(versionToRestore.createdAt), 'MMM d, yyyy')}.`,
       })
@@ -155,7 +131,7 @@ export function VersionHistoryDialog({ noteId, noteTitle, children }: VersionHis
     if (!versionToDelete) return
 
     try {
-      await deleteNoteVersion(versionToDelete.id)
+      await deleteNoteVersion(noteId, versionToDelete.id)
       toast.success('Version deleted', {
         description: 'Version has been permanently deleted.',
       })
@@ -272,10 +248,9 @@ export function VersionHistoryDialog({ noteId, noteTitle, children }: VersionHis
                 <div className="text-sm text-muted-foreground">
                   {versions.length} version{versions.length !== 1 ? 's' : ''} available
                 </div>
-                <Button onClick={() => setShowCreateDialog(true)} size="sm">
-                  <FileText className="h-4 w-4 mr-2" />
-                  Create Version
-                </Button>
+                <div className="text-xs text-muted-foreground">
+                  A version is saved automatically each time the note is saved.
+                </div>
               </div>
 
               <ScrollArea className="h-[450px]">
@@ -513,35 +488,6 @@ export function VersionHistoryDialog({ noteId, noteTitle, children }: VersionHis
             <Button variant="outline" onClick={() => setOpen(false)}>
               Close
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Create Version Dialog */}
-      <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Create New Version</DialogTitle>
-            <DialogDescription>
-              Save the current state of this note as a new version.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="changeDescription">Change Description</Label>
-              <Input
-                id="changeDescription"
-                value={changeDescription}
-                onChange={(e) => setChangeDescription(e.target.value)}
-                placeholder="Describe what changed in this version..."
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowCreateDialog(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleCreateVersion}>Create Version</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

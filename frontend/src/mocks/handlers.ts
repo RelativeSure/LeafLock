@@ -7,29 +7,35 @@ export const handlers = [
   // Auth endpoints
   http.post(`${API_BASE}/auth/login`, () => {
     return HttpResponse.json({
-      message: 'Login handled by Clerk - this endpoint is deprecated',
-      deprecated: true,
+      token: 'test-token',
+      user_id: 'user_test',
+      workspace_id: 'workspace_test',
+      is_admin: false,
+      expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      encryption_salt: 'dGVzdC1zYWx0LTMyLWJ5dGVzLWxvbmctZm9yLWFyZ29u',
+      encryption_version: 1,
     })
   }),
 
   http.post(`${API_BASE}/auth/register`, () => {
-    return HttpResponse.json({
-      success: true,
-      message: 'User registered successfully',
-    })
+    return HttpResponse.json(
+      { message: 'Registration request accepted. If this email is eligible, you can now sign in.' },
+      { status: 202 }
+    )
   }),
 
-  http.post(`${API_BASE}/auth/forgot-password`, () => {
+  http.post(`${API_BASE}/auth/password/reset-request`, () => {
     return HttpResponse.json({
-      success: true,
-      message: 'Password reset email sent',
+      message: 'If the email exists, a password reset link has been sent',
     })
   }),
 
   http.post(`${API_BASE}/auth/mfa/verify`, () => {
     return HttpResponse.json({
-      message: 'MFA verification handled by Clerk - this endpoint is deprecated',
-      deprecated: true,
+      token: 'test-token',
+      user_id: 'user_test',
+      is_admin: false,
+      expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
     })
   }),
 
@@ -85,13 +91,13 @@ export const handlers = [
   // Share links endpoints
   http.get(`${API_BASE}/share-links`, () => {
     return HttpResponse.json({
-      shareLinks: [],
+      share_links: [],
       total: 0,
     })
   }),
 
   // Health check
-  http.get(`${API_BASE}/health`, () => {
+  http.get(`${API_BASE}/health/live`, () => {
     return HttpResponse.json({
       status: 'ok',
       timestamp: new Date().toISOString(),

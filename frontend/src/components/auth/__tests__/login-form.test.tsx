@@ -1,68 +1,122 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { LoginForm } from '../login-form'
+import { ApiError } from '@/services/api/apiClient'
+
+const login = vi.fn()
+const verifyMFA = vi.fn()
+const cancelMFA = vi.fn()
+
+vi.mock('@/services/api/authService', async () => {
+  const actual = await vi.importActual<typeof import('@/services/api/authService')>(
+    '@/services/api/authService'
+  )
+  return {
+    ...actual,
+    authService: {
+      login: (...args: unknown[]) => login(...args),
+      verifyMFA: (...args: unknown[]) => verifyMFA(...args),
+      cancelMFA: () => cancelMFA(),
+    },
+  }
+})
 
 describe('LoginForm', () => {
-  const mockOnToggleMode = vi.fn()
+  const onSuccess = vi.fn()
+  const onRegister = vi.fn()
+  const onForgotPassword = vi.fn()
 
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
-  describe('initial render', () => {
-    it('should render Clerk SignIn component', async () => {
-      render(<LoginForm onToggleMode={mockOnToggleMode} />)
+  const renderForm = () =>
+    render(
+      <LoginForm
+        onSuccess={onSuccess}
+        onRegister={onRegister}
+        onForgotPassword={onForgotPassword}
+      />
+    )
 
-      // The SignIn component from Clerk should be rendered
-      // With our global Clerk mock, it should show Sign In text
-      await waitFor(() => {
-        expect(screen.getByText('Sign In')).toBeInTheDocument()
-      })
-    })
+  const fillCredentials = async () => {
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Email'), ' me@x.io ')
+    await user.type(screen.getByLabelText('Password'), 'Secret-Password-1')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    return user
+  }
 
-    it('should render animated title if provided', async () => {
-      const animatedTitle = <div data-testid="animated-title">Welcome Back</div>
-      render(<LoginForm onToggleMode={mockOnToggleMode} animatedTitle={animatedTitle} />)
+  it('signs in with email and password', async () => {
+    login.mockResolvedValueOnce({ status: 'authenticated' })
+    renderForm()
 
-      expect(await screen.findByTestId('animated-title')).toBeInTheDocument()
-      expect(await screen.findByText('Welcome Back')).toBeInTheDocument()
-    })
+    await fillCredentials()
 
-    it('should have toggle mode link for registration', async () => {
-      render(<LoginForm onToggleMode={mockOnToggleMode} />)
-
-      // Should show the toggle mode link that calls onToggleMode
-      const toggleLink = await screen.findByText(/don't have an account/i)
-      expect(toggleLink).toBeInTheDocument()
-    })
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled())
+    expect(login).toHaveBeenCalledWith('me@x.io', 'Secret-Password-1')
   })
 
-  describe('toggle mode', () => {
-    it('should call onToggleMode when clicking registration link', async () => {
-      render(<LoginForm onToggleMode={mockOnToggleMode} />)
+  it('shows an error for bad credentials', async () => {
+    login.mockRejectedValueOnce(new ApiError('Invalid credentials', 401, 'INVALID_CREDENTIALS'))
+    renderForm()
 
-      const toggleLink = await screen.findByText(/sign up/i)
-      toggleLink.click()
+    await fillCredentials()
 
-      expect(mockOnToggleMode).toHaveBeenCalled()
-    })
+    expect(await screen.findByText('Invalid email or password.')).toBeInTheDocument()
+    expect(onSuccess).not.toHaveBeenCalled()
   })
 
-  describe('Clerk integration', () => {
-    it('should render with custom appearance', async () => {
-      render(<LoginForm onToggleMode={mockOnToggleMode} />)
+  it('shows the lockout message for a locked account', async () => {
+    login.mockRejectedValueOnce(new ApiError('account locked', 403, 'ACCOUNT_LOCKED'))
+    renderForm()
 
-      await waitFor(() => {
-        expect(screen.getByText('Sign In')).toBeInTheDocument()
-      })
-    })
+    await fillCredentials()
 
-    it('should render with signUpUrl to /register', async () => {
-      render(<LoginForm onToggleMode={mockOnToggleMode} />)
+    expect(await screen.findByText(/account locked/i)).toBeInTheDocument()
+  })
 
-      await waitFor(() => {
-        expect(screen.getByText('Sign In')).toBeInTheDocument()
-      })
-    })
+  it('asks for a verification code when MFA is required', async () => {
+    login.mockResolvedValueOnce({ status: 'mfa_required' })
+    verifyMFA.mockResolvedValueOnce(undefined)
+    renderForm()
+
+    const user = await fillCredentials()
+    const codeInput = await screen.findByLabelText('Verification code')
+    expect(onSuccess).not.toHaveBeenCalled()
+
+    await user.type(codeInput, '123456')
+    await user.click(screen.getByRole('button', { name: 'Verify' }))
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled())
+    expect(verifyMFA).toHaveBeenCalledWith('123456')
+  })
+
+  it('shows an error for a wrong MFA code and can go back', async () => {
+    login.mockResolvedValueOnce({ status: 'mfa_required' })
+    verifyMFA.mockRejectedValueOnce(new ApiError('Invalid MFA code', 401, 'INVALID_MFA_CODE'))
+    renderForm()
+
+    const user = await fillCredentials()
+    await user.type(await screen.findByLabelText('Verification code'), '000000')
+    await user.click(screen.getByRole('button', { name: 'Verify' }))
+
+    expect(await screen.findByText('Invalid verification code.')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Back to sign in' }))
+    expect(cancelMFA).toHaveBeenCalled()
+    expect(screen.getByLabelText('Email')).toBeInTheDocument()
+  })
+
+  it('links to registration and password reset', async () => {
+    const user = userEvent.setup()
+    renderForm()
+
+    await user.click(screen.getByRole('button', { name: 'Create one' }))
+    await user.click(screen.getByRole('button', { name: 'Forgot password?' }))
+
+    expect(onRegister).toHaveBeenCalled()
+    expect(onForgotPassword).toHaveBeenCalled()
   })
 })

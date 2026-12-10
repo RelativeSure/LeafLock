@@ -1,112 +1,198 @@
 /**
- * Pure Clerk Login Form
+ * Login Form
  *
- * @description
- * Pure Clerk authentication implementation.
- * This component uses Clerk's native SignIn component with custom styling.
- *
- * @features
- * - Pure Clerk SignIn component with custom appearance
- * - No legacy authentication methods
- * - Direct integration with Clerk's authentication system
- * - Custom styling to match LeafLock design system
+ * Two steps:
+ * 1. Email and password -> `POST /auth/login`. The note-encryption key is
+ *    derived from the password during this step, so notes unlock without a
+ *    second password prompt.
+ * 2. When the account has MFA enabled, a TOTP or backup code ->
+ *    `POST /auth/mfa/verify`.
  */
 
 import * as React from 'react'
-import { SignIn } from '@clerk/clerk-react'
+import { Loader2, Lock, Mail, ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { authService, authErrorMessage } from '@/services/api/authService'
 
-export function LoginForm({
-  onToggleMode,
-  animatedTitle,
-}: {
-  onToggleMode: () => void
-  animatedTitle?: React.ReactNode
-}) {
+export interface LoginFormProps {
+  onSuccess: () => void
+  onRegister?: () => void
+  onForgotPassword?: () => void
+}
+
+export function LoginForm({ onSuccess, onRegister, onForgotPassword }: LoginFormProps) {
+  const [step, setStep] = React.useState<'credentials' | 'mfa'>('credentials')
+  const [email, setEmail] = React.useState('')
+  const [password, setPassword] = React.useState('')
+  const [code, setCode] = React.useState('')
+  const [error, setError] = React.useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = React.useState(false)
+
+  const handleCredentials = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setError(null)
+    setIsSubmitting(true)
+    try {
+      const result = await authService.login(email.trim(), password)
+      setPassword('')
+      if (result.status === 'mfa_required') {
+        setStep('mfa')
+      } else {
+        onSuccess()
+      }
+    } catch (err) {
+      setError(authErrorMessage(err, 'Login failed'))
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const handleMfa = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setError(null)
+    setIsSubmitting(true)
+    try {
+      await authService.verifyMFA(code.trim())
+      onSuccess()
+    } catch (err) {
+      setError(authErrorMessage(err, 'Verification failed'))
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const handleBack = () => {
+    authService.cancelMFA()
+    setCode('')
+    setError(null)
+    setStep('credentials')
+  }
+
+  if (step === 'mfa') {
+    return (
+      <Card className="w-full max-w-md mx-auto">
+        <CardHeader className="text-center">
+          <CardTitle className="flex items-center justify-center gap-2 text-2xl">
+            <ShieldCheck className="h-6 w-6" aria-hidden="true" />
+            Two-factor authentication
+          </CardTitle>
+          <CardDescription>
+            Enter the 6-digit code from your authenticator app, or one of your backup codes.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleMfa} className="space-y-4" noValidate>
+            {error && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+            <div className="space-y-2">
+              <Label htmlFor="mfa-code">Verification code</Label>
+              <Input
+                id="mfa-code"
+                inputMode="text"
+                autoComplete="one-time-code"
+                autoFocus
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder="123456"
+                required
+              />
+            </div>
+            <Button type="submit" className="w-full" disabled={isSubmitting || !code.trim()}>
+              {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
+              Verify
+            </Button>
+            <Button type="button" variant="ghost" className="w-full" onClick={handleBack}>
+              Back to sign in
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+    )
+  }
+
   return (
-    <div className="w-full max-w-md mx-auto">
-      {animatedTitle && <div className="mb-8 text-center">{animatedTitle}</div>}
-
-      <SignIn
-        routing="path"
-        path="/login"
-        signUpUrl="/register"
-        fallbackRedirectUrl="/"
-        appearance={{
-          elements: {
-            // Root container
-            rootBox: 'w-full',
-            card: 'w-full bg-transparent border-0 shadow-none p-0 space-y-6',
-
-            // Header
-            headerTitle: 'clerk-title-enhanced',
-            headerSubtitle: 'clerk-subtitle-enhanced',
-
-            // Form fields
-            formFieldLabel: 'clerk-label-enhanced',
-            formFieldInput: 'clerk-input-enhanced',
-            formFieldInput__emailAddress: 'clerk-input-enhanced',
-            formFieldInput__password: 'clerk-input-enhanced',
-            formFieldInput__code: 'clerk-code-input-enhanced', // 2FA code input - matches email format
-            formFieldInputShowPasswordButton:
-              'text-muted-foreground hover:text-foreground hover:scale-110 transition-all',
-            formFieldErrorText: 'clerk-message-error-enhanced',
-            formFieldSuccessText: 'clerk-message-success-enhanced',
-            formFieldHintText: 'text-muted-foreground text-xs mt-2',
-
-            // Primary action buttons
-            formButtonPrimary: 'clerk-button-primary-enhanced',
-            formButtonReset: 'clerk-button-secondary-enhanced',
-
-            // Social auth buttons
-            socialButtonsBlockButton: 'clerk-social-button-enhanced',
-            socialButtonsBlockButtonText: 'font-medium',
-            socialButtonsProviderIcon: 'clerk-social-icon-enhanced',
-
-            // Footer and links
-            footerActionText: 'clerk-footer-text-enhanced',
-            footerActionLink: 'clerk-footer-link-enhanced',
-            footer: 'clerk-footer-enhanced',
-
-            // Divider
-            dividerLine: 'clerk-divider-enhanced',
-            dividerText: 'clerk-divider-text-enhanced',
-
-            // Loading and spinners
-            spinner: 'clerk-spinner-enhanced',
-          },
-          variables: {
-            colorPrimary: '#3b82f6',
-            colorBackground: 'transparent',
-            colorText: '#f8fafc',
-            colorInputBackground: 'rgba(30, 41, 59, 0.8)',
-            colorInputText: '#f8fafc',
-            fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-            fontSize: '16px',
-            borderRadius: '12px',
-            spacingUnit: '6px',
-          },
-          layout: {
-            socialButtonsPlacement: 'bottom',
-            socialButtonsVariant: 'blockButton',
-            helpPageUrl: '/help',
-            showOptionalFields: true,
-          },
-        }}
-      />
-
-      <div className="mt-6 text-center">
-        <p className="text-sm text-muted-foreground">
-          Don't have an account?{' '}
-          <Button
-            variant="link"
-            onClick={onToggleMode}
-            className="text-primary hover:text-primary/90 font-medium underline-offset-4 hover:underline transition-all p-0 h-auto"
-          >
-            Sign up
+    <Card className="w-full max-w-md mx-auto">
+      <CardHeader className="text-center">
+        <CardTitle className="text-2xl">Sign in to LeafLock</CardTitle>
+        <CardDescription>Your password also unlocks your encrypted notes.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={handleCredentials} className="space-y-4">
+          {error && (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+          <div className="space-y-2">
+            <Label htmlFor="login-email">Email</Label>
+            <div className="relative">
+              <Mail
+                className="absolute left-3 top-3 h-4 w-4 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                id="login-email"
+                type="email"
+                autoComplete="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                className="pl-10"
+              />
+            </div>
+          </div>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="login-password">Password</Label>
+              {onForgotPassword && (
+                <Button
+                  type="button"
+                  variant="link"
+                  className="h-auto p-0 text-xs"
+                  onClick={onForgotPassword}
+                >
+                  Forgot password?
+                </Button>
+              )}
+            </div>
+            <div className="relative">
+              <Lock
+                className="absolute left-3 top-3 h-4 w-4 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                id="login-password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                className="pl-10"
+              />
+            </div>
+          </div>
+          <Button type="submit" className="w-full" disabled={isSubmitting}>
+            {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
+            Sign in
           </Button>
-        </p>
-      </div>
-    </div>
+          {onRegister && (
+            <p className="text-center text-sm text-muted-foreground">
+              Don&apos;t have an account?{' '}
+              <Button type="button" variant="link" className="h-auto p-0" onClick={onRegister}>
+                Create one
+              </Button>
+            </p>
+          )}
+        </form>
+      </CardContent>
+    </Card>
   )
 }

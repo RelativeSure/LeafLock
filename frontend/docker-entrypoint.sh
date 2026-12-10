@@ -214,22 +214,9 @@ if [ -f "$INDEX_HTML" ]; then
   # Create meta tags for runtime configuration
   META_TAGS=""
 
-  if [ -n "${VITE_CLERK_PUBLISHABLE_KEY:-}" ]; then
-    META_TAGS="${META_TAGS}<meta name=\"clerk-publishable-key\" content=\"${VITE_CLERK_PUBLISHABLE_KEY}\">"
-    key_preview=$(printf '%s' "$VITE_CLERK_PUBLISHABLE_KEY" | cut -c1-20)
-    log "✅ Injected VITE_CLERK_PUBLISHABLE_KEY (${key_preview}...)"
-  else
-    log "⚠️  VITE_CLERK_PUBLISHABLE_KEY not found in environment"
-  fi
-
   if [ -n "${VITE_API_URL:-}" ]; then
     META_TAGS="${META_TAGS}<meta name=\"api-url\" content=\"${VITE_API_URL}\">"
     log "✅ Injected VITE_API_URL (${VITE_API_URL})"
-  fi
-
-  if [ -n "${VITE_CLERK_JWT_TEMPLATE:-}" ]; then
-    META_TAGS="${META_TAGS}<meta name=\"clerk-jwt-template\" content=\"${VITE_CLERK_JWT_TEMPLATE}\">"
-    log "✅ Injected VITE_CLERK_JWT_TEMPLATE (${VITE_CLERK_JWT_TEMPLATE})"
   fi
 
   # Inject meta tags before </head> if any exist

@@ -15,10 +15,10 @@ vi.mock('@/services/api', () => ({
     restoreNote: vi.fn(),
     permanentlyDeleteNote: vi.fn(),
     getTrash: vi.fn(),
+    getNote: vi.fn(),
     createFolder: vi.fn(),
-    updateFolder: vi.fn(),
     deleteFolder: vi.fn(),
-    createNoteVersion: vi.fn(),
+    moveNoteToFolder: vi.fn(),
     getNoteVersions: vi.fn(),
     restoreNoteVersion: vi.fn(),
     deleteNoteVersion: vi.fn(),
@@ -27,20 +27,26 @@ vi.mock('@/services/api', () => ({
     bulkDeleteNotes: vi.fn(),
     bulkRestoreNotes: vi.fn(),
     bulkPermanentlyDeleteNotes: vi.fn(),
-    moveNotesToFolder: vi.fn(),
-    addTagsToNotes: vi.fn(),
-    removeTagsFromNotes: vi.fn(),
   },
   organizationService: {
     getTags: vi.fn(),
     createTag: vi.fn(),
     deleteTag: vi.fn(),
+    assignTagToNote: vi.fn(),
+    removeTagFromNote: vi.fn(),
   },
   socialService: {
+    togglePin: vi.fn(),
     createNoteLink: vi.fn(),
     getNoteLinks: vi.fn(),
     getNoteBacklinks: vi.fn(),
     deleteNoteLink: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/api/searchService', () => ({
+  searchService: {
+    searchNotes: vi.fn(() => Promise.resolve({ notes: [], total: 0, limit: 1000, offset: 0 })),
   },
 }))
 
@@ -145,7 +151,6 @@ describe('notesStore', () => {
       expect(typeof state.deleteNote).toBe('function')
       expect(typeof state.selectNote).toBe('function')
       expect(typeof state.createFolder).toBe('function')
-      expect(typeof state.updateFolder).toBe('function')
       expect(typeof state.deleteFolder).toBe('function')
     })
   })
@@ -226,6 +231,12 @@ describe('notesStore', () => {
         .mockResolvedValueOnce('encrypted-content')
 
       vi.mocked(contentService.createNote).mockResolvedValue(mockNote)
+      vi.mocked(organizationService.createTag).mockResolvedValue({
+        id: 'tag-id-1',
+        name: 'tag1',
+        color: '#3b82f6',
+        userId: '123',
+      })
 
       const createdNote = await useNotesStore.getState().createNote(noteInput)
 
@@ -234,16 +245,17 @@ describe('notesStore', () => {
       expect(contentService.createNote).toHaveBeenCalledWith({
         title: 'encrypted-title',
         content: 'encrypted-content',
-        folderId: null,
-        tags: ['tag1'],
         pinned: false,
         encrypted: true,
         encryptionVersion: 1,
         userId: '123',
       })
-      expect(createdNote).toEqual(mockNote)
-      expect(useNotesStore.getState().notes).toContain(mockNote)
-      expect(useNotesStore.getState().selectedNote).toEqual(mockNote)
+      expect(organizationService.assignTagToNote).toHaveBeenCalledWith(mockNote.id, 'tag-id-1')
+      expect(contentService.moveNoteToFolder).not.toHaveBeenCalled()
+      const expected = { ...mockNote, folderId: null, tags: ['tag1'] }
+      expect(createdNote).toEqual(expected)
+      expect(useNotesStore.getState().notes).toContainEqual(expected)
+      expect(useNotesStore.getState().selectedNote).toEqual(expected)
     })
 
     it('should use selected folder when creating note', async () => {
@@ -257,11 +269,7 @@ describe('notesStore', () => {
 
       await useNotesStore.getState().createNote({ title: 'Test', content: 'Content' })
 
-      expect(contentService.createNote).toHaveBeenCalledWith(
-        expect.objectContaining({
-          folderId: 'folder-1',
-        })
-      )
+      expect(contentService.moveNoteToFolder).toHaveBeenCalledWith(mockNote.id, 'folder-1')
     })
 
     it('should override folder if provided in note input', async () => {
@@ -279,11 +287,7 @@ describe('notesStore', () => {
         folderId: 'folder-2',
       })
 
-      expect(contentService.createNote).toHaveBeenCalledWith(
-        expect.objectContaining({
-          folderId: 'folder-2',
-        })
-      )
+      expect(contentService.moveNoteToFolder).toHaveBeenCalledWith(mockNote.id, 'folder-2')
     })
 
     it('should throw error if no user is logged in', async () => {
@@ -346,12 +350,10 @@ describe('notesStore', () => {
       expect(contentService.updateNote).toHaveBeenCalledWith(mockNote.id, {
         title: 'encrypted-new-title',
         content: 'encrypted-new-content',
-        tags: mockNote.tags,
-        folderId: mockNote.folderId,
-        pinned: true,
-        encrypted: true,
         encryptionVersion: 1,
       })
+      // Pinning goes through POST /notes/:id/pin, not the note update
+      expect(socialService.togglePin).toHaveBeenCalledWith(mockNote.id, true)
       expect(result).toEqual(updatedNote)
       expect(useNotesStore.getState().notes[0]).toEqual(updatedNote)
     })
@@ -365,7 +367,8 @@ describe('notesStore', () => {
       })
 
       expect(result).toBe(mockNote)
-      expect(contentService.updateNote).toHaveBeenCalled()
+      // Nothing to save: no title/content change means no PUT
+      expect(contentService.updateNote).not.toHaveBeenCalled()
     })
   })
 
@@ -425,26 +428,14 @@ describe('notesStore', () => {
       })
     })
 
-    it('creates a note version with current encrypted payload', async () => {
-      const version = { id: 'version-1' } as any
-      vi.mocked(contentService.createNoteVersion).mockResolvedValue(version)
-
-      const result = await useNotesStore.getState().createNoteVersion(mockNote.id, 'update')
-
-      expect(contentService.createNoteVersion).toHaveBeenCalledWith({
-        noteId: mockNote.id,
-        title: mockNote.title,
-        content: mockNote.content,
-        changeDescription: 'update',
-      })
-      expect(result).toBe(version)
-    })
-
     it('restores a note version and updates selected note', async () => {
       const restored = { ...mockNote, title: 'restored title' }
-      vi.mocked(contentService.restoreNoteVersion).mockResolvedValue(restored)
+      vi.mocked(contentService.restoreNoteVersion).mockResolvedValue('Note restored')
+      vi.mocked(contentService.getNote).mockResolvedValue(restored)
 
-      await useNotesStore.getState().restoreNoteVersion('version-123')
+      await useNotesStore.getState().restoreNoteVersion(mockNote.id, 3)
+
+      expect(contentService.restoreNoteVersion).toHaveBeenCalledWith(mockNote.id, 3)
 
       expect(useNotesStore.getState().notes[0].title).toBe('restored title')
       expect(useNotesStore.getState().selectedNote?.title).toBe('restored title')
@@ -473,31 +464,40 @@ describe('notesStore', () => {
     })
 
     it('moves notes to folder and updates state', async () => {
-      vi.mocked(contentService.moveNotesToFolder).mockResolvedValue(undefined as never)
-
       await useNotesStore.getState().moveNotesToFolder(['note-1', 'note-2'], 'folder-x')
 
-      expect(contentService.moveNotesToFolder).toHaveBeenCalledWith(
-        ['note-1', 'note-2'],
-        'folder-x'
-      )
+      expect(contentService.moveNoteToFolder).toHaveBeenCalledWith('note-1', 'folder-x')
+      expect(contentService.moveNoteToFolder).toHaveBeenCalledWith('note-2', 'folder-x')
       const notes = useNotesStore.getState().notes
       expect(notes.every((note) => note.folderId === 'folder-x')).toBe(true)
     })
 
     it('adds tags to selected notes', async () => {
-      vi.mocked(contentService.addTagsToNotes).mockResolvedValue(undefined as never)
+      localStorage.setItem('user', JSON.stringify(mockUser))
+      vi.mocked(organizationService.createTag).mockResolvedValue({
+        id: 'tag-beta',
+        name: 'beta',
+        color: '#3b82f6',
+        userId: '123',
+      })
 
       await useNotesStore.getState().addTagsToNotes(['note-1', 'note-2'], ['beta'])
+
+      expect(organizationService.assignTagToNote).toHaveBeenCalledWith('note-1', 'tag-beta')
+      expect(organizationService.assignTagToNote).toHaveBeenCalledWith('note-2', 'tag-beta')
 
       const second = useNotesStore.getState().notes.find((note) => note.id === 'note-2')
       expect(second?.tags).toEqual(expect.arrayContaining(['alpha', 'beta']))
     })
 
     it('removes tags from selected notes', async () => {
-      vi.mocked(contentService.removeTagsFromNotes).mockResolvedValue(undefined as never)
+      useNotesStore.setState({
+        tags: [{ id: 'tag-alpha', name: 'alpha', color: '#000000', userId: '123' }],
+      })
 
       await useNotesStore.getState().removeTagsFromNotes(['note-2'], ['alpha'])
+
+      expect(organizationService.removeTagFromNote).toHaveBeenCalledWith('note-2', 'tag-alpha')
 
       const second = useNotesStore.getState().notes.find((note) => note.id === 'note-2')
       expect(second?.tags).toEqual([])
@@ -614,6 +614,31 @@ describe('notesStore', () => {
 
       const state = useNotesStore.getState()
       expect(state.notes.find((n) => n.id === 'note-1')?.pinned).toBe(true)
+      expect(socialService.togglePin).toHaveBeenCalledWith('note-1', true)
+      expect(contentService.updateNote).not.toHaveBeenCalled()
+    })
+
+    it('moves the note through the folder endpoint', async () => {
+      await useNotesStore.getState().updateNote('note-1', { folderId: 'folder-9' })
+
+      expect(contentService.moveNoteToFolder).toHaveBeenCalledWith('note-1', 'folder-9')
+      expect(useNotesStore.getState().notes[0].folderId).toBe('folder-9')
+    })
+
+    it('syncs tag changes through the note tag endpoints', async () => {
+      useNotesStore.setState({
+        notes: [{ ...mockNote, tags: ['old'] }],
+        tags: [
+          { id: 'tag-old', name: 'old', color: '#000000', userId: '123' },
+          { id: 'tag-new', name: 'new', color: '#000000', userId: '123' },
+        ],
+      })
+
+      await useNotesStore.getState().updateNote('note-1', { tags: ['new'] })
+
+      expect(organizationService.assignTagToNote).toHaveBeenCalledWith('note-1', 'tag-new')
+      expect(organizationService.removeTagFromNote).toHaveBeenCalledWith('note-1', 'tag-old')
+      expect(useNotesStore.getState().notes[0].tags).toEqual(['new'])
     })
 
     it('should return current note if no meaningful changes', async () => {
@@ -894,42 +919,6 @@ describe('notesStore', () => {
   })
 
   describe('Note Version Management', () => {
-    describe('createNoteVersion', () => {
-      beforeEach(() => {
-        useNotesStore.setState({ notes: [mockNote] })
-      })
-
-      it('should create a note version', async () => {
-        const mockVersion = {
-          id: 'version-1',
-          noteId: 'note-1',
-          versionNumber: 1,
-          title: mockNote.title,
-          content: mockNote.content,
-          createdBy: '123',
-          changeDescription: 'Initial version',
-          createdAt: new Date().toISOString(),
-        }
-        vi.mocked(contentService.createNoteVersion).mockResolvedValue(mockVersion)
-
-        const result = await useNotesStore.getState().createNoteVersion('note-1', 'Initial version')
-
-        expect(contentService.createNoteVersion).toHaveBeenCalledWith({
-          noteId: 'note-1',
-          title: mockNote.title,
-          content: mockNote.content,
-          changeDescription: 'Initial version',
-        })
-        expect(result).toEqual(mockVersion)
-      })
-
-      it('should throw error if note not found', async () => {
-        await expect(useNotesStore.getState().createNoteVersion('non-existent')).rejects.toThrow(
-          'Note not found'
-        )
-      })
-    })
-
     describe('getNoteVersions', () => {
       it('should get note versions', async () => {
         const versions = [
@@ -960,11 +949,13 @@ describe('notesStore', () => {
 
       it('should restore a note version', async () => {
         const restoredNote = { ...mockNote, title: 'Restored Title' }
-        vi.mocked(contentService.restoreNoteVersion).mockResolvedValue(restoredNote)
+        vi.mocked(contentService.restoreNoteVersion).mockResolvedValue('Note restored')
+        vi.mocked(contentService.getNote).mockResolvedValue(restoredNote)
 
-        await useNotesStore.getState().restoreNoteVersion('version-1')
+        await useNotesStore.getState().restoreNoteVersion('note-1', 1)
 
-        expect(contentService.restoreNoteVersion).toHaveBeenCalledWith('version-1')
+        expect(contentService.restoreNoteVersion).toHaveBeenCalledWith('note-1', 1)
+        expect(contentService.getNote).toHaveBeenCalledWith('note-1')
         expect(useNotesStore.getState().notes[0].title).toBe('Restored Title')
         expect(useNotesStore.getState().selectedNote?.title).toBe('Restored Title')
       })
@@ -974,9 +965,9 @@ describe('notesStore', () => {
       it('should delete a note version', async () => {
         vi.mocked(contentService.deleteNoteVersion).mockResolvedValue(undefined)
 
-        await useNotesStore.getState().deleteNoteVersion('version-1')
+        await useNotesStore.getState().deleteNoteVersion('note-1', 'version-1')
 
-        expect(contentService.deleteNoteVersion).toHaveBeenCalledWith('version-1')
+        expect(contentService.deleteNoteVersion).toHaveBeenCalledWith('note-1', 'version-1')
       })
     })
 
@@ -1064,14 +1055,10 @@ describe('notesStore', () => {
       })
 
       it('should move notes to a folder', async () => {
-        vi.mocked(contentService.moveNotesToFolder).mockResolvedValue(undefined)
-
         await useNotesStore.getState().moveNotesToFolder(['note-1', 'note-2'], 'folder-1')
 
-        expect(contentService.moveNotesToFolder).toHaveBeenCalledWith(
-          ['note-1', 'note-2'],
-          'folder-1'
-        )
+        expect(contentService.moveNoteToFolder).toHaveBeenCalledTimes(2)
+        expect(contentService.moveNoteToFolder).toHaveBeenCalledWith('note-1', 'folder-1')
         expect(useNotesStore.getState().notes[0].folderId).toBe('folder-1')
         expect(useNotesStore.getState().notes[1].folderId).toBe('folder-1')
       })
@@ -1081,25 +1068,26 @@ describe('notesStore', () => {
       beforeEach(() => {
         const note1 = { ...mockNote, id: 'note-1', tags: ['existing'] }
         const note2 = { ...mockNote, id: 'note-2', tags: [] }
-        useNotesStore.setState({ notes: [note1, note2] })
+        useNotesStore.setState({
+          notes: [note1, note2],
+          tags: [
+            { id: 'tag-existing', name: 'existing', color: '#000000', userId: '123' },
+            { id: 'tag-new', name: 'new-tag', color: '#000000', userId: '123' },
+          ],
+        })
       })
 
       it('should add tags to notes', async () => {
-        vi.mocked(contentService.addTagsToNotes).mockResolvedValue(undefined)
-
         await useNotesStore.getState().addTagsToNotes(['note-1', 'note-2'], ['new-tag'])
 
-        expect(contentService.addTagsToNotes).toHaveBeenCalledWith(
-          ['note-1', 'note-2'],
-          ['new-tag']
-        )
+        expect(organizationService.assignTagToNote).toHaveBeenCalledWith('note-1', 'tag-new')
+        expect(organizationService.assignTagToNote).toHaveBeenCalledWith('note-2', 'tag-new')
+        expect(organizationService.createTag).not.toHaveBeenCalled()
         expect(useNotesStore.getState().notes[0].tags).toContain('new-tag')
         expect(useNotesStore.getState().notes[1].tags).toContain('new-tag')
       })
 
       it('should not duplicate existing tags', async () => {
-        vi.mocked(contentService.addTagsToNotes).mockResolvedValue(undefined)
-
         await useNotesStore.getState().addTagsToNotes(['note-1'], ['existing'])
 
         const tags = useNotesStore.getState().notes[0].tags
@@ -1111,18 +1099,17 @@ describe('notesStore', () => {
       beforeEach(() => {
         const note1 = { ...mockNote, id: 'note-1', tags: ['tag1', 'tag2'] }
         const note2 = { ...mockNote, id: 'note-2', tags: ['tag1'] }
-        useNotesStore.setState({ notes: [note1, note2] })
+        useNotesStore.setState({
+          notes: [note1, note2],
+          tags: [{ id: 'tag-1', name: 'tag1', color: '#000000', userId: '123' }],
+        })
       })
 
       it('should remove tags from notes', async () => {
-        vi.mocked(contentService.removeTagsFromNotes).mockResolvedValue(undefined)
-
         await useNotesStore.getState().removeTagsFromNotes(['note-1', 'note-2'], ['tag1'])
 
-        expect(contentService.removeTagsFromNotes).toHaveBeenCalledWith(
-          ['note-1', 'note-2'],
-          ['tag1']
-        )
+        expect(organizationService.removeTagFromNote).toHaveBeenCalledWith('note-1', 'tag-1')
+        expect(organizationService.removeTagFromNote).toHaveBeenCalledWith('note-2', 'tag-1')
         expect(useNotesStore.getState().notes[0].tags).not.toContain('tag1')
         expect(useNotesStore.getState().notes[1].tags).not.toContain('tag1')
       })

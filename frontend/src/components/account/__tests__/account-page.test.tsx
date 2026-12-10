@@ -9,8 +9,8 @@ vi.mock('@tanstack/react-router', () => ({
   useSearch: vi.fn(() => ({ tab: 'profile' })),
 }))
 
-vi.mock('@/stores/clerkAuthStore', () => ({
-  useClerkAuthStore: vi.fn(() => ({
+vi.mock('@/stores/authStore', () => ({
+  useAuthStore: vi.fn(() => ({
     user: {
       id: 'user_test',
       email: 'test@example.com',
@@ -266,7 +266,7 @@ global.URL.revokeObjectURL = vi.fn()
 
 // Import after mocks
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { useClerkAuthStore } from '@/stores/clerkAuthStore'
+import { useAuthStore } from '@/stores/authStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useNotesStore } from '@/stores/notesStore'
 import { useTemplatesStore } from '@/stores/templatesStore'
@@ -896,7 +896,7 @@ describe('AccountPage', () => {
 
   describe('Error Handling', () => {
     it('should handle missing user data gracefully', () => {
-      vi.mocked(useClerkAuthStore).mockReturnValue({
+      vi.mocked(useAuthStore).mockReturnValue({
         user: null,
       })
 

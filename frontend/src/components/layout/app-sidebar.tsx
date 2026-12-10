@@ -13,7 +13,6 @@ import {
   User,
 } from 'lucide-react'
 import { Link, useNavigate, useLocation } from '@tanstack/react-router'
-import { useClerk } from '@clerk/clerk-react'
 
 import {
   Sidebar,
@@ -54,15 +53,15 @@ import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { UserAvatar } from '@/components/ui/user-avatar'
 
-import { useClerkAuthStore } from '@/stores/clerkAuthStore'
+import { useAuthStore } from '@/stores/authStore'
+import { authService } from '@/services/api/authService'
 import { useNotesStore } from '@/stores/notesStore'
 import { TemplatesDialog } from '../dashboard/templates-dialog'
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { user } = useClerkAuthStore()
-  const clerk = useClerk()
+  const { user } = useAuthStore()
   const {
     folders,
     tags,
@@ -88,7 +87,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   }
 
   const handleLogout = async () => {
-    await clerk.signOut()
+    await authService.logout()
     navigate({ to: '/login' })
   }
 

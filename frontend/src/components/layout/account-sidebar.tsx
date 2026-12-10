@@ -17,7 +17,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { UserAvatar } from '@/components/ui/user-avatar'
 
-import { useClerkAuthStore } from '@/stores/clerkAuthStore'
+import { useAuthStore } from '@/stores/authStore'
 
 interface AccountSidebarProps extends React.ComponentProps<typeof Sidebar> {
   onClose: () => void
@@ -25,7 +25,7 @@ interface AccountSidebarProps extends React.ComponentProps<typeof Sidebar> {
 
 export function AccountSidebar({ onClose, ...props }: AccountSidebarProps) {
   const navigate = useNavigate()
-  const { user } = useClerkAuthStore()
+  const { user } = useAuthStore()
 
   const handleNavigation = (path: string) => {
     navigate({ to: path })

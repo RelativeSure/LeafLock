@@ -1,5 +1,5 @@
 import { ApiClient } from './apiClient'
-import { Tag, UserSettings, Note } from './types'
+import { Tag, UserSettings, Note, normalizeNoteResponse } from './types'
 
 class OrganizationService extends ApiClient {
   // Tags methods
@@ -8,11 +8,14 @@ class OrganizationService extends ApiClient {
     return response.tags || []
   }
 
+  /** `POST /tags` answers `{ id, message }`; the tag is rebuilt from the request. */
   async createTag(tag: Partial<Tag>): Promise<Tag> {
-    return this.request<Tag>('/tags', {
+    const color = tag.color || '#3b82f6'
+    const response = await this.request<{ id: string }>('/tags', {
       method: 'POST',
-      body: JSON.stringify(tag),
+      body: JSON.stringify({ name: tag.name, color }),
     })
+    return { id: response.id, name: tag.name ?? '', color, userId: tag.userId ?? '' }
   }
 
   async deleteTag(id: string): Promise<void> {
@@ -35,7 +38,8 @@ class OrganizationService extends ApiClient {
   }
 
   async getNotesByTag(tagId: string): Promise<Note[]> {
-    return this.request<Note[]>(`/tags/${tagId}/notes`)
+    const response = await this.request<{ notes?: unknown[] }>(`/tags/${tagId}/notes`)
+    return (response?.notes ?? []).map(normalizeNoteResponse)
   }
 
   // Settings methods
@@ -51,8 +55,8 @@ class OrganizationService extends ApiClient {
   }
 
   // Health check
-  async healthCheck(): Promise<any> {
-    return this.request('/health')
+  async healthCheck(): Promise<unknown> {
+    return this.request('/health/live')
   }
 }
 

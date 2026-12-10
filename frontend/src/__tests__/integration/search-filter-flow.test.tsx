@@ -7,7 +7,6 @@ vi.mock('@/services/api', () => ({
   contentService: {
     getNotes: vi.fn(),
     getFolders: vi.fn(),
-    searchNotes: vi.fn(),
   },
   organizationService: {
     getTags: vi.fn(),
@@ -15,7 +14,6 @@ vi.mock('@/services/api', () => ({
 }))
 
 // Import mocked services after mocks are declared
-import { contentService } from '@/services/api'
 
 describe('Integration: Search and Filter Flow', () => {
   const mockNotes: Note[] = [
@@ -393,32 +391,6 @@ describe('Integration: Search and Filter Flow', () => {
 
       expect(sorted[0].pinned).toBe(true)
       expect(sorted[0].title).toBe('Meeting Notes')
-    })
-  })
-
-  describe('API Search Integration', () => {
-    it('should call API search endpoint', async () => {
-      const searchResults = [mockNotes[0], mockNotes[2]]
-      vi.mocked(contentService.searchNotes).mockResolvedValue(searchResults as any)
-
-      const results = await contentService.searchNotes('project')
-
-      expect(contentService.searchNotes).toHaveBeenCalledWith('project')
-      expect(results).toHaveLength(2)
-    })
-
-    it('should handle API search errors', async () => {
-      vi.mocked(contentService.searchNotes).mockRejectedValue(new Error('Search failed'))
-
-      await expect(contentService.searchNotes('query')).rejects.toThrow('Search failed')
-    })
-
-    it('should return empty results for no matches', async () => {
-      vi.mocked(contentService.searchNotes).mockResolvedValue([])
-
-      const results = await contentService.searchNotes('nonexistent')
-
-      expect(results).toHaveLength(0)
     })
   })
 

@@ -88,13 +88,12 @@ describe('contentService', () => {
         '/notes',
         expect.objectContaining({
           method: 'POST',
+          // Folder and tags are not part of the note body; they have their own endpoints
           body: JSON.stringify({
             title_encrypted: 'encrypted-title',
             content_encrypted: 'encrypted-content',
-            folderId: 'folder-1',
-            tags: [],
-            pinned: false,
             encryption_version: 1,
+            is_pinned: false,
           }),
         })
       )
@@ -187,20 +186,6 @@ describe('contentService', () => {
     })
   })
 
-  describe('search', () => {
-    it('searches notes with query', async () => {
-      const { contentService, requestSpy } = await setupContentService()
-      requestSpy.mockResolvedValue({
-        notes: [{ id: 'note-1', title_encrypted: 'result', content_encrypted: 'test' }],
-      })
-
-      const result = await contentService.searchNotes('test query')
-
-      expect(requestSpy).toHaveBeenCalledWith('/notes/search?q=test%20query')
-      expect(result).toHaveLength(1)
-    })
-  })
-
   describe('folders', () => {
     it('gets all folders', async () => {
       const { contentService, requestSpy } = await setupContentService()
@@ -227,23 +212,6 @@ describe('contentService', () => {
         expect.objectContaining({
           method: 'POST',
           body: JSON.stringify({ name: 'New Folder' }),
-        })
-      )
-    })
-
-    it('updates a folder', async () => {
-      const { contentService, requestSpy } = await setupContentService()
-      requestSpy.mockResolvedValue({
-        folder: { id: 'folder-1', name: 'Updated' },
-      })
-
-      await contentService.updateFolder('folder-1', { name: 'Updated' })
-
-      expect(requestSpy).toHaveBeenCalledWith(
-        '/folders/folder-1',
-        expect.objectContaining({
-          method: 'PUT',
-          body: JSON.stringify({ name: 'Updated' }),
         })
       )
     })
@@ -382,42 +350,43 @@ describe('contentService', () => {
   })
 
   describe('note versions', () => {
-    it('creates a note version', async () => {
-      const { contentService, requestSpy } = await setupContentService()
-      requestSpy.mockResolvedValue({ version: { id: 'v-1' } })
-
-      await contentService.createNoteVersion({
-        noteId: 'note-1',
-        title: 'title',
-        content: 'content',
-      })
-
-      expect(requestSpy).toHaveBeenCalledWith(
-        '/notes/versions',
-        expect.objectContaining({ method: 'POST' })
-      )
-    })
-
     it('gets note versions', async () => {
       const { contentService, requestSpy } = await setupContentService()
-      requestSpy.mockResolvedValue([{ id: 'v-1', note_id: 'note-1' }])
+      requestSpy.mockResolvedValue({
+        versions: [
+          { id: 'v-1', version_number: 3, created_at: '2024-01-01T00:00:00Z', created_by: 'u-1' },
+        ],
+      })
 
       const result = await contentService.getNoteVersions('note-1')
 
       expect(requestSpy).toHaveBeenCalledWith('/notes/note-1/versions')
-      expect(result).toHaveLength(1)
+      expect(result).toEqual([
+        expect.objectContaining({
+          id: 'v-1',
+          noteId: 'note-1',
+          versionNumber: 3,
+          createdBy: 'u-1',
+        }),
+      ])
+    })
+
+    it('treats a null versions list as empty', async () => {
+      const { contentService, requestSpy } = await setupContentService()
+      requestSpy.mockResolvedValue({ versions: null })
+
+      await expect(contentService.getNoteVersions('note-1')).resolves.toEqual([])
     })
 
     it('restores a note version', async () => {
       const { contentService, requestSpy } = await setupContentService()
-      requestSpy.mockResolvedValue({
-        note: { id: 'note-1', title_encrypted: 'restored' },
-      })
+      requestSpy.mockResolvedValue({ message: 'Note restored to version 2' })
 
-      await contentService.restoreNoteVersion('v-1')
+      const message = await contentService.restoreNoteVersion('note-1', 2)
 
+      expect(message).toBe('Note restored to version 2')
       expect(requestSpy).toHaveBeenCalledWith(
-        '/notes/versions/v-1/restore',
+        '/notes/note-1/versions/2',
         expect.objectContaining({ method: 'POST' })
       )
     })
@@ -426,10 +395,10 @@ describe('contentService', () => {
       const { contentService, requestSpy } = await setupContentService()
       requestSpy.mockResolvedValue({})
 
-      await contentService.deleteNoteVersion('v-1')
+      await contentService.deleteNoteVersion('note-1', 'v-1')
 
       expect(requestSpy).toHaveBeenCalledWith(
-        '/notes/versions/v-1',
+        '/notes/note-1/versions/v-1',
         expect.objectContaining({ method: 'DELETE' })
       )
     })
@@ -508,24 +477,6 @@ describe('contentService', () => {
         expect.objectContaining({
           method: 'POST',
           body: JSON.stringify({ note_ids: ['note-1', 'note-2'] }),
-        })
-      )
-    })
-
-    it('moves multiple notes to folder', async () => {
-      const { contentService, requestSpy } = await setupContentService()
-      requestSpy.mockResolvedValue({})
-
-      await contentService.moveNotesToFolder(['note-1', 'note-2'], 'folder-1')
-
-      expect(requestSpy).toHaveBeenCalledWith(
-        '/notes/bulk/move',
-        expect.objectContaining({
-          method: 'POST',
-          body: JSON.stringify({
-            note_ids: ['note-1', 'note-2'],
-            folder_id: 'folder-1',
-          }),
         })
       )
     })

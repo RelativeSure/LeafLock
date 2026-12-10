@@ -1,40 +1,189 @@
-import {
-  ClerkApiClient,
-  ClerkApiError,
-  isAuthLoopError,
-  shouldRedirectToLogin,
-} from './clerkApiClient'
+/**
+ * API client shared by every service.
+ *
+ * - Adds `Authorization: Bearer <token>` from the auth store to each request.
+ * - On a 401 from a protected endpoint the session is cleared and the browser is
+ *   sent to /login.
+ * - Concurrent identical GETs (same method and URL) share one in-flight request.
+ *   Other methods are never deduplicated.
+ * - GETs are retried on network errors and 5xx responses; writes are not.
+ */
+
+import { getAuthToken, useAuthStore } from '@/stores/authStore'
 import { safeRedirectToLogin } from '@/lib/navigation'
 import { API_BASE_URL } from './types'
 
-export class ApiClient extends ClerkApiClient {
-  constructor(baseURL: string = API_BASE_URL) {
-    super(baseURL, {
-      enableDebug: import.meta.env.DEV,
-      maxRetries: 2,
-      retryOnAuthFailure: false,
-    })
-  }
+export class ApiError extends Error {
+  status?: number
+  code?: string
+  details?: unknown
 
-  // Override request to maintain backward compatibility with error handling
-  public async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    try {
-      return await super.request<T>(endpoint, options)
-    } catch (error) {
-      // Handle auth errors with backward-compatible redirect behavior
-      if (shouldRedirectToLogin(error) && typeof window !== 'undefined') {
-        console.warn('Authentication required - redirecting to login')
-        setTimeout(() => safeRedirectToLogin(), 50)
-      }
-
-      // Re-throw for backward compatibility
-      throw error
-    }
+  constructor(message: string, status?: number, code?: string, details?: unknown) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+    this.details = details
   }
 }
 
-// Export a singleton instance
-export const apiClient = new ApiClient()
+/**
+ * Endpoints where a 401 means "wrong password or code", not "session expired":
+ * the public auth endpoints, plus backup-code regeneration, which re-checks the
+ * password.
+ */
+const PUBLIC_ENDPOINTS = [
+  '/auth/login',
+  '/auth/register',
+  '/auth/registration',
+  '/auth/mfa/verify',
+  '/auth/password/',
+  '/auth/mfa/backup-codes/regenerate',
+]
 
-// Re-export error types for backward compatibility
-export { ClerkApiError, isAuthLoopError, shouldRedirectToLogin }
+export function isPublicEndpoint(endpoint: string): boolean {
+  return PUBLIC_ENDPOINTS.some((prefix) => endpoint.startsWith(prefix))
+}
+
+interface ApiClientOptions {
+  maxRetries?: number
+  retryDelay?: number
+}
+
+interface ErrorBody {
+  error?: string
+  message?: string
+  code?: string
+}
+
+const NETWORK_ERROR_PATTERNS = ['Failed to fetch', 'NetworkError', 'ECONNREFUSED', 'ETIMEDOUT']
+
+export class ApiClient {
+  protected baseURL: string
+  private maxRetries: number
+  private retryDelay: number
+  private pendingGets = new Map<string, Promise<unknown>>()
+
+  constructor(baseURL: string = API_BASE_URL, options: ApiClientOptions = {}) {
+    this.baseURL = baseURL.replace(/\/$/, '')
+    this.maxRetries = options.maxRetries ?? 2
+    this.retryDelay = options.retryDelay ?? 500
+  }
+
+  async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+    const method = (options.method || 'GET').toUpperCase()
+    if (method !== 'GET') {
+      return this.execute<T>(endpoint, { ...options, method }, 1)
+    }
+
+    const key = `${method} ${endpoint}`
+    const pending = this.pendingGets.get(key)
+    if (pending) {
+      return pending as Promise<T>
+    }
+
+    const promise = this.execute<T>(endpoint, { ...options, method }, 1).finally(() => {
+      this.pendingGets.delete(key)
+    })
+    this.pendingGets.set(key, promise)
+    return promise
+  }
+
+  async get<T>(endpoint: string): Promise<T> {
+    return this.request<T>(endpoint, { method: 'GET' })
+  }
+
+  async post<T>(endpoint: string, data?: unknown): Promise<T> {
+    return this.request<T>(endpoint, {
+      method: 'POST',
+      body: data === undefined ? undefined : JSON.stringify(data),
+    })
+  }
+
+  async put<T>(endpoint: string, data?: unknown): Promise<T> {
+    return this.request<T>(endpoint, {
+      method: 'PUT',
+      body: data === undefined ? undefined : JSON.stringify(data),
+    })
+  }
+
+  async delete<T>(endpoint: string): Promise<T> {
+    return this.request<T>(endpoint, { method: 'DELETE' })
+  }
+
+  private buildHeaders(options: RequestInit, token: string | null): Headers {
+    const headers = new Headers(options.headers)
+    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
+    if (!isFormData && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json')
+    }
+    if (token && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${token}`)
+    }
+    return headers
+  }
+
+  private async execute<T>(endpoint: string, options: RequestInit, attempt: number): Promise<T> {
+    const token = getAuthToken()
+    const canRetry = options.method === 'GET' && attempt <= this.maxRetries
+
+    let response: Response
+    try {
+      response = await fetch(`${this.baseURL}${endpoint}`, {
+        ...options,
+        headers: this.buildHeaders(options, token),
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (canRetry && NETWORK_ERROR_PATTERNS.some((p) => message.includes(p))) {
+        await this.sleep(this.retryDelay * attempt)
+        return this.execute<T>(endpoint, options, attempt + 1)
+      }
+      throw new ApiError('Network error occurred', undefined, 'NETWORK_ERROR', error)
+    }
+
+    if (!response.ok) {
+      if (response.status >= 500 && canRetry) {
+        await this.sleep(this.retryDelay * attempt)
+        return this.execute<T>(endpoint, options, attempt + 1)
+      }
+      throw await this.toError(response, endpoint)
+    }
+
+    if (response.status === 204) {
+      return null as T
+    }
+
+    const contentType = response.headers.get('content-type') || ''
+    if (contentType.includes('application/json')) {
+      return (await response.json()) as T
+    }
+    return (await response.text()) as T
+  }
+
+  private async toError(response: Response, endpoint: string): Promise<ApiError> {
+    const raw = await response.text()
+    let body: ErrorBody | null = null
+    try {
+      body = JSON.parse(raw) as ErrorBody
+    } catch {
+      body = null
+    }
+    const message =
+      body?.error || body?.message || raw || `HTTP ${response.status}: ${response.statusText}`
+
+    if (response.status === 401 && !isPublicEndpoint(endpoint)) {
+      useAuthStore.getState().clearSession()
+      safeRedirectToLogin()
+      return new ApiError(message, 401, 'SESSION_EXPIRED', body)
+    }
+
+    return new ApiError(message, response.status, body?.code, body)
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms))
+  }
+}
+
+export const apiClient = new ApiClient()

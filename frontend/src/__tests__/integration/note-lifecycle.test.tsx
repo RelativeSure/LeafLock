@@ -12,22 +12,30 @@ vi.mock('@/services/api', () => ({
     deleteNote: vi.fn(),
     restoreNote: vi.fn(),
     permanentlyDeleteNote: vi.fn(),
-    createNoteVersion: vi.fn(),
+    getNote: vi.fn(),
     getNoteVersions: vi.fn(),
     restoreNoteVersion: vi.fn(),
     compareNoteVersions: vi.fn(),
     getFolders: vi.fn(),
-    moveNotesToFolder: vi.fn(),
+    moveNoteToFolder: vi.fn(),
     bulkDeleteNotes: vi.fn(),
-    addTagsToNotes: vi.fn(),
   },
   organizationService: {
     getTags: vi.fn(),
     createTag: vi.fn(),
+    assignTagToNote: vi.fn(),
+    removeTagFromNote: vi.fn(),
   },
   socialService: {
+    togglePin: vi.fn(),
     shareNote: vi.fn(),
     getCollaborators: vi.fn(),
+  },
+}))
+
+vi.mock('@/services/api/searchService', () => ({
+  searchService: {
+    searchNotes: vi.fn(() => Promise.resolve({ notes: [], total: 0, limit: 1000, offset: 0 })),
   },
 }))
 
@@ -121,36 +129,26 @@ describe('Integration: Complete Note Lifecycle', () => {
 
       await useNotesStore.getState().createTag({ name: 'important' })
 
-      vi.mocked(contentService.addTagsToNotes).mockResolvedValue(undefined)
-
       await useNotesStore.getState().addTagsToNotes(['note-1'], ['important'])
 
+      expect(organizationService.assignTagToNote).toHaveBeenCalledWith('note-1', 'tag-1')
       expect(useNotesStore.getState().notes[0].tags).toContain('important')
 
-      // Step 4: Create version
-      const version = {
-        id: 'v1',
-        noteId: 'note-1',
-        versionNumber: 1,
-        title: 'encrypted-updated',
-        content: 'encrypted-updated',
-        createdAt: '2024-01-02',
-        createdBy: '123',
-        changeDescription: 'First save',
-      }
-
-      vi.mocked(contentService.createNoteVersion).mockResolvedValue(version)
-
-      const createdVersion = await useNotesStore
-        .getState()
-        .createNoteVersion('note-1', 'First save')
-
-      expect(createdVersion.versionNumber).toBe(1)
-
-      // Step 5: Share note
+      // Step 4: Share note
       vi.mocked(socialService.shareNote).mockResolvedValue(undefined)
       vi.mocked(socialService.getCollaborators).mockResolvedValue([
-        { id: '1', email: 'collaborator@example.com', permission: 'read' },
+        {
+          id: '1',
+          noteId: 'note-1',
+          userId: 'user-2',
+          email: 'collaborator@example.com',
+          permission: 'read',
+          canEdit: false,
+          canDelete: false,
+          canShare: false,
+          canComment: true,
+          createdAt: '2024-01-02',
+        },
       ])
 
       await socialService.shareNote('note-1', 'collaborator@example.com', 'read')
@@ -160,7 +158,7 @@ describe('Integration: Complete Note Lifecycle', () => {
       expect(collaborators).toHaveLength(1)
       expect(collaborators[0].email).toBe('collaborator@example.com')
 
-      // Step 6: Move to trash
+      // Step 5: Move to trash
       vi.mocked(contentService.deleteNote).mockResolvedValue(undefined)
 
       await useNotesStore.getState().moveToTrash('note-1')
@@ -168,14 +166,14 @@ describe('Integration: Complete Note Lifecycle', () => {
       expect(useNotesStore.getState().notes[0].isTrashed).toBe(true)
       expect(useNotesStore.getState().selectedNote).toBeNull()
 
-      // Step 7: Restore from trash
+      // Step 6: Restore from trash
       vi.mocked(contentService.restoreNote).mockResolvedValue(undefined)
 
       await useNotesStore.getState().restoreFromTrash('note-1')
 
       expect(useNotesStore.getState().notes[0].isTrashed).toBe(false)
 
-      // Step 8: Permanent delete
+      // Step 7: Permanent delete
       vi.mocked(contentService.permanentlyDeleteNote).mockResolvedValue(undefined)
 
       await contentService.permanentlyDeleteNote('note-1')
@@ -210,8 +208,8 @@ describe('Integration: Complete Note Lifecycle', () => {
       useNotesStore.setState({ notes: [mockNote] })
     })
 
-    it('should create, list, and restore versions', async () => {
-      // Step 1: Create multiple versions
+    it('should list and restore versions', async () => {
+      // Versions are recorded by the server on every note update
       const version1 = {
         id: 'v1',
         noteId: 'note-1',
@@ -232,25 +230,19 @@ describe('Integration: Complete Note Lifecycle', () => {
         createdBy: '123',
       }
 
-      vi.mocked(contentService.createNoteVersion)
-        .mockResolvedValueOnce(version1)
-        .mockResolvedValueOnce(version2)
-
-      await useNotesStore.getState().createNoteVersion('note-1', 'Version 1')
-      await useNotesStore.getState().createNoteVersion('note-1', 'Version 2')
-
-      // Step 2: List versions
+      // Step 1: List versions
       vi.mocked(contentService.getNoteVersions).mockResolvedValue([version1, version2])
 
       const versions = await useNotesStore.getState().getNoteVersions('note-1')
 
       expect(versions).toHaveLength(2)
 
-      // Step 3: Restore older version
+      // Step 2: Restore older version
       const restoredNote = { ...mockNote, title: 'encrypted-v1', content: 'encrypted-v1' }
-      vi.mocked(contentService.restoreNoteVersion).mockResolvedValue(restoredNote)
+      vi.mocked(contentService.restoreNoteVersion).mockResolvedValue('restored')
+      vi.mocked(contentService.getNote).mockResolvedValue(restoredNote)
 
-      await useNotesStore.getState().restoreNoteVersion('v1')
+      await useNotesStore.getState().restoreNoteVersion('note-1', 1)
 
       expect(useNotesStore.getState().notes[0].title).toBe('encrypted-v1')
     })
@@ -347,16 +339,21 @@ describe('Integration: Complete Note Lifecycle', () => {
 
     it('should perform bulk operations on multiple notes', async () => {
       // Step 1: Bulk add tags
-      vi.mocked(contentService.addTagsToNotes).mockResolvedValue(undefined)
+      vi.mocked(organizationService.createTag).mockImplementation(async (tag) => ({
+        id: `tag-${tag.name}`,
+        name: tag.name ?? '',
+        color: '#3b82f6',
+        userId: '123',
+      }))
 
       await useNotesStore.getState().addTagsToNotes(['note-1', 'note-2'], ['work', 'urgent'])
+
+      expect(organizationService.assignTagToNote).toHaveBeenCalledTimes(4)
 
       expect(useNotesStore.getState().notes[0].tags).toContain('work')
       expect(useNotesStore.getState().notes[1].tags).toContain('urgent')
 
       // Step 2: Bulk move to folder
-      vi.mocked(contentService.moveNotesToFolder).mockResolvedValue(undefined)
-
       await useNotesStore.getState().moveNotesToFolder(['note-1', 'note-2'], 'folder-1')
 
       expect(useNotesStore.getState().notes[0].folderId).toBe('folder-1')

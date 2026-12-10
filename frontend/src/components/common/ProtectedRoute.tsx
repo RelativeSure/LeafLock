@@ -3,19 +3,13 @@ import { AlertTriangle } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-
-interface ClerkUser {
-  id: string
-  email: string
-  name?: string
-  isAdmin: boolean
-}
+import type { User } from '@/stores/authStore'
 
 interface ProtectedRouteProps {
   children: React.ReactNode
   requiredRole?: 'admin' | 'user'
   isLoading?: boolean
-  user: ClerkUser | null
+  user: User | null
   fallbackRoute?: string
 }
 

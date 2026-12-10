@@ -1,69 +1,238 @@
-import { ApiClient } from './apiClient'
-import { RegisterResponse, MFAStatusResponse } from './types'
+import { ApiClient, ApiError } from './apiClient'
+import { RegisterResponse, MFAStatusResponse, MFASetupResponse } from './types'
+import { useAuthStore, type User } from '@/stores/authStore'
+import { deriveKey, setStoredKey, setStoredSalt, getStoredSalt } from '@/lib/encryption-utils'
+
+/** Body of a successful `POST /auth/login` or `POST /auth/mfa/verify`. */
+export interface AuthSuccessResponse {
+  token: string
+  user_id: string
+  workspace_id?: string
+  is_admin: boolean
+  expires_at: string
+  encryption_salt?: string
+  encryption_version?: number
+}
+
+/** Body of `POST /auth/login` when the account has MFA enabled and no code was sent. */
+export interface MfaRequiredResponse {
+  mfa_required: true
+  session_token: string
+  user_id: string
+  encryption_salt?: string
+}
+
+export type LoginResult = { status: 'authenticated' } | { status: 'mfa_required' }
+
+interface ProfileResponse {
+  email?: string
+  display_name?: string | null
+}
+
+/** User-facing message for a failed login, registration or MFA request. */
+export function authErrorMessage(error: unknown, fallback = 'Something went wrong'): string {
+  if (error instanceof ApiError) {
+    if (error.code === 'NETWORK_ERROR') return 'Cannot reach the server. Please try again.'
+    if (error.status === 429) return 'Too many attempts. Please wait a few minutes and try again.'
+    if (error.code === 'REGISTRATION_DISABLED') return 'Registration is currently disabled.'
+    if (error.code === 'ACCOUNT_LOCKED' || (error.status === 403 && /lock/i.test(error.message))) {
+      return 'Account locked after too many failed attempts. Try again in 15 minutes.'
+    }
+    if (error.code === 'INVALID_MFA_CODE') return 'Invalid verification code.'
+    if (error.code === 'EXPIRED_TOKEN') return 'Your sign-in session expired. Please log in again.'
+    if (error.status === 401) return 'Invalid email or password.'
+    return error.message || fallback
+  }
+  return error instanceof Error && error.message ? error.message : fallback
+}
+
+function isMfaRequired(
+  response: AuthSuccessResponse | MfaRequiredResponse
+): response is MfaRequiredResponse {
+  return (response as MfaRequiredResponse).mfa_required === true
+}
 
 class AuthService extends ApiClient {
-  // Registration is handled through Clerk, but backend still processes registration requests
-  async register(email: string, password: string, name: string): Promise<RegisterResponse> {
-    const response = await this.request<any>('/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email, password, name }),
+  /**
+   * Log in with email and password. On success the session is stored and the
+   * note-encryption key is derived from the password and `encryption_salt`, so
+   * notes unlock without asking for the password again.
+   */
+  async login(email: string, password: string): Promise<LoginResult> {
+    const response = await this.post<AuthSuccessResponse | MfaRequiredResponse>('/auth/login', {
+      email,
+      password,
     })
 
-    return {
-      message:
-        response?.message ??
-        'Registration request accepted. If this email is eligible, you will receive further instructions shortly.',
+    const salt = response.encryption_salt ?? null
+    const derivedKey = salt ? await this.deriveAndStoreSalt(password, salt) : null
+
+    if (isMfaRequired(response)) {
+      useAuthStore.getState().setPendingMfa({
+        sessionToken: response.session_token,
+        userId: response.user_id,
+        email,
+        derivedKey,
+        encryptionSalt: salt,
+      })
+      return { status: 'mfa_required' }
+    }
+
+    this.completeLogin(response, email, derivedKey)
+    return { status: 'authenticated' }
+  }
+
+  /** Second login step for MFA accounts. Accepts a TOTP code or a backup code. */
+  async verifyMFA(code: string): Promise<void> {
+    const pending = useAuthStore.getState().pendingMfa
+    if (!pending) {
+      throw new Error('Your sign-in session expired. Please log in again.')
+    }
+
+    const response = await this.post<AuthSuccessResponse>('/auth/mfa/verify', {
+      session_token: pending.sessionToken,
+      code,
+    })
+    this.completeLogin(response, pending.email, pending.derivedKey)
+  }
+
+  cancelMFA(): void {
+    useAuthStore.getState().setPendingMfa(null)
+  }
+
+  /** Revoke the session on the server, then clear the token and stored key locally. */
+  async logout(): Promise<void> {
+    try {
+      if (useAuthStore.getState().token) {
+        await this.post('/auth/logout')
+      }
+    } catch {
+      // The session is cleared locally whether or not the server call succeeds.
+    } finally {
+      useAuthStore.getState().clearSession()
     }
   }
 
-  async getMFAStatus(): Promise<MFAStatusResponse> {
-    return this.request<MFAStatusResponse>('/auth/mfa/status')
-  }
-
-  async beginMFASetup(): Promise<{ secret: string; qrCode: string }> {
-    return this.request<{ secret: string; qrCode: string }>('/auth/mfa/begin', {
-      method: 'POST',
-    })
-  }
-
-  async enableMFA(code: string): Promise<void> {
-    await this.request('/auth/mfa/enable', {
-      method: 'POST',
-      body: JSON.stringify({ code }),
-    })
-  }
-
-  async disableMFA(): Promise<void> {
-    await this.request('/auth/mfa/disable', {
-      method: 'POST',
-    })
-  }
-
-  async getBackupCodes(): Promise<string[]> {
-    const response = await this.request<{ backupCodes: string[] }>('/auth/mfa/backup-codes')
-    return response.backupCodes
-  }
-
-  async regenerateBackupCodes(): Promise<string[]> {
-    const response = await this.request<{ backupCodes: string[] }>(
-      '/auth/mfa/backup-codes/regenerate',
-      {
-        method: 'POST',
-      }
-    )
-    return response.backupCodes
-  }
-
-  async requestPasswordReset(email: string): Promise<void> {
-    await this.request('/auth/password/reset-request', {
-      method: 'POST',
-      body: JSON.stringify({ email }),
-    })
+  /** Registration never returns a token (202 for every email); log in afterwards. */
+  async register(email: string, password: string): Promise<RegisterResponse> {
+    const response = await this.post<{ message?: string }>('/auth/register', { email, password })
+    return {
+      message:
+        response?.message ??
+        'Registration request accepted. If this email is eligible, you can now sign in.',
+    }
   }
 
   async isRegistrationEnabled(): Promise<boolean> {
-    const response = await this.request<{ enabled: boolean }>('/auth/registration')
+    const response = await this.get<{ enabled: boolean }>('/auth/registration')
     return response.enabled
+  }
+
+  async requestPasswordReset(email: string): Promise<string> {
+    const response = await this.post<{ message?: string }>('/auth/password/reset-request', {
+      email,
+    })
+    return response?.message ?? 'If the email exists, a password reset link has been sent'
+  }
+
+  async verifyResetToken(token: string): Promise<boolean> {
+    try {
+      const response = await this.get<{ valid: boolean }>(
+        `/auth/password/reset-verify?token=${encodeURIComponent(token)}`
+      )
+      return response.valid === true
+    } catch {
+      return false
+    }
+  }
+
+  async confirmPasswordReset(token: string, newPassword: string): Promise<void> {
+    await this.post('/auth/password/reset-confirm', { token, new_password: newPassword })
+  }
+
+  async getMFAStatus(): Promise<MFAStatusResponse> {
+    const response = await this.get<{ mfa_enabled: boolean; backup_codes_remaining?: number }>(
+      '/auth/mfa/status'
+    )
+    return {
+      enabled: response.mfa_enabled === true,
+      backupCodesRemaining: response.backup_codes_remaining ?? 0,
+    }
+  }
+
+  async beginMFASetup(): Promise<MFASetupResponse> {
+    const response = await this.post<{ secret: string; qr_code_url: string }>('/auth/mfa/setup')
+    return { secret: response.secret, otpauthUrl: response.qr_code_url }
+  }
+
+  /** Returns the backup codes generated when MFA is enabled. */
+  async enableMFA(secret: string, code: string): Promise<string[]> {
+    const response = await this.post<{ backup_codes?: string[] }>('/auth/mfa/enable', {
+      secret,
+      code,
+    })
+    return response.backup_codes ?? []
+  }
+
+  async disableMFA(code: string): Promise<void> {
+    await this.post('/auth/mfa/disable', { code })
+  }
+
+  async regenerateBackupCodes(password: string): Promise<string[]> {
+    const response = await this.post<{ backup_codes?: string[] }>(
+      '/auth/mfa/backup-codes/regenerate',
+      { password }
+    )
+    return response.backup_codes ?? []
+  }
+
+  private async deriveAndStoreSalt(password: string, salt: string): Promise<string | null> {
+    try {
+      await setStoredSalt(salt)
+      return await deriveKey(password, getStoredSalt() ?? salt)
+    } catch {
+      // Login still succeeds; the unlock dialog can derive the key later.
+      return null
+    }
+  }
+
+  private completeLogin(
+    response: AuthSuccessResponse,
+    email: string,
+    derivedKey: string | null
+  ): void {
+    if (response.encryption_salt && !getStoredSalt()) {
+      void setStoredSalt(response.encryption_salt)
+    }
+
+    const user: User = {
+      id: response.user_id,
+      email,
+      isAdmin: response.is_admin === true,
+      workspaceId: response.workspace_id,
+    }
+    useAuthStore.getState().setSession({
+      token: response.token,
+      user,
+      expiresAt: response.expires_at ?? null,
+    })
+    if (derivedKey) {
+      setStoredKey(derivedKey)
+    }
+    void this.refreshProfile()
+  }
+
+  /** Fill in the display name from `GET /profile`. Best effort. */
+  async refreshProfile(): Promise<void> {
+    try {
+      const profile = await this.get<ProfileResponse>('/profile')
+      useAuthStore.getState().setUser({
+        ...(profile.email ? { email: profile.email } : {}),
+        name: profile.display_name ?? undefined,
+      })
+    } catch {
+      // Profile details are cosmetic; ignore failures.
+    }
   }
 }
 

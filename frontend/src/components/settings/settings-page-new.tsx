@@ -18,7 +18,7 @@ import { SettingsLayout } from '@/components/layout/settings-layout'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { UserAvatar } from '@/components/ui/user-avatar'
-import { useClerkAuthStore } from '@/stores/clerkAuthStore'
+import { useAuthStore } from '@/stores/authStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useNotesStore } from '@/stores/notesStore'
 import { useTemplatesStore } from '@/stores/templatesStore'
@@ -43,7 +43,7 @@ interface SettingsSearchParams {
 
 export function SettingsPage() {
   const navigate = useNavigate()
-  const { user } = useClerkAuthStore()
+  const { user } = useAuthStore()
   const { settings, updateSettings } = useSettingsStore()
   const { notes, folders, tags, createNote, createFolder, createTag } = useNotesStore()
   const { templates, createTemplate } = useTemplatesStore()

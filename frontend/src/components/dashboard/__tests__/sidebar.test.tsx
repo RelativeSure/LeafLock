@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import React from 'react'
 import { Sidebar } from '../sidebar'
 import { useNotesStore } from '@/stores/notesStore'
-import { useClerkAuthStore } from '@/stores/clerkAuthStore'
+import { useAuthStore } from '@/stores/authStore'
 
 const createNoteMock = vi.fn()
 const selectNoteMock = vi.fn()
@@ -15,8 +15,8 @@ vi.mock('@/stores/notesStore', () => ({
   useNotesStore: vi.fn(),
 }))
 
-vi.mock('@/stores/clerkAuthStore', () => ({
-  useClerkAuthStore: vi.fn(),
+vi.mock('@/stores/authStore', () => ({
+  useAuthStore: vi.fn(),
 }))
 
 // Mock all child components
@@ -153,7 +153,7 @@ describe('Sidebar', () => {
       isLoading: false,
     } as any)
 
-    vi.mocked(useClerkAuthStore).mockReturnValue({
+    vi.mocked(useAuthStore).mockReturnValue({
       user: mockUser,
       isAuthenticated: true,
     } as any)

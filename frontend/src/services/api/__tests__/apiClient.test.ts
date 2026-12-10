@@ -1,239 +1,190 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import * as navigationUtils from '@/lib/navigation'
-
-vi.mock('@/lib/config', () => ({
-  config: {
-    apiUrl: 'http://localhost:8080/api/v1',
-  },
-}))
+import { safeRedirectToLogin } from '@/lib/navigation'
+import { useAuthStore } from '@/stores/authStore'
+import { ApiClient, ApiError, isPublicEndpoint } from '../apiClient'
 
 vi.mock('@/lib/navigation', () => ({
   safeRedirectToLogin: vi.fn(),
-  isOnAuthRoute: vi.fn(),
+  isOnAuthRoute: vi.fn(() => false),
 }))
 
-const jsonHeaders = { 'content-type': 'application/json' }
+const BASE = 'http://api.test/api/v1'
 
-const buildResponse = (status: number, body: any, ok: boolean = status >= 200 && status < 300) => ({
-  ok,
-  status,
-  statusText:
-    status === 200
-      ? 'OK'
-      : status === 401
-        ? 'Unauthorized'
-        : status === 404
-          ? 'Not Found'
-          : status === 400
-            ? 'Bad Request'
-            : 'Unknown',
-  headers: new Headers(jsonHeaders),
-  json: async () => body,
-  text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
-})
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(status === 204 ? null : JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+function signIn(token = 'tok-123') {
+  useAuthStore.getState().setSession({
+    token,
+    user: { id: 'u1', email: 'a@b.c', isAdmin: false },
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  })
+}
 
 describe('ApiClient', () => {
-  const apiBaseUrl = 'http://localhost:8080/api/v1'
   let fetchMock: ReturnType<typeof vi.fn>
-  let client: any
+  let client: ApiClient
 
-  beforeEach(async () => {
+  beforeEach(() => {
     localStorage.clear()
-    vi.clearAllMocks()
-
+    useAuthStore.getState().clearSession()
+    vi.mocked(safeRedirectToLogin).mockClear()
     fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
-
-    const { ApiClient } = await import('../apiClient')
-    class TestClient extends ApiClient {
-      async getNotes() {
-        return this.request('/notes')
-      }
-    }
-    client = new TestClient()
+    client = new ApiClient(BASE, { retryDelay: 0 })
   })
 
   afterEach(() => {
     vi.unstubAllGlobals()
   })
 
-  describe('basic request handling', () => {
-    it('makes request with correct endpoint', async () => {
-      localStorage.setItem('token', 'token-123')
-      fetchMock.mockResolvedValue(buildResponse(200, []))
+  const headersOf = (call: number) => fetchMock.mock.calls[call][1].headers as Headers
 
-      await client.getNotes()
+  it('sends the session token as a Bearer header', async () => {
+    signIn('tok-abc')
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { notes: [] }))
 
-      expect(fetchMock).toHaveBeenCalledWith(
-        `${apiBaseUrl}/notes`,
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            'Content-Type': 'application/json',
-          }),
-        })
-      )
-    })
+    await client.get('/notes')
 
-    it('handles multiple requests independently', async () => {
-      localStorage.setItem('token', 'initial-token')
-      fetchMock.mockResolvedValue(buildResponse(200, []))
-
-      await client.getNotes()
-
-      localStorage.setItem('token', 'updated-token')
-      fetchMock.mockClear()
-      fetchMock.mockResolvedValue(buildResponse(200, []))
-
-      await client.getNotes()
-
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-      expect(fetchMock).toHaveBeenCalledWith(
-        `${apiBaseUrl}/notes`,
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            'Content-Type': 'application/json',
-          }),
-        })
-      )
-    })
+    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/notes`, expect.anything())
+    expect(headersOf(0).get('Authorization')).toBe('Bearer tok-abc')
+    expect(headersOf(0).get('Content-Type')).toBe('application/json')
   })
 
-  describe('error handling', () => {
-    it('propagates network errors', async () => {
-      fetchMock.mockRejectedValue(new Error('Network timeout'))
+  it('sends no Authorization header when signed out', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { enabled: true }))
 
-      await expect(client.getNotes()).rejects.toThrow('Network error occurred')
-    })
+    await client.get('/auth/registration')
 
-    it('clears auth storage on 401', async () => {
-      localStorage.setItem('token', 'token-123')
-      localStorage.setItem('user', JSON.stringify({ id: 'user-1' }))
-      fetchMock.mockResolvedValue(buildResponse(401, { message: 'Unauthorized' }, false))
-      vi.mocked(navigationUtils.isOnAuthRoute).mockReturnValue(false)
-
-      await expect(client.getNotes()).rejects.toThrow('Unauthorized')
-    })
-
-    it('does not redirect when already on auth route', async () => {
-      fetchMock.mockResolvedValue(buildResponse(401, { message: 'Unauthorized' }, false))
-      vi.mocked(navigationUtils.isOnAuthRoute).mockReturnValue(true)
-
-      await expect(client.getNotes()).rejects.toThrow('Unauthorized')
-      expect(navigationUtils.safeRedirectToLogin).not.toHaveBeenCalled()
-    })
-
-    it('propagates backend error messages', async () => {
-      fetchMock.mockResolvedValue(buildResponse(404, { message: 'Not found' }, false))
-
-      await expect(client.getNotes()).rejects.toThrow('Not found')
-    })
-
-    it('falls back to status code when error message missing', async () => {
-      fetchMock.mockResolvedValue(buildResponse(400, {}, false))
-
-      await expect(client.getNotes()).rejects.toThrow('HTTP 400')
-    })
+    expect(headersOf(0).has('Authorization')).toBe(false)
   })
 
-  describe('response handling', () => {
-    it('returns null for 204 responses', async () => {
-      fetchMock.mockResolvedValue({
-        ok: true,
-        status: 204,
-        statusText: 'No Content',
-        headers: new Headers(),
-        json: async () => {
-          throw new Error('no content')
-        },
-        text: async () => '',
-      })
-
-      const result = await client.getNotes()
-      expect(result).toBeNull()
+  it('omits an expired token', async () => {
+    useAuthStore.getState().setSession({
+      token: 'old',
+      user: { id: 'u1', email: 'a@b.c', isAdmin: false },
+      expiresAt: new Date(Date.now() - 1000).toISOString(),
     })
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, {}))
 
-    it('handles non-JSON responses gracefully', async () => {
-      fetchMock.mockResolvedValue({
-        ok: true,
-        status: 200,
-        statusText: 'OK',
-        headers: new Headers({ 'content-type': 'text/plain' }),
-        json: async () => {
-          throw new Error('Invalid JSON')
-        },
-        text: async () => 'plain text',
-      })
+    await client.get('/notes')
 
-      const result = await client.getNotes()
-      expect(result).toBe('plain text')
-    })
-
-    it('returns null when response data is null', async () => {
-      fetchMock.mockResolvedValue({
-        ok: true,
-        status: 200,
-        headers: new Headers(jsonHeaders),
-        json: async () => null,
-      })
-
-      const result = await client.getNotes()
-      expect(result).toBeNull()
-    })
+    expect(headersOf(0).has('Authorization')).toBe(false)
   })
 
-  describe('header handling', () => {
-    it('merges array headers correctly', async () => {
-      const { ApiClient } = await import('../apiClient')
-      class TestClient extends ApiClient {
-        async testRequest() {
-          return this.request('/test', {
-            headers: [
-              ['X-Custom-Header', 'value1'],
-              ['X-Another-Header', 'value2'],
-            ] as any,
-          })
-        }
-      }
-      const testClient = new TestClient()
-      fetchMock.mockResolvedValue(buildResponse(200, { success: true }))
+  it('does not set Content-Type for FormData bodies', async () => {
+    signIn()
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, {}))
 
-      await testClient.testRequest()
+    await client.request('/notes/1/attachments', { method: 'POST', body: new FormData() })
 
-      expect(fetchMock).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            'x-custom-header': 'value1',
-            'x-another-header': 'value2',
-          }),
-        })
-      )
+    expect(headersOf(0).has('Content-Type')).toBe(false)
+  })
+
+  it('clears the session and redirects on a 401 from a protected endpoint', async () => {
+    signIn()
+    fetchMock.mockResolvedValueOnce(jsonResponse(401, { error: 'Invalid or expired session' }))
+
+    await expect(client.get('/notes')).rejects.toMatchObject({
+      status: 401,
+      code: 'SESSION_EXPIRED',
     })
+    expect(useAuthStore.getState().token).toBeNull()
+    expect(safeRedirectToLogin).toHaveBeenCalled()
+  })
 
-    it('merges Headers object correctly', async () => {
-      const { ApiClient } = await import('../apiClient')
-      class TestClient extends ApiClient {
-        async testRequest() {
-          const headers = new Headers()
-          headers.append('X-Custom-Header', 'value1')
-          headers.append('X-Another-Header', 'value2')
-          return this.request('/test', { headers })
-        }
-      }
-      const testClient = new TestClient()
-      fetchMock.mockResolvedValue(buildResponse(200, { success: true }))
+  it('keeps the session on a 401 from login (bad credentials)', async () => {
+    signIn()
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(401, { error: 'Invalid credentials', code: 'INVALID_CREDENTIALS' })
+    )
 
-      await testClient.testRequest()
+    const error = await client.post('/auth/login', {}).catch((e: unknown) => e)
 
-      expect(fetchMock).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            'x-custom-header': 'value1',
-            'x-another-header': 'value2',
-          }),
-        })
-      )
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 401, code: 'INVALID_CREDENTIALS' })
+    expect(useAuthStore.getState().token).toBe('tok-123')
+    expect(safeRedirectToLogin).not.toHaveBeenCalled()
+  })
+
+  it('treats a 401 from backup-code regeneration as a wrong password', async () => {
+    signIn()
+    fetchMock.mockResolvedValueOnce(jsonResponse(401, { error: 'invalid password' }))
+
+    await expect(client.post('/auth/mfa/backup-codes/regenerate', {})).rejects.toMatchObject({
+      status: 401,
     })
+    expect(useAuthStore.getState().token).toBe('tok-123')
+  })
+
+  it('shares one in-flight request between identical GETs', async () => {
+    let resolve: (r: Response) => void = () => undefined
+    fetchMock.mockReturnValueOnce(new Promise<Response>((r) => (resolve = r)))
+
+    const a = client.get('/notes')
+    const b = client.get('/notes')
+    resolve(jsonResponse(200, { notes: [1] }))
+
+    await expect(Promise.all([a, b])).resolves.toEqual([{ notes: [1] }, { notes: [1] }])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('never deduplicates requests with a different method on the same path', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(200, { note: {} }))
+      .mockResolvedValueOnce(jsonResponse(200, { message: 'deleted' }))
+      .mockResolvedValueOnce(jsonResponse(200, { message: 'deleted' }))
+
+    await Promise.all([
+      client.get('/notes/1'),
+      client.delete('/notes/1'),
+      client.delete('/notes/1'),
+    ])
+
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock.mock.calls.map((call) => call[1].method)).toEqual(['GET', 'DELETE', 'DELETE'])
+  })
+
+  it('retries GETs on 5xx but not writes', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(503, { error: 'busy' }))
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true }))
+
+    await expect(client.get('/notes')).resolves.toEqual({ ok: true })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    fetchMock.mockReset()
+    fetchMock.mockResolvedValueOnce(jsonResponse(503, { error: 'busy' }))
+    await expect(client.post('/notes', {})).rejects.toMatchObject({ status: 503 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('wraps network failures in an ApiError', async () => {
+    fetchMock.mockRejectedValue(new TypeError('boom'))
+
+    await expect(client.post('/notes', {})).rejects.toMatchObject({ code: 'NETWORK_ERROR' })
+  })
+
+  it('returns null for 204 responses', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(204, null))
+
+    await expect(client.delete('/notes/1')).resolves.toBeNull()
+  })
+
+  it('uses the error field of the response body as the message', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(404, { error: 'Note not found' }))
+
+    await expect(client.post('/notes/1/restore')).rejects.toThrow('Note not found')
+  })
+
+  it('classifies public auth endpoints', () => {
+    expect(isPublicEndpoint('/auth/login')).toBe(true)
+    expect(isPublicEndpoint('/auth/password/reset-confirm')).toBe(true)
+    expect(isPublicEndpoint('/auth/logout')).toBe(false)
+    expect(isPublicEndpoint('/notes')).toBe(false)
   })
 })

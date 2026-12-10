@@ -1,67 +1,109 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { RegisterForm } from '../register-form'
+import { ApiError } from '@/services/api/apiClient'
+
+const register = vi.fn()
+const login = vi.fn()
+const isRegistrationEnabled = vi.fn()
+const cancelMFA = vi.fn()
+
+vi.mock('@/services/api/authService', async () => {
+  const actual = await vi.importActual<typeof import('@/services/api/authService')>(
+    '@/services/api/authService'
+  )
+  return {
+    ...actual,
+    authService: {
+      register: (...args: unknown[]) => register(...args),
+      login: (...args: unknown[]) => login(...args),
+      isRegistrationEnabled: () => isRegistrationEnabled(),
+      cancelMFA: () => cancelMFA(),
+    },
+  }
+})
+
+const STRONG = 'Secret-Password-1'
 
 describe('RegisterForm', () => {
-  const mockOnToggleMode = vi.fn()
+  const onSuccess = vi.fn()
+  const onLogin = vi.fn()
 
   beforeEach(() => {
     vi.clearAllMocks()
+    isRegistrationEnabled.mockResolvedValue(true)
   })
 
-  describe('initial render', () => {
-    it('should render Clerk SignUp component', async () => {
-      render(<RegisterForm onToggleMode={mockOnToggleMode} />)
+  const renderForm = () => render(<RegisterForm onSuccess={onSuccess} onLogin={onLogin} />)
 
-      // The SignUp component from Clerk should be rendered
-      await waitFor(() => {
-        expect(screen.getByText('Sign Up')).toBeInTheDocument()
-      })
-    })
+  const fill = async (password: string, confirm = password) => {
+    const user = userEvent.setup()
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Create account' })).not.toBeDisabled()
+    )
+    await user.type(screen.getByLabelText('Email'), 'new@x.io')
+    await user.type(screen.getByLabelText('Password'), password)
+    await user.type(screen.getByLabelText('Confirm password'), confirm)
+    await user.click(screen.getByRole('button', { name: 'Create account' }))
+  }
 
-    it('should render animated title if provided', async () => {
-      const animatedTitle = <div data-testid="animated-title">Join LeafLock</div>
-      render(<RegisterForm onToggleMode={mockOnToggleMode} animatedTitle={animatedTitle} />)
+  it('registers, then signs in with the same credentials', async () => {
+    register.mockResolvedValueOnce({ message: 'accepted' })
+    login.mockResolvedValueOnce({ status: 'authenticated' })
+    renderForm()
 
-      expect(await screen.findByTestId('animated-title')).toBeInTheDocument()
-      expect(await screen.findByText('Join LeafLock')).toBeInTheDocument()
-    })
+    await fill(STRONG)
 
-    it('should have toggle mode link for login', async () => {
-      render(<RegisterForm onToggleMode={mockOnToggleMode} />)
-
-      // Should show the toggle mode link that calls onToggleMode
-      const toggleLink = await screen.findByText(/already have an account/i)
-      expect(toggleLink).toBeInTheDocument()
-    })
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled())
+    expect(register).toHaveBeenCalledWith('new@x.io', STRONG)
+    expect(login).toHaveBeenCalledWith('new@x.io', STRONG)
   })
 
-  describe('toggle mode', () => {
-    it('should call onToggleMode when clicking login link', async () => {
-      render(<RegisterForm onToggleMode={mockOnToggleMode} />)
+  it('shows the server message when the automatic sign-in fails', async () => {
+    register.mockResolvedValueOnce({ message: 'Registration request accepted.' })
+    login.mockRejectedValueOnce(new ApiError('Invalid credentials', 401))
+    renderForm()
 
-      const toggleLink = await screen.findByText(/sign in/i)
-      toggleLink.click()
+    await fill(STRONG)
 
-      expect(mockOnToggleMode).toHaveBeenCalled()
-    })
+    expect(await screen.findByText('Registration request accepted.')).toBeInTheDocument()
+    expect(onSuccess).not.toHaveBeenCalled()
   })
 
-  describe('Clerk integration', () => {
-    it('should render with custom appearance', async () => {
-      render(<RegisterForm onToggleMode={mockOnToggleMode} />)
+  it('enforces the password rules before calling the server', async () => {
+    renderForm()
 
-      await waitFor(() => {
-        expect(screen.getByText('Sign Up')).toBeInTheDocument()
-      })
-    })
+    await fill('short')
 
-    it('should render with signInUrl to /login', async () => {
-      render(<RegisterForm onToggleMode={mockOnToggleMode} />)
+    expect(await screen.findByText(/does not meet the requirements/i)).toBeInTheDocument()
+    expect(register).not.toHaveBeenCalled()
+  })
 
-      await waitFor(() => {
-        expect(screen.getByText('Sign Up')).toBeInTheDocument()
-      })
-    })
+  it('requires matching passwords', async () => {
+    renderForm()
+
+    await fill(STRONG, `${STRONG}x`)
+
+    expect(await screen.findByText('Passwords do not match.')).toBeInTheDocument()
+    expect(register).not.toHaveBeenCalled()
+  })
+
+  it('shows a message when the server rejects registration', async () => {
+    register.mockRejectedValueOnce(new ApiError('disabled', 403, 'REGISTRATION_DISABLED'))
+    renderForm()
+
+    await fill(STRONG)
+
+    expect(await screen.findByText('Registration is currently disabled.')).toBeInTheDocument()
+  })
+
+  it('shows a closed notice when registration is disabled', async () => {
+    isRegistrationEnabled.mockResolvedValueOnce(false)
+    renderForm()
+
+    expect(await screen.findByText('Registration closed')).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Back to sign in' }))
+    expect(onLogin).toHaveBeenCalled()
   })
 })
