@@ -60,6 +60,7 @@ Health: `GET /api/v1/health/live` (process up) and `/api/v1/health/ready` (templ
 
 **Encryption**
 - Notes are encrypted in the browser with a key derived from the user's password and the `encryption_salt` returned by `/auth/login` (`frontend/src/lib/encryption-utils.ts`). The server must never receive plaintext note content.
+- Never fall back to plaintext. Without a key, encryption helpers throw `EncryptionLockedError`; callers show the unlock dialog (see `app-sidebar.tsx`) instead of saving.
 - `AUTH_SECRET` keys sessions, MFA secrets and server-side encryption of share links, attachments and templates. It's required (≥32 chars) when `APP_ENV=production`. Changing it logs everyone out and makes those unreadable.
 
 **Database**
@@ -67,8 +68,10 @@ Health: `GET /api/v1/health/live` (process up) and `/api/v1/health/ready` (templ
 - Any schema change **must** bump `MigrationSchemaVersion` in `backend/database/database.go` (format `YYYY.MM.DD.NNN`). Existing deployments skip migrations when the version is unchanged.
 - Notes belong to users through `workspaces.owner_id` (there is no `notes.user_id`). The user's email column is `email_plaintext`.
 
-**Rate limiting** (`backend/middleware/rate_limit.go`)
+**Rate limiting and client IP** (`backend/middleware/rate_limit.go`, `backend/utils/network.go`)
 - Redis fixed-window limiters per tier, keyed `rl:<tier>:<ip>` by `tierKey()`. Every tier needs its own prefix, otherwise tiers share one counter.
+- Always identify clients with `utils.ClientIP(c)`, never `c.IP()` or a header. It believes `X-Forwarded-For` only from `TRUSTED_PROXIES` and returns the rightmost untrusted hop; the leftmost entries are client-controlled.
+- Protected routes run `AuthFailureLimiter` (counts only failed responses) before `RequireSession`, so junk tokens are throttled. Session tokens are hashed with SHA-256: never put a slow hash on a per-request path.
 
 **Frontend**
 - All API calls go through the single Bearer-aware client in `services/api/apiClient.ts`; don't add a second fetch wrapper. A 401 clears the session and redirects to `/login`.
@@ -111,4 +114,4 @@ Run checks for what you touched, and report real output:
 
 ## Known gaps
 
-Open issues worth knowing before you build on these areas: #806 (plaintext note fallback when no key is loaded), #807-#809 (editor bugs), #810 (no MFA setup UI), #811 (unpinned Helm subchart images), #813-#816 (UI, accessibility and cleanup), #817-#821 (CI and linting), #823-#826 (test coverage gaps).
+Open issues worth knowing before you build on these areas: #807-#809 (editor bugs), #810 (no MFA setup UI), #811 (unpinned Helm subchart images), #813-#816 (UI, accessibility and cleanup), #817-#821 (CI and linting), #823-#826 (test coverage gaps).
