@@ -162,7 +162,7 @@ secrets:
 (`backend/config/config.go`):
 
 | Value | Env var | Default |
-|-------|---------|---------|
+| ----- | ------- | ------- |
 | `appEnv` | `APP_ENV` | `production` |
 | `corsOrigins` | `CORS_ORIGINS` | `https://leaflock.app` |
 | `frontendUrl` | `FRONTEND_URL` | `https://leaflock.app` |
@@ -358,7 +358,7 @@ monitoring:
 ### Health Checks
 
 | Probe | Backend | Frontend (Caddy) |
-|-------|---------|------------------|
+| ----- | ------- | ---------------- |
 | Startup | `/api/v1/health/live` | - |
 | Liveness | `/api/v1/health/live` | `/health` |
 | Readiness | `/api/v1/health/ready` | `/health` |

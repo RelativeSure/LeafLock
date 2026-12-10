@@ -14,10 +14,7 @@ VIOLATIONS=0
 if [ -n "$PROHIBITED_DOCS" ]; then
   echo "❌ PROHIBITED DOCUMENTATION FILES FOUND IN frontend/src/:"
   echo ""
-  echo "$PROHIBITED_DOCS" | while read -r file; do
-    echo "   - $file"
-    VIOLATIONS=$((VIOLATIONS + 1))
-  done
+  printf '%s\n' "$PROHIBITED_DOCS" | sed 's/^/   - /'
   echo ""
   echo "📋 DOCUMENTATION POLICY (from AGENTS.md):"
   echo "   ❌ NEVER create standalone .md files in /frontend/src"
@@ -48,18 +45,17 @@ check_dir() {
         echo ""
       fi
       echo "   In src/$dir/:"
-      echo "$DOCS_IN_DIR" | while read -r file; do
-        rel_path=$(echo "$file" | sed "s|src/$dir/||")
-        echo "     - $rel_path"
+      while read -r file; do
+        echo "     - ${file#"src/$dir/"}"
         VIOLATIONS=$((VIOLATIONS + 1))
-      done
+      done <<< "$DOCS_IN_DIR"
     fi
   fi
 }
 
 # Check component directories
 check_dir "components"
-check_dir "stores" 
+check_dir "stores"
 check_dir "lib"
 check_dir "utils"
 check_dir "hooks"
