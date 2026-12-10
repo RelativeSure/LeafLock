@@ -92,7 +92,7 @@ func TestAuthedRouterOnlyGuardsItsOwnRoutes(t *testing.T) {
 	deny := func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusUnauthorized) }
 	ok := func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) }
 
-	protected := authedRouter{r: api, auth: deny}
+	protected := authedRouter{r: api, auth: []fiber.Handler{deny}}
 	protected.Get("/notes", ok)
 	api.Get("/share/:token", ok)
 
