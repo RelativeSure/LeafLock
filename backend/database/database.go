@@ -20,6 +20,9 @@ import (
 // MigrationSchemaVersion tracks the current schema version
 const MigrationSchemaVersion = "2025.11.30.001" // Fix SQL comment syntax and email_plaintext migration
 
+// migrationLockKey is the pg_advisory_xact_lock key that serializes migrations.
+const migrationLockKey int64 = 0x4c6561664c6f636b // "LeafLock"
+
 // Database interface for dependency injection and testing
 type Database interface {
 	QueryRow(ctx context.Context, sql string, args ...interface{}) pgx.Row
@@ -272,6 +275,13 @@ func runOptimizedMigrations(ctx context.Context, db Database) error {
 	defer func() {
 		_ = tx.Rollback(ctx) // Rollback is safe to call even if tx was committed
 	}()
+
+	// Serialize concurrent migrators (several replicas, or parallel test
+	// packages against one fresh database). The lock is released when the
+	// transaction ends; a migrator that waited re-applies the idempotent schema.
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", migrationLockKey); err != nil {
+		return fmt.Errorf("failed to acquire migration lock: %w", err)
+	}
 
 	// Execute the schema
 	if _, err := tx.Exec(ctx, DatabaseSchema); err != nil {

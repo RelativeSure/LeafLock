@@ -239,8 +239,9 @@ func TestRunOptimizedMigrations_ExecutesSchema(t *testing.T) {
 	if err := runOptimizedMigrations(context.Background(), db); err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
-	if len(migrationTx.execCalls) != 2 {
-		t.Fatalf("expected 2 exec calls, got %d", len(migrationTx.execCalls))
+	// advisory lock, schema, version insert
+	if len(migrationTx.execCalls) != 3 {
+		t.Fatalf("expected 3 exec calls, got %d", len(migrationTx.execCalls))
 	}
 	if !migrationTx.commitCalled {
 		t.Fatal("expected transaction commit")

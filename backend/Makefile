@@ -162,6 +162,8 @@ test-db-up: ## Start test databases with Docker
 	@echo "$(GREEN)Test databases started$(NC)"
 	@echo "$(YELLOW)Waiting for databases to be ready...$(NC)"
 	sleep 5
+	# Most integration tests default to leaflock_test; main_test.go uses test_notes
+	docker exec test-postgres createdb -U test leaflock_test || echo "leaflock_test already exists"
 
 test-db-down: ## Stop and remove test databases
 	@echo "$(YELLOW)Stopping test databases...$(NC)"
