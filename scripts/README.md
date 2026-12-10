@@ -95,7 +95,7 @@ Options:
 - ✅ Special character handling in Docker
 
 **Key Fixes Validated**:
-- ✅ Authentication is handled by Clerk (no default admin)
+- ✅ No default admin account is created
 - ✅ Strong, secure passwords are used
 - ✅ No default placeholder values remain
 
@@ -166,7 +166,7 @@ services:
 
 ### 2. Authentication Configuration
 **Problem**: Application needed proper authentication setup.
-**Solution**: Clerk authentication is now the primary method - no default admin configuration needed.
+**Solution**: Local authentication in `backend/auth/` keyed by `AUTH_SECRET`; no default admin account is created.
 
 ### 3. Coolify Deployment Compatibility
 **Problem**: Docker Compose wasn't optimized for Coolify platform.
@@ -195,14 +195,12 @@ services:
 ### Critical Variables (Must be set)
 - `POSTGRES_PASSWORD` - Database password (32+ chars, strong)
 - `REDIS_PASSWORD` - Redis password (32+ chars, strong)
-- `JWT_SECRET` - JWT signing key (64+ chars, random)
-- `SERVER_ENCRYPTION_KEY` - Encryption key (32 chars or base64)
-- `CLERK_SECRET_KEY` - Clerk authentication secret key
+- `AUTH_SECRET` - Session/MFA/server-side encryption key (32+ chars)
 
 ### Recommended Variables
 - `CORS_ORIGINS` - Allowed domains for CORS
 - `VITE_API_URL` - Frontend API URL
-- `CLERK_PUBLISHABLE_KEY` - Clerk authentication publishable key
+- `ENABLE_REGISTRATION` - `true` allows public sign-up (backend default when unset: `false`)
 
 ## Deployment Workflows
 

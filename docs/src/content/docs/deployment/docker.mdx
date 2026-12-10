@@ -133,8 +133,8 @@ Key changes in the override:
 
 ## Security Checklist
 
-- [ ] Rotate `JWT_SECRET`, `SERVER_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, and `REDIS_PASSWORD` before first deploy.
-- [ ] Configure Clerk authentication keys (`CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`).
+- [ ] Set strong `POSTGRES_PASSWORD` and `REDIS_PASSWORD` before first deploy.
+- [ ] Set `AUTH_SECRET` (`openssl rand -hex 32`). It cannot be rotated without logging everyone out and losing share links, attachments and MFA secrets.
 - [ ] Configure trusted CORS origins (`CORS_ORIGINS=https://app.leaflock.example`).
 - [ ] Enforce TLS termination in front of the frontend container.
 - [ ] Schedule database and volume backups (see `/operations/backups` once created).

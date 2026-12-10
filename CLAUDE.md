@@ -5,7 +5,7 @@ This file provides guidance to Claude Code when working with this repository.
 ## Project Overview
 
 Secure notes application with end-to-end encryption:
-- **Backend**: Go 1.25+ with Fiber v2, PostgreSQL (pgx), Redis, JWT auth
+- **Backend**: Go 1.25+ with Fiber v2, PostgreSQL (pgx), Redis, local session auth
 - **Frontend**: React 18, TypeScript, Vite 5, Zustand, Quill 2.0 editor
 - **Encryption**: XChaCha20-Poly1305 (client-side), Argon2id (passwords)
 - **Infrastructure**: Podman/Docker, PostgreSQL 15, Redis 7
@@ -270,8 +270,8 @@ git commit --no-verify -m "message"
 - Server never sees plaintext (zero-knowledge architecture)
 - Password hashing: Argon2id (64MB memory, 3 iterations)
 - **Zero-Knowledge Architecture**: No global `SERVER_ENCRYPTION_KEY`
-  - User notes: E2E encrypted with password-derived keys
-  - MFA/Sessions/Share links: JWT-derived encryption (`auth/service.go:NewService`)
+  - User notes: E2E encrypted with password-derived keys (salt returned by `/auth/login`)
+  - MFA/Sessions/Share links/Attachments: keys derived from `AUTH_SECRET` (`auth/service.go:NewService`, `routes.go` handlerKey). Rotating it logs everyone out and makes existing share links/attachments unreadable
   - Emails: Plaintext (operational necessity for password reset)
   - Audit logs: SHA-256 hashed IP/UserAgent (privacy-preserving)
 
@@ -298,34 +298,20 @@ git commit --no-verify -m "message"
 - **Tests**: See `*_test.go` and `*.test.tsx` files (self-documenting)
 - **Migration**: `2025.10.04.001`
 
-### Modern Auth Package
-**Architecture**: Clean, modular Go authentication system (2,125 lines)
+### Auth Package
+Local authentication in `backend/auth/`:
+- `service.go` - Register/login/MFA/logout; Argon2id passwords
+- `session.go` - Opaque 256-bit session tokens, stored encrypted in Redis (24h)
+- `session_middleware.go` - `RequireSession` / `OptionalSession`: Bearer token → `user_id` (`uuid.UUID`), `is_admin` locals; re-checks the user row every request
+- `middleware.go` - `RequireAdminMiddleware`, `GetUserID`
+- `mfa.go` - TOTP + 10 backup codes; `password.go` - password reset (15-minute tokens)
+- Account lock: 5 failed logins = 15 min
 
-**Package Structure** (`backend/auth/`):
-- `models.go` - Type-safe models, structured error codes
-- `session.go` - Redis-backed session management (encrypted)
-- `password.go` - Argon2id hashing, password reset flow
-- `mfa.go` - TOTP + backup codes implementation
-- `clerk_*.go` - Clerk authentication integration
-- `service.go` - Coordinating service layer
-- `handlers.go` - HTTP API (13 endpoints)
-- `middleware.go` - JWT validation, auth guards
-
-**Features**:
-- User registration with validation
-- Login with MFA support
-- Password reset (1-hour tokens)
-- TOTP MFA with QR codes
-- 10 backup codes (XXXX-XXXX-XXXX format)
-- Account locking (5 attempts = 15min lock)
-- Session management (24-hour duration)
-- Encrypted sessions (XChaCha20-Poly1305)
-
-**Clerk Authentication**:
-- Modern authentication using Clerk service
-- Handles user registration, login, MFA, and session management
-- No default admin accounts - all users managed through Clerk
-- Enhanced security with Clerk's infrastructure
+**Rules**:
+- Read the user ID as `c.Locals("user_id").(uuid.UUID)` — never `.(string)`
+- Register protected routes through `protected` (`authedRouter` in `routes.go`), never `api.Group("", mw)`: an empty-prefix Group mounts the middleware on all of `/api/v1` and blocks public routes registered after it
+- `/auth/register` always returns 202 (no account enumeration); clients log in afterwards
+- WebSocket auth: `/ws?note_id=&token=<session token>`, validated during the HTTP upgrade
 
 ### IPv4/IPv6 Support
 - Backend auto-binds to `[::]:{PORT}` (dual-stack) with IPv4 fallback
@@ -373,15 +359,15 @@ git commit --no-verify -m "message"
 - Swagger/docs endpoints
 - WebSocket connections
 
-**Key Generator**: IP-based using `utils.ClientIP` (supports IPv4/IPv6)
+**Key Generator**: `tierKey(<tier>)` → `rl:<tier>:<ip>` via `utils.ClientIP`. Each tier must keep its own prefix, otherwise all tiers share one counter per IP
 
 ## Environment Setup
 
 Copy `.env.example` to `.env` and configure:
 - `POSTGRES_PASSWORD` - Database password
 - `REDIS_PASSWORD` - Redis password
-- `JWT_SECRET` - 64-char JWT key
-- `SERVER_ENCRYPTION_KEY` - 32-char encryption key
+- `AUTH_SECRET` - ≥32 chars, required when `APP_ENV=production` (`openssl rand -hex 32`)
+- `ENABLE_REGISTRATION` - `true` to allow sign-ups (compose default: true)
 - `CORS_ORIGINS` - Allowed frontend origins
 
 **Service Ports**:
@@ -447,6 +433,6 @@ pnpm test --coverage                      # With coverage
 - **Check IP**: Rate limits are IP-based using `X-Forwarded-For` header
 - **Different tiers**: Each endpoint has different limits (see Rate Limiting section)
 - **Redis storage**: Rate limit state is stored in Redis with automatic expiration
-- **Debugging**: Check Redis keys: `redis-cli KEYS *limiter*`
-- **Reset**: Clear specific IP limit: `redis-cli DEL limiter:{ip}:{endpoint}`
+- **Debugging**: Check Redis keys: `redis-cli KEYS 'rl:*'`
+- **Reset**: Clear specific IP limit: `redis-cli DEL rl:{tier}:{ip}`
 - **Multiple IPs**: If behind proxy/load balancer, ensure `X-Forwarded-For` is properly set

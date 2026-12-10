@@ -4,24 +4,11 @@
 
 Documentation site for LeafLock - A secure notes application with end-to-end encryption and real-time collaboration.
 
-## 🚀 What's New
-
-**Modern Authentication with Clerk** - LeafLock now uses Clerk for professional-grade authentication!
-
-- **Social Logins**: Google, GitHub, and more
-- **Passwordless Authentication**: Magic links, passkeys
-- **Multi-Factor Authentication**: TOTP, SMS, backup codes
-- **Enterprise Security**: Automatic breach detection, bot protection
-- **Beautiful UX**: Accessible, themed authentication components
-
-[Get Started with Clerk Authentication →](./src/content/docs/authentication/quick-start.mdx)
-
 ## 📁 Documentation Structure
 
 ```plaintext
 docs/
 ├── src/content/docs/
-│   ├── authentication/     # Clerk authentication guides
 │   ├── architecture/       # System architecture
 │   ├── features/          # Feature documentation
 │   ├── deployment/        # Deployment guides
@@ -50,11 +37,7 @@ All commands are run from the root of the project, from a terminal:
 ## 📖 Key Documentation
 
 ### Authentication
-- **[Quick Start](./src/content/docs/authentication/quick-start.mdx)** - Get Clerk running in 5 minutes
-- **[Implementation Details](./src/content/docs/authentication/implementation.mdx)** - Technical architecture
-- **[Migration Guide](./src/content/docs/authentication/migration.mdx)** - Move from JWT to Clerk
-- **[Configuration Reference](./src/content/docs/authentication/configuration.mdx)** - All config options
-- **[Troubleshooting](./src/content/docs/authentication/troubleshooting.mdx)** - Fix common issues
+- **[Authentication](./src/content/docs/features/authentication.mdx)** - Sessions, MFA, `AUTH_SECRET`, auth endpoints
 
 ### Development
 - Start the docs server: `pnpm dev`
@@ -64,6 +47,5 @@ All commands are run from the root of the project, from a terminal:
 ## 🔗 Links
 
 - **LeafLock Repository**: https://github.com/RelativeSure/LeafLock
-- **Clerk Documentation**: https://clerk.com/docs
 - **Starlight Documentation**: https://starlight.astro.build/
 - **Astro Documentation**: https://docs.astro.build

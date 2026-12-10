@@ -18,7 +18,7 @@ import { Aside, Card, CardGrid, Code, Tabs, TabItem } from '@astrojs/starlight/c
   </Card>
 </CardGrid>
 
-Base URL: `/api/v1`. All mutating endpoints require authentication via Clerk session tokens (bearer tokens) issued after successful login, plus valid CSRF tokens for state-changing operations.
+Base URL: `/api/v1`. Protected endpoints require `Authorization: Bearer <session_token>`, where the token comes from `POST /auth/login` or `POST /auth/mfa/verify`. CSRF checks are skipped for `/api/v1/*` because auth is a header, not a cookie.
 
 ## Authentication
 
@@ -34,33 +34,38 @@ Content-Type: application/json
   language="http"
 />
 <Aside type="tip">
-Handler: `handlers/auth.go:Login`. If MFA is enabled the response includes `{ "mfa_required": true, "session": "temp_id" }`.
+Handler: `backend/auth/handlers.go:Login`. If MFA is enabled and no `mfa_code` is sent, the response is `{ "mfa_required": true, "session_token": "..." }`.
 </Aside>
 </TabItem>
   <TabItem label="Verify MFA">
 <Code
   code={`POST /api/v1/auth/mfa/verify
 {
-  "session": "temp_id",
+  "session_token": "<pending token>",
   "code": "123456"
 }`}
   language="http"
 />
 <Aside type="note">
-Handler: `handlers/auth.go:VerifyMFACode`. Rate limited by `middleware.rateLimits.MFAVerifyLimiter`.
+Handler: `backend/auth/handlers.go:VerifyMFA`. Accepts a TOTP or backup code. Rate limited by `MFAVerifyLimiter`.
 </Aside>
 </TabItem>
   <TabItem label="Backup Codes">
 <Code
-  code={`GET /api/v1/auth/mfa/backup-codes  # Requires Clerk session token
-Authorization: Bearer <clerk_session_token>`}
+  code={`POST /api/v1/auth/mfa/backup-codes/regenerate
+Authorization: Bearer <session_token>
+{
+  "password": "..."
+}`}
   language="http"
 />
 <Aside type="note">
-Handler: `handlers/auth.go:GetBackupCodes`. Response returns hashed codes encrypted in PostgreSQL (`users.mfa_backup_codes`).
+Handler: `backend/auth/handlers.go:RegenerateBackupCodes`. Returns 10 new codes; only Argon2id hashes are stored (`users.mfa_backup_codes`).
 </Aside>
 </TabItem>
 </Tabs>
+
+Full endpoint list and response shapes: [Authentication](/features/authentication/#endpoints).
 
 ## Notes & Versions
 
@@ -71,7 +76,7 @@ Handler: `handlers/auth.go:GetBackupCodes`. Response returns hashed codes encryp
 
 <Code
   code={`POST /api/v1/notes
-Authorization: Bearer <clerk_session_token>
+Authorization: Bearer <session_token>
 Content-Type: application/json
 {
   "workspace_id": "c76c0c3d-0c2d-4ac3-a71c-1b1837a8cb6d",
@@ -143,7 +148,7 @@ Attachments are stored encrypted in PostgreSQL (`attachments.content_encrypted`)
 
 <Code
   code={`POST /api/v1/notes/:noteId/attachments
-Authorization: Bearer <clerk_session_token>
+Authorization: Bearer <session_token>
 Content-Type: multipart/form-data
 
 file=@contract.pdf
@@ -191,22 +196,22 @@ Enable debug logging (`LOG_LEVEL=debug`) to include `request_id` and stack trace
 
 ## CORS & CSRF
 
-Clerk authentication middleware and global CORS middleware protect all routes:
+`RequireSession` (per route) and global CORS middleware protect the API:
 
 - Allowed origins derived from `config.AllowedOrigins` (`CORS_ORIGINS` env).
 - `AllowHeaders` includes `X-CSRF-Token`.
-- CSRF middleware stores a cookie `csrf_token`; send it back as the `X-CSRF-Token` header on mutating requests.
+- CSRF middleware applies only outside `/api/v1/*`; API requests authenticate with the Bearer header instead of cookies.
 
 Implementation references:
 
 - `backend/routes.go` → CORS + CSRF setup
-- `frontend/src/services/SecureAPI.ts` → automatically forwards Clerk session tokens + CSRF headers
+- `backend/auth/session_middleware.go` → `RequireSession` / `OptionalSession`
 
 ## Implementation Map
 
 <CardGrid columns={2}>
   <Card title="Auth" icon="lock">
-    `backend/handlers/auth.go`, `backend/auth/clerk_*.go`, `backend/auth/middleware.go`
+    `backend/auth/handlers.go`, `backend/auth/session_middleware.go`, `backend/auth/middleware.go`
   </Card>
   <Card title="Notes" icon="document">
     `backend/handlers/notes.go`, `handlers/templates.go`, `handlers/attachments.go`

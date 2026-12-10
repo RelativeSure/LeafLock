@@ -43,32 +43,12 @@ description: Complete reference for all LeafLock environment variables
 
 ### Security & Authentication
 
-#### Clerk Authentication Configuration
-
-##### CLERK_PUBLISHABLE_KEY
-**Required**: Yes
-**Type**: String
-**Example**: `pk_test_Y2xlcmsuaW5mb3JtYXRpb24tNzguY2xlcmsuY29tJA`
-**Description**: Clerk publishable key for backend API calls. Get from Clerk dashboard → API Keys.
-
----
-
-##### CLERK_SECRET_KEY
-**Required**: Yes
-**Type**: String
-**Example**: `sk_test_1reFhwQ0FIOw3yksdhi3F7j8qhd98y2I7eqhd98y2I7e`
-**Description**: Clerk secret key for backend authentication. Keep secure and never expose publicly. Get from Clerk dashboard → API Keys.
-
----
-
----
-
-#### SERVER_ENCRYPTION_KEY
-**Required**: Yes
-**Type**: String (exactly 32 characters)
-**Example**: `c9f7IloUZlY6qSdB5KTNLJHdKEJaDbOt`
-**Description**: Server-side encryption key for email addresses, session data, and audit logs. Uses ChaCha20-Poly1305.
-**Generation**: `openssl rand -base64 24`
+#### AUTH_SECRET
+**Required**: Yes when `APP_ENV=production` (backend exits if shorter than 32 characters)
+**Type**: String, at least 32 characters
+**Default**: Insecure built-in value outside production, with a startup warning
+**Generation**: `openssl rand -hex 32`
+**Description**: Root key for session and MFA-secret encryption (`auth.NewService`) and for server-side encryption of share links, attachments and templates (`handlerKey` in `backend/routes.go`). Read by `resolveAuthSecret` in `backend/config/config.go`. Changing it logs out every user and makes existing share links, attachments, templates and TOTP secrets unreadable. See [Authentication](/features/authentication/#auth_secret).
 
 ---
 
@@ -100,7 +80,7 @@ description: Complete reference for all LeafLock environment variables
 **Type**: Boolean (`true` or `false`)
 **Default**: `false`
 **Example**: `true`
-**Description**: Seeds `app_settings.registration_enabled` during startup. When `false` (default), registration requests return a generic acknowledgement without creating an account—preventing attackers from probing which emails exist. Administrators can explicitly enable registration later in the UI or database when onboarding users.
+**Description**: Read once at startup (`backend/main.go`). When `false` (default), `POST /api/v1/auth/register` returns 403 `REGISTRATION_DISABLED`. Registration also requires `app_settings.registration_enabled` (defaults to `true` when unset). When enabled, the endpoint returns 202 for both new and existing emails, so it cannot be used to probe accounts.
 **Security Note**: Leave `false` for production. Toggle to `true` only during a controlled signup window, then revert.
 
 ---
@@ -290,11 +270,8 @@ POSTGRES_PASSWORD=<db_password>
 REDIS_URL=redis://localhost:6379
 
 # Security (CHANGE IN PRODUCTION!)
-# Clerk Authentication (get from https://dashboard.clerk.com)
-CLERK_PUBLISHABLE_KEY=pk_test_your_publishable_key_here
-CLERK_SECRET_KEY=sk_test_your_secret_key_here
-# Server encryption for sensitive data
-SERVER_ENCRYPTION_KEY=c9f7IloUZlY6qSdB5KTNLJHdKEJaDbOt
+# Optional in development (insecure default when unset)
+AUTH_SECRET=
 
 # CORS
 CORS_ORIGINS=http://localhost:3000
@@ -329,11 +306,8 @@ REDIS_URL=redis://:CHANGE_ME_REDIS_PASSWORD@redis:6379/0
 REDIS_PASSWORD=CHANGE_ME_REDIS_PASSWORD
 
 # Security (GENERATE NEW RANDOM VALUES!)
-# Clerk Authentication (get from https://dashboard.clerk.com)
-CLERK_PUBLISHABLE_KEY=pk_live_your_publishable_key_here
-CLERK_SECRET_KEY=sk_live_your_secret_key_here
-# Server encryption for sensitive data
-SERVER_ENCRYPTION_KEY=$(openssl rand -base64 24)
+# Required, at least 32 characters; never rotate after first deploy
+AUTH_SECRET=$(openssl rand -hex 32)
 
 # CORS (your production domain)
 CORS_ORIGINS=https://leaflock.yourdomain.com,https://www.leaflock.yourdomain.com
@@ -408,13 +382,13 @@ openssl rand -base64 32
 
 
 
-### "Server encryption key must be exactly 32 characters"
+### "AUTH_SECRET must be set to at least 32 characters in production"
 
-**Cause**: `SERVER_ENCRYPTION_KEY` is not 32 bytes.
+**Cause**: `APP_ENV=production` and `AUTH_SECRET` is unset or shorter than 32 characters.
 
-**Solution**: Generate a new 32-character key:
+**Solution**: Set it once and keep it:
 ```bash
-openssl rand -base64 24
+openssl rand -hex 32
 ```
 
 ---

@@ -384,13 +384,10 @@ ENABLE_REGISTRATION=true
     # Critical - Must be set
     DATABASE_URL
     REDIS_URL
-    JWT_SECRET              # Min 32 chars
-    SERVER_ENCRYPTION_KEY   # Exactly 32 chars
+    AUTH_SECRET             # Min 32 chars, never rotate
 
     # Important
     CORS_ORIGINS
-    CLERK_PUBLISHABLE_KEY
-    CLERK_SECRET_KEY
 
     # Optional (have good defaults)
     PORT=8080
@@ -547,11 +544,8 @@ If issues persist:
 # Backend (private-only, no public domain)
 DATABASE_URL=${{Postgres.DATABASE_URL}}
 REDIS_URL=${{Redis.REDIS_URL}}
-JWT_SECRET=<64-char-secret>
-SERVER_ENCRYPTION_KEY=<32-char-key>
+AUTH_SECRET=<64-hex-char-secret>
 CORS_ORIGINS=https://leaflock-frontend-production.up.railway.app
-CLERK_PUBLISHABLE_KEY=pk_live_your_clerk_publishable_key
-CLERK_SECRET_KEY=sk_live_your_clerk_secret_key
 ENABLE_REGISTRATION=false
 TRUST_PROXY_HEADERS=true
 APP_ENV=production

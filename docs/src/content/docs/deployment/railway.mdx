@@ -25,20 +25,16 @@ Railway gives Git-triggered builds, IPv6 private networking, and automatic TLS f
 Set strong values before first deploy. Railway injects them at build and runtime.
 
 <Code
-  code={`openssl rand -base64 64  # JWT_SECRET
-openssl rand -base64 32  # SERVER_ENCRYPTION_KEY
+  code={`openssl rand -hex 32  # AUTH_SECRET
 
 # Railway UI → Backend → Variables
-JWT_SECRET=<value>
-SERVER_ENCRYPTION_KEY=<value>
-CLERK_PUBLISHABLE_KEY=<your_clerk_publishable_key>
-CLERK_SECRET_KEY=<your_clerk_secret_key>
+AUTH_SECRET=<value>
 ENABLE_REGISTRATION=false`}
   language="bash"
 />
 
 <Aside type="caution">
-Do not reuse `.env.example` values—the backend exits immediately if it detects weak secrets.
+Do not reuse `.env.example` values. With `APP_ENV=production` the backend exits at startup if `AUTH_SECRET` is shorter than 32 characters.
 </Aside>
 
 ## Step 2 – Configure Backend Service
@@ -52,13 +48,10 @@ Do not reuse `.env.example` values—the backend exits immediately if it detects
 POSTGRES_PASSWORD=$RAILWAY_POSTGRES_PASSWORD
 REDIS_URL=$RAILWAY_REDIS_URL
 REDIS_PASSWORD=$RAILWAY_REDIS_PASSWORD
-JWT_SECRET=<from secrets>
-SERVER_ENCRYPTION_KEY=<from secrets>
+AUTH_SECRET=<from secrets>
 APP_ENV=production
 CORS_ORIGINS=https://leaflock-frontend-production.up.railway.app
-ENABLE_METRICS=true
-CLERK_PUBLISHABLE_KEY=pk_test_your_key_here
-CLERK_SECRET_KEY=sk_test_your_secret_key_here`}
+ENABLE_METRICS=true`}
   language="bash"
 />
 

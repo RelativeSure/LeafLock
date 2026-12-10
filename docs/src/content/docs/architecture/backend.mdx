@@ -49,7 +49,7 @@ Group("/api/v1/health/*")   // Live / Ready probes before auth`}
 csrf.New(...)               // Enforces X-CSRF-Token on mutating verbs
 cors.New(...)               // Dynamically built from AllowedOrigins
 metrics.PrometheusMiddleware() // ENABLE_METRICS=true
-middleware.ClerkMiddleware(...)  // Validates Clerk session tokens with enhanced security
+authHandler.RequireSession   // Bearer session token -> user_id, is_admin (per route via authedRouter)
 middleware.ShareLinkMiddleware // Loads shared note context`}
   language="go"
 />
@@ -86,13 +86,13 @@ setupRoutes(app, ...)`}
 - **Tier 4** (`StandardCRUDLimiter`, `CollaborationLimiter`): note CRUD and collaborator management.
 - **Tier 5** (`LightweightLimiter`): profile reads and MFA status checks.
 
-Redis keys use `utils.ClientIP(c)` to hash IPv4/IPv6 uniformly.
+Rate-limit counters are keyed `rl:<tier>:<ip>` using `utils.ClientIP(c)`.
 
 ## Handler Modules
 
 <CardGrid columns={2}>
   <Card title="Authentication" icon="lock">
-    `handlers/auth.go` and `backend/auth/clerk_*.go` handle Clerk authentication, session management, and coordinate with Clerk's enterprise-grade MFA system.
+    `backend/auth/` handles registration, login, Redis-backed sessions (`session.go`, `session_middleware.go`), TOTP MFA and backup codes (`mfa.go`) and password reset. See [Authentication](/features/authentication/).
   </Card>
   <Card title="Notes & Metadata" icon="document">
     `handlers/notes.go`, `tags.go`, `folders.go`, `templates.go` work with encrypted payloads via `crypto.CryptoService`.
@@ -109,7 +109,6 @@ All handlers receive pgx pools directly—no ORM—so transactional logic lives 
 
 ## Background Services
 
-- `services/clerk.go`: manages Clerk authentication integration and user sessions.
 - `services/templates.go`: imports bundled templates from `backend/templates/` into the `templates` table.
 - `services/cleanup.go`: runs `cleanup_old_deleted_notes()` nightly and clears expired share links.
 - `services/share_links.go`: rotates tokens beyond `max_uses` and expires stale connections.
@@ -125,5 +124,5 @@ All jobs use `context.Context` timeouts and emit structured logs through `utils`
 - Broadcasts fan out only to users with entries in the `collaborations` table; share-link viewers are excluded deliberately.
 
 <Aside type="caution">
-WebSocket traffic bypasses HTTP CSRF checks—authorization depends entirely on Clerk session validation and database membership.
+WebSocket traffic bypasses HTTP CSRF checks. Authorization depends on the `token` query parameter (validated before the upgrade in `routes.go`) and database membership.
 </Aside>
