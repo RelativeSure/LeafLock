@@ -1,10 +1,12 @@
 name: CI - Frontend Lighthouse
 
+# Lighthouse audits a deployed frontend. The Railway deployment it used is
+# disabled, so automatic runs are commented out until a deployment URL exists.
 on:
-  push:
-    branches: [main, master]
-  pull_request:
-    branches: [main, master]
+  # push:
+  #   branches: [main, master]
+  # pull_request:
+  #   branches: [main, master]
   workflow_dispatch:
 
 jobs:
@@ -12,25 +14,26 @@ jobs:
     name: Run Lighthouse CI
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    
+
     steps:
       - name: Checkout
-        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - name: Wait for Railway to deploy
-        run: |
-          echo "⏳ Waiting for Railway to auto-deploy commit ${{ github.sha }}..."
-          echo "Railway deploys on every push automatically."
-          echo "Sleeping 3 minutes to allow deployment to complete..."
-          sleep 180
+      # Requires Railway (disabled).
+      # - name: Wait for Railway to deploy
+      #   run: |
+      #     echo "⏳ Waiting for Railway to auto-deploy commit ${{ github.sha }}..."
+      #     echo "Railway deploys on every push automatically."
+      #     echo "Sleeping 3 minutes to allow deployment to complete..."
+      #     sleep 180
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 10.24.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 26
           cache: pnpm
@@ -50,18 +53,19 @@ jobs:
           echo "✅ Using Chrome: $CHROME_BIN"
           "$CHROME_BIN" --version
 
-      - name: Run Lighthouse CI on Railway deployment
-        working-directory: frontend
-        env:
-          DEPLOYMENT_URL: ${{ secrets.RAILWAY_FRONTEND_URL }}
-        run: |
-          echo "🔍 Running Lighthouse on Railway URL: $DEPLOYMENT_URL"
-          pnpm run lhci -- --config=lighthouserc.json --url="$DEPLOYMENT_URL"
+      # Requires Railway (disabled): audits the Railway deployment URL.
+      # - name: Run Lighthouse CI on Railway deployment
+      #   working-directory: frontend
+      #   env:
+      #     DEPLOYMENT_URL: ${{ secrets.RAILWAY_FRONTEND_URL }}
+      #   run: |
+      #     echo "🔍 Running Lighthouse on Railway URL: $DEPLOYMENT_URL"
+      #     pnpm run lhci -- --config=lighthouserc.json --url="$DEPLOYMENT_URL"
 
-      - name: Upload Lighthouse report
-        if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        with:
-          name: lighthouse-report
-          path: frontend/.lighthouseci
-          retention-days: 7
+      # - name: Upload Lighthouse report
+      #   if: always()
+      #   uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      #   with:
+      #     name: lighthouse-report
+      #     path: frontend/.lighthouseci
+      #     retention-days: 7

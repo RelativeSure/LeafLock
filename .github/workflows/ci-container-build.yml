@@ -40,16 +40,16 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Log in to Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -57,7 +57,7 @@ jobs:
 
       - name: Extract metadata (Backend)
         id: meta-backend
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ${{ env.REGISTRY }}/${{ github.repository }}/backend
           tags: |
@@ -74,7 +74,7 @@ jobs:
 
       - name: Extract metadata (Frontend)
         id: meta-frontend
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ${{ env.REGISTRY }}/${{ github.repository }}/frontend
           tags: |
@@ -91,7 +91,7 @@ jobs:
 
       - name: Build and push (Backend)
         id: build-backend
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: ./backend
           file: ./backend/Dockerfile
@@ -111,7 +111,7 @@ jobs:
 
       - name: Build and push (Frontend)
         id: build-frontend
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: ./frontend
           file: ./frontend/Dockerfile
@@ -137,37 +137,27 @@ jobs:
           FRONTEND_DIGEST="${{ needs.build-and-push.outputs.frontend-digest }}"
           REPO="${{ github.repository }}"
 
-          echo "## 🎉 Container Build Complete!" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### 📦 Container Images:" >> $GITHUB_STEP_SUMMARY
-
-          if [[ -n "$BACKEND_IMG" ]]; then
-            echo "- **Backend**: \`$BACKEND_IMG\`" >> $GITHUB_STEP_SUMMARY
-          fi
-
-          if [[ -n "$FRONTEND_IMG" ]]; then
-            echo "- **Frontend**: \`$FRONTEND_IMG\`" >> $GITHUB_STEP_SUMMARY
-          fi
-
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### 🔐 Image Digests:" >> $GITHUB_STEP_SUMMARY
-
-          if [[ -n "$BACKEND_DIGEST" ]]; then
-            echo "- **Backend**: \`$BACKEND_DIGEST\`" >> $GITHUB_STEP_SUMMARY
-          fi
-
-          if [[ -n "$FRONTEND_DIGEST" ]]; then
-            echo "- **Frontend**: \`$FRONTEND_DIGEST\`" >> $GITHUB_STEP_SUMMARY
-          fi
-
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### 🚀 Quick Deploy:" >> $GITHUB_STEP_SUMMARY
-          echo "```bash" >> $GITHUB_STEP_SUMMARY
-          echo "# Pull latest images" >> $GITHUB_STEP_SUMMARY
-          echo "docker compose pull" >> $GITHUB_STEP_SUMMARY
-          echo "docker compose up -d" >> $GITHUB_STEP_SUMMARY
-          echo "```" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### 🔗 Container Registry:" >> $GITHUB_STEP_SUMMARY
-          echo "[View packages](https://github.com/$REPO/pkgs/container)" \
-            >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## 🎉 Container Build Complete!"
+            echo ""
+            echo "### 📦 Container Images:"
+            if [[ -n "$BACKEND_IMG" ]]; then echo "- **Backend**: \`$BACKEND_IMG\`"; fi
+            if [[ -n "$FRONTEND_IMG" ]]; then echo "- **Frontend**: \`$FRONTEND_IMG\`"; fi
+            echo ""
+            echo "### 🔐 Image Digests:"
+            if [[ -n "$BACKEND_DIGEST" ]]; then echo "- **Backend**: \`$BACKEND_DIGEST\`"; fi
+            if [[ -n "$FRONTEND_DIGEST" ]]; then echo "- **Frontend**: \`$FRONTEND_DIGEST\`"; fi
+            echo ""
+            echo "### 🚀 Quick Deploy:"
+            # Quoted heredoc: backticks are literal here
+            cat <<'MD'
+          ```bash
+          # Pull latest images
+          docker compose pull
+          docker compose up -d
+          ```
+          MD
+            echo ""
+            echo "### 🔗 Container Registry:"
+            echo "[View packages](https://github.com/$REPO/pkgs/container)"
+          } >> "$GITHUB_STEP_SUMMARY"
