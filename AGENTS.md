@@ -111,4 +111,4 @@ Run checks for what you touched, and report real output:
 
 ## Known gaps
 
-Open issues worth knowing before you build on these areas: #806 (plaintext note fallback when no key is loaded), #807-#809 (editor bugs), #810 (no MFA setup UI), #811 (unpinned Helm subchart images), #813-#816 (UI, accessibility and cleanup).
+Open issues worth knowing before you build on these areas: #806 (plaintext note fallback when no key is loaded), #807-#809 (editor bugs), #810 (no MFA setup UI), #811 (unpinned Helm subchart images), #813-#816 (UI, accessibility and cleanup), #817-#822 (CI, linting and coverage).
