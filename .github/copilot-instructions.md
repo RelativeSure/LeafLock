@@ -163,9 +163,9 @@ These commands MUST be allowed to complete:
 ## Default Admin Account
 
 ### Authentication Setup
-LeafLock uses Clerk for modern authentication. Configure these environment variables:
-- `CLERK_PUBLISHABLE_KEY`
-- `CLERK_SECRET_KEY`
+LeafLock uses local authentication (`backend/auth/`: Argon2id passwords, Redis-backed sessions, TOTP MFA). Configure:
+- `AUTH_SECRET` - at least 32 characters, required when `APP_ENV=production` (generate with `openssl rand -hex 32`)
+- `ENABLE_REGISTRATION` - `true` allows public sign-up (backend default when unset: `false`)
 
 Users can register through the normal registration process or be invited by existing admins.
 

@@ -211,7 +211,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6
         with:
-          node-version: "24"
+          node-version: "26"
           cache: 'pnpm'
           cache-dependency-path: frontend/pnpm-lock.yaml
 
@@ -231,11 +231,8 @@ jobs:
           DATABASE_URL: postgres://postgres:testpass123@localhost:5432/notes?sslmode=disable # secretlint-disable-line
           REDIS_URL: localhost:6379
           SERVER_ENCRYPTION_KEY: test_encryption_key_32_chars_ok12
-          # Clerk test configuration for integration test
-          CLERK_PUBLISHABLE_KEY: pk_test_integration_test_only_not_for_production
-          CLERK_SECRET_KEY: sk_test_integration_test_only_not_for_production
-          # Frontend Clerk configuration
-          VITE_CLERK_PUBLISHABLE_KEY: pk_test_integration_test_only_not_for_production
+          # Auth secret for integration test (keys sessions and MFA secrets)
+          AUTH_SECRET: integration_test_only_auth_secret_not_for_production
           VITE_ENABLE_REGISTRATION: true
           # Application environment
           APP_ENV: test
