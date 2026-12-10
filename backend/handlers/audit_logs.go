@@ -246,7 +246,7 @@ func (h *AuditLogHandler) GetAuditLogs(c *fiber.Ctx) error {
 // @Failure 500 {object} map[string]string
 // @Router /api/v1/audit-logs [get]
 func (h *AuditLogHandler) GetUserAuditLogs(c *fiber.Ctx) error {
-	userID := c.Locals("user_id").(string)
+	userID := c.Locals("user_id").(uuid.UUID)
 
 	limitStr := c.Query("limit", "50")
 	offsetStr := c.Query("offset", "0")

@@ -5,10 +5,13 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"strings"
+	"time"
 
 	"leaflock/database"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // ProfileHandler handles user profile operations
@@ -34,6 +37,28 @@ type Profile struct {
 	LastLogin          *string `json:"last_login,omitempty"`
 }
 
+// scanProfile reads the column list shared by GetProfile and UpdateProfile.
+// id is a UUID and created_at/last_login are TIMESTAMPTZ, which pgx will not
+// scan into strings, so they are scanned into native types and formatted.
+func scanProfile(row pgx.Row) (Profile, error) {
+	var p Profile
+	var id uuid.UUID
+	var createdAt time.Time
+	var lastLogin *time.Time
+	if err := row.Scan(&id, &p.Email, &p.DisplayName, &p.Bio, &p.AvatarURL,
+		&p.ProfilePictureType, &createdAt, &lastLogin); err != nil {
+		return Profile{}, err
+	}
+	p.ID = id.String()
+	p.CreatedAt = createdAt.UTC().Format(time.RFC3339)
+	if lastLogin != nil {
+		formatted := lastLogin.UTC().Format(time.RFC3339)
+		p.LastLogin = &formatted
+	}
+	p.GravatarURL = generateGravatarURL(p.Email)
+	return p, nil
+}
+
 // UpdateProfileRequest represents the request body for updating profile
 type UpdateProfileRequest struct {
 	DisplayName *string `json:"display_name"`
@@ -52,7 +77,7 @@ type UpdateProfileRequest struct {
 // @Failure 500 {object} map[string]string
 // @Router /api/v1/profile [get]
 func (h *ProfileHandler) GetProfile(c *fiber.Ctx) error {
-	userID := c.Locals("user_id").(string)
+	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()
 
 	query := `
@@ -69,31 +94,12 @@ func (h *ProfileHandler) GetProfile(c *fiber.Ctx) error {
 		WHERE id = $1 AND deleted_at IS NULL
 	`
 
-	var profile Profile
-	var displayName, bio, avatarURL, lastLogin *string
-	err := h.db.QueryRow(ctx, query, userID).Scan(
-		&profile.ID,
-		&profile.Email,
-		&displayName,
-		&bio,
-		&avatarURL,
-		&profile.ProfilePictureType,
-		&profile.CreatedAt,
-		&lastLogin,
-	)
+	profile, err := scanProfile(h.db.QueryRow(ctx, query, userID))
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to fetch profile",
 		})
 	}
-
-	profile.DisplayName = displayName
-	profile.Bio = bio
-	profile.AvatarURL = avatarURL
-	profile.LastLogin = lastLogin
-
-	// Generate Gravatar URL
-	profile.GravatarURL = generateGravatarURL(profile.Email)
 
 	return c.JSON(profile)
 }
@@ -111,7 +117,7 @@ func (h *ProfileHandler) GetProfile(c *fiber.Ctx) error {
 // @Failure 500 {object} map[string]string
 // @Router /api/v1/profile [put]
 func (h *ProfileHandler) UpdateProfile(c *fiber.Ctx) error {
-	userID := c.Locals("user_id").(string)
+	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()
 
 	var req UpdateProfileRequest
@@ -165,29 +171,12 @@ func (h *ProfileHandler) UpdateProfile(c *fiber.Ctx) error {
 			last_login
 	`
 
-	var profile Profile
-	var displayName, bio, avatarURL, lastLogin *string
-	err := h.db.QueryRow(ctx, query, userID, req.DisplayName, req.Bio, req.AvatarURL).Scan(
-		&profile.ID,
-		&profile.Email,
-		&displayName,
-		&bio,
-		&avatarURL,
-		&profile.ProfilePictureType,
-		&profile.CreatedAt,
-		&lastLogin,
-	)
+	profile, err := scanProfile(h.db.QueryRow(ctx, query, userID, req.DisplayName, req.Bio, req.AvatarURL))
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to update profile",
 		})
 	}
-
-	profile.DisplayName = displayName
-	profile.Bio = bio
-	profile.AvatarURL = avatarURL
-	profile.LastLogin = lastLogin
-	profile.GravatarURL = generateGravatarURL(profile.Email)
 
 	return c.JSON(profile)
 }
@@ -205,7 +194,7 @@ func (h *ProfileHandler) UpdateProfile(c *fiber.Ctx) error {
 // @Failure 500 {object} map[string]string
 // @Router /api/v1/profile/avatar-type [post]
 func (h *ProfileHandler) SetAvatarType(c *fiber.Ctx) error {
-	userID := c.Locals("user_id").(string)
+	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()
 
 	var req struct {

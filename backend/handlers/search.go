@@ -2,9 +2,12 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
+	"strconv"
 	"strings"
 	"time"
 
+	"leaflock/crypto"
 	"leaflock/database"
 
 	"github.com/gofiber/fiber/v2"
@@ -14,12 +17,18 @@ import (
 // SearchHandler handles search operations with metadata filtering
 // Note: Content search remains client-side for E2E encryption
 type SearchHandler struct {
-	db database.Database
+	db     database.Database
+	crypto *crypto.CryptoService // decrypts tag names (same key as TagsHandler)
 }
 
 // NewSearchHandler creates a new search handler instance
-func NewSearchHandler(db database.Database) *SearchHandler {
-	return &SearchHandler{db: db}
+func NewSearchHandler(db database.Database, cryptoService *crypto.CryptoService) *SearchHandler {
+	return &SearchHandler{db: db, crypto: cryptoService}
+}
+
+// placeholder returns the PostgreSQL positional parameter "$n".
+func placeholder(n int) string {
+	return "$" + strconv.Itoa(n)
 }
 
 // SearchRequest represents advanced search parameters
@@ -70,7 +79,7 @@ type NoteMetadata struct {
 // @Failure 500 {object} map[string]string
 // @Router /api/v1/search [post]
 func (h *SearchHandler) SearchNotes(c *fiber.Ctx) error {
-	userID := c.Locals("user_id").(string)
+	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()
 
 	var req SearchRequest
@@ -112,7 +121,8 @@ func (h *SearchHandler) SearchNotes(c *fiber.Ctx) error {
 	query := `
 		SELECT DISTINCT n.id, n.folder_id, n.is_pinned, n.is_locked, n.created_at, n.updated_at
 		FROM notes n
-		WHERE n.user_id = $1 AND n.deleted_at IS NULL
+		JOIN workspaces w ON n.workspace_id = w.id
+		WHERE w.owner_id = $1 AND n.deleted_at IS NULL
 	`
 	args := []interface{}{userID}
 	argIndex := 2
@@ -129,21 +139,28 @@ func (h *SearchHandler) SearchNotes(c *fiber.Ctx) error {
 		placeholders := make([]string, len(req.FolderIDs))
 		for i, folderID := range req.FolderIDs {
 			args = append(args, folderID)
-			placeholders[i] = "$" + string(rune(argIndex+i))
+			placeholders[i] = placeholder(argIndex + i)
 		}
 		query += " AND n.folder_id IN (" + strings.Join(placeholders, ",") + ")"
 		argIndex += len(req.FolderIDs)
 	}
 
 	// Apply tags filter
+	// Tag names are stored encrypted; match on the same lookup hash the tags
+	// handler writes: sha256(user_id + ":" + lower(name)).
 	if len(req.Tags) > 0 {
+		hashes := make([][]byte, len(req.Tags))
+		for i, name := range req.Tags {
+			sum := sha256.Sum256([]byte(userID.String() + ":" + strings.ToLower(strings.TrimSpace(name))))
+			hashes[i] = sum[:]
+		}
 		query += ` AND n.id IN (
-			SELECT DISTINCT nt.note_id
+			SELECT nt.note_id
 			FROM note_tags nt
 			JOIN tags t ON nt.tag_id = t.id
-			WHERE t.name = ANY($` + string(rune(argIndex)) + `)
+			WHERE t.user_id = $1 AND t.name_hash = ANY(` + placeholder(argIndex) + `)
 		)`
-		args = append(args, req.Tags)
+		args = append(args, hashes)
 		argIndex++
 	}
 
@@ -151,7 +168,7 @@ func (h *SearchHandler) SearchNotes(c *fiber.Ctx) error {
 	if req.StartDate != "" {
 		startDate, err := time.Parse(time.RFC3339, req.StartDate)
 		if err == nil {
-			query += " AND n.created_at >= $" + string(rune(argIndex))
+			query += " AND n.created_at >= " + placeholder(argIndex)
 			args = append(args, startDate)
 			argIndex++
 		}
@@ -159,7 +176,7 @@ func (h *SearchHandler) SearchNotes(c *fiber.Ctx) error {
 	if req.EndDate != "" {
 		endDate, err := time.Parse(time.RFC3339, req.EndDate)
 		if err == nil {
-			query += " AND n.created_at <= $" + string(rune(argIndex))
+			query += " AND n.created_at <= " + placeholder(argIndex)
 			args = append(args, endDate)
 			argIndex++
 		}
@@ -167,14 +184,14 @@ func (h *SearchHandler) SearchNotes(c *fiber.Ctx) error {
 
 	// Apply pinned filter
 	if req.IsPinned != nil {
-		query += " AND n.is_pinned = $" + string(rune(argIndex))
+		query += " AND n.is_pinned = " + placeholder(argIndex)
 		args = append(args, *req.IsPinned)
 		argIndex++
 	}
 
 	// Apply locked filter
 	if req.IsLocked != nil {
-		query += " AND n.is_locked = $" + string(rune(argIndex))
+		query += " AND n.is_locked = " + placeholder(argIndex)
 		args = append(args, *req.IsLocked)
 		argIndex++
 	}
@@ -191,7 +208,7 @@ func (h *SearchHandler) SearchNotes(c *fiber.Ctx) error {
 
 	// Add sorting and pagination
 	query += " ORDER BY n." + req.SortBy + " " + req.SortOrder
-	query += " LIMIT $" + string(rune(argIndex)) + " OFFSET $" + string(rune(argIndex+1))
+	query += " LIMIT " + placeholder(argIndex) + " OFFSET " + placeholder(argIndex+1)
 	args = append(args, req.Limit, req.Offset)
 
 	// Execute query
@@ -226,23 +243,7 @@ func (h *SearchHandler) SearchNotes(c *fiber.Ctx) error {
 			note.FolderID = &folderIDStr
 		}
 
-		// Fetch tags for this note
-		tagQuery := `
-			SELECT t.name
-			FROM tags t
-			JOIN note_tags nt ON t.id = nt.tag_id
-			WHERE nt.note_id = $1
-		`
-		tagRows, err := h.db.Query(ctx, tagQuery, note.ID)
-		if err == nil {
-			defer tagRows.Close()
-			for tagRows.Next() {
-				var tagName string
-				if err := tagRows.Scan(&tagName); err == nil {
-					note.Tags = append(note.Tags, tagName)
-				}
-			}
-		}
+		note.Tags = h.noteTagNames(ctx, note.ID)
 
 		notes = append(notes, note)
 	}
@@ -253,4 +254,28 @@ func (h *SearchHandler) SearchNotes(c *fiber.Ctx) error {
 		Limit:  req.Limit,
 		Offset: req.Offset,
 	})
+}
+
+// noteTagNames returns the decrypted tag names attached to a note.
+func (h *SearchHandler) noteTagNames(ctx context.Context, noteID string) []string {
+	names := []string{}
+	rows, err := h.db.Query(ctx, `
+		SELECT t.name_encrypted
+		FROM tags t
+		JOIN note_tags nt ON t.id = nt.tag_id
+		WHERE nt.note_id = $1`, noteID)
+	if err != nil {
+		return names
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var enc []byte
+		if rows.Scan(&enc) != nil || h.crypto == nil {
+			continue
+		}
+		if name, err := h.crypto.Decrypt(enc); err == nil {
+			names = append(names, string(name))
+		}
+	}
+	return names
 }

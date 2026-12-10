@@ -182,7 +182,7 @@ func (h *NotesHandler) GetNote(c *fiber.Ctx) error {
 // Security Implementation:
 // - Encrypted content validated for proper base64 encoding
 // - Content hash generated for integrity verification (Argon2id)
-// - User authorization verified via Clerk session token
+// - User authorization verified via LeafLock session token
 // - Workspace ownership validated before note creation
 // - SQL injection prevention through parameterized queries
 //
@@ -191,7 +191,7 @@ func (h *NotesHandler) GetNote(c *fiber.Ctx) error {
 // - Content hash prevents tampering during transmission
 // - Encrypted content length validated for reasonable bounds
 // - Workspace existence verified before note association
-// - User ID extracted from authenticated Clerk session context
+// - User ID extracted from authenticated session context
 //
 // Note Organization Features:
 // - Pinned notes support with custom ordering
@@ -716,7 +716,7 @@ func (h *NotesHandler) GetNoteVersions(c *fiber.Ctx) error {
 
 	// Get all versions for the note
 	rows, err := h.db.Query(ctx, `
-		SELECT nv.id, nv.version_number, nv.created_at, u.email as created_by_email
+		SELECT nv.id, nv.version_number, nv.created_at, u.email_plaintext as created_by_email
 		FROM note_versions nv
 		JOIN notes n ON nv.note_id = n.id
 		JOIN workspaces w ON n.workspace_id = w.id
@@ -887,7 +887,7 @@ func (h *NotesHandler) CompareNoteVersions(c *fiber.Ctx) error {
 
 	// Get both versions
 	rows, err := h.db.Query(ctx, `
-		SELECT nv.version_number, nv.title_encrypted, nv.content_encrypted, nv.created_at, u.email as created_by_email
+		SELECT nv.version_number, nv.title_encrypted, nv.content_encrypted, nv.created_at, u.email_plaintext as created_by_email
 		FROM note_versions nv
 		JOIN notes n ON nv.note_id = n.id
 		JOIN workspaces w ON n.workspace_id = w.id
