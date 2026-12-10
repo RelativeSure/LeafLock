@@ -22,7 +22,7 @@ COPY . .
 # Clean build to avoid stale artifacts
 RUN rm -rf dist && pnpm run build
 
-FROM caddy:2.10-alpine@sha256:953131cfea8e12bfe1c631a36308e9660e4389f0c3dfb3be957044d3ac92d446
+FROM caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
 
 RUN apk --no-cache add ca-certificates curl gettext bind-tools
 
