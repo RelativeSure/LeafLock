@@ -193,7 +193,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	// empty prefix would register it as Use() on all of /api/v1, which also
 	// blocks public routes registered later (e.g. /share/:token) and turns
 	// unknown paths into 401 instead of 404.
-	protected := authedRouter{r: api, auth: authHandler.RequireSession}
+	protected := authedRouter{r: api, auth: []fiber.Handler{rateLimits.AuthFailureLimiter, authHandler.RequireSession}}
 	// MFA routes - Tier 5: Lightweight for status checks, Tier 1 for verification
 	protected.Get("/auth/mfa/status", rateLimits.LightweightLimiter, authHandler.GetMFAStatus)
 	protected.Post("/auth/mfa/setup", rateLimits.AuthLimiter, authHandler.BeginMFASetup)
@@ -320,7 +320,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	// WebSocket endpoint
 	// Browsers cannot set headers on a WebSocket upgrade, so the session token
 	// is passed as ?token= and validated here before upgrading.
-	app.Use("/ws", func(c *fiber.Ctx) error {
+	app.Use("/ws", rateLimits.AuthFailureLimiter, func(c *fiber.Ctx) error {
 		if !fiberws.IsWebSocketUpgrade(c) {
 			return fiber.ErrUpgradeRequired
 		}
@@ -340,11 +340,11 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 // authedRouter registers routes with the session middleware prepended.
 type authedRouter struct {
 	r    fiber.Router
-	auth fiber.Handler
+	auth []fiber.Handler // run in order before the route's own handlers
 }
 
 func (a authedRouter) with(h []fiber.Handler) []fiber.Handler {
-	return append([]fiber.Handler{a.auth}, h...)
+	return append(append([]fiber.Handler{}, a.auth...), h...)
 }
 
 func (a authedRouter) Get(path string, h ...fiber.Handler) fiber.Router {

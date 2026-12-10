@@ -50,12 +50,16 @@ vi.mock('@/services/api/searchService', () => ({
   },
 }))
 
-vi.mock('@/lib/encryption-utils', () => ({
-  ENCRYPTION_VERSION: 1,
-  encryptTextWithStoredKey: vi.fn(),
-  decryptText: vi.fn(),
-  getStoredKey: vi.fn(() => 'mock-encryption-key'),
-}))
+vi.mock('@/lib/encryption-utils', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/encryption-utils')>()
+  return {
+    ENCRYPTION_VERSION: 1,
+    EncryptionLockedError: actual.EncryptionLockedError,
+    encryptTextWithStoredKey: vi.fn(),
+    decryptText: vi.fn(),
+    getStoredKey: vi.fn(() => 'mock-encryption-key'),
+  }
+})
 
 describe('notesStore', () => {
   const mockUser = {
@@ -256,6 +260,28 @@ describe('notesStore', () => {
       expect(createdNote).toEqual(expected)
       expect(useNotesStore.getState().notes).toContainEqual(expected)
       expect(useNotesStore.getState().selectedNote).toEqual(expected)
+    })
+
+    // Regression (#806): without a key the store used to send the note in
+    // plaintext. It must refuse before making any request.
+    it('refuses to create a note without an encryption key', async () => {
+      vi.mocked(encryptionUtils.getStoredKey).mockReturnValueOnce(null)
+
+      await expect(
+        useNotesStore.getState().createNote({ title: 'Secret', content: 'Body' })
+      ).rejects.toBeInstanceOf(encryptionUtils.EncryptionLockedError)
+      expect(contentService.createNote).not.toHaveBeenCalled()
+    })
+
+    it('does not fall back to plaintext when encryption fails', async () => {
+      vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockRejectedValueOnce(
+        new Error('sodium failure')
+      )
+
+      await expect(
+        useNotesStore.getState().createNote({ title: 'Secret', content: 'Body' })
+      ).rejects.toThrow('sodium failure')
+      expect(contentService.createNote).not.toHaveBeenCalled()
     })
 
     it('should use selected folder when creating note', async () => {

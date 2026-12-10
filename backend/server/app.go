@@ -18,18 +18,9 @@ func CreateFiberApp(startTime time.Time, readyState *ReadyState) *fiber.App {
 	app := fiber.New(fiber.Config{
 		DisableStartupMessage: false,
 		BodyLimit:             512 * 1024, // 512KB body size limit
-		// Enable proxy header trust for Railway/Cloudflare/nginx reverse proxies
-		EnableTrustedProxyCheck: utils.TrustProxyHeaders.Load(),
-		ProxyHeader:             fiber.HeaderXForwardedFor,
-		// Trust Railway's IPv6 private network ranges and common proxy IPs
-		TrustedProxies: []string{
-			"10.0.0.0/8",     // Private IPv4
-			"172.16.0.0/12",  // Private IPv4
-			"192.168.0.0/16", // Private IPv4
-			"fd00::/8",       // Private IPv6 (Railway uses this)
-			"::1",            // IPv6 localhost
-			"127.0.0.1",      // IPv4 localhost
-		},
+		// No ProxyHeader: c.IP() is always the TCP peer. Client addresses
+		// behind proxies come from utils.ClientIP, which only believes
+		// X-Forwarded-For from TRUSTED_PROXIES.
 		ErrorHandler: func(c *fiber.Ctx, err error) error {
 			code := fiber.StatusInternalServerError
 			message := "Internal Server Error"
@@ -45,7 +36,7 @@ func CreateFiberApp(startTime time.Time, readyState *ReadyState) *fiber.App {
 				utils.LogError("HTTP_ERROR", err,
 					"method", c.Method(),
 					"path", c.Path(),
-					"ip", c.IP(),
+					"ip", utils.ClientIP(c),
 				)
 			}
 
@@ -60,7 +51,7 @@ func CreateFiberApp(startTime time.Time, readyState *ReadyState) *fiber.App {
 			utils.LogError("PANIC RECOVERED", fmt.Errorf("%v", e),
 				"method", c.Method(),
 				"path", c.Path(),
-				"ip", c.IP(),
+				"ip", utils.ClientIP(c),
 				"user_agent", c.Get("User-Agent"),
 			)
 		},

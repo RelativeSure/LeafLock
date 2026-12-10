@@ -3,6 +3,9 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,4 +106,23 @@ func TestMFASessionLifecycle(t *testing.T) {
 	_, err = sm.GetMFASession(ctx, token)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "MFA session not found")
+}
+
+// Regression (#828): token hashing used Argon2id with 32 MiB per call, which
+// unauthenticated requests could trigger at will. It must stay cheap.
+func TestHashTokenIsCheap(t *testing.T) {
+	sm := &SessionManager{}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for i := 0; i < 100; i++ {
+		_ = sm.hashToken("token-" + strconv.Itoa(i))
+	}
+	runtime.ReadMemStats(&after)
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 1<<20 {
+		t.Fatalf("100 token hashes allocated %d bytes; expected well under 1 MiB", allocated)
+	}
+	if got := sm.hashToken("abc"); !strings.HasPrefix(got, "v2:") || got != sm.hashToken("abc") {
+		t.Fatalf("hashToken must be deterministic and versioned, got %q", got)
+	}
 }

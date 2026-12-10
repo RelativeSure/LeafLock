@@ -48,6 +48,9 @@ services:
       # existing share links/attachments unreadable.
       AUTH_SECRET: ${AUTH_SECRET:-}
       ENABLE_REGISTRATION: ${ENABLE_REGISTRATION:-true}
+      # Only Caddy (the frontend container) may set X-Forwarded-For. Requests
+      # that reach :8080 directly are rate-limited by their own address.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.30.84.10}
     ports:
       - "8080:8080"
     depends_on:
@@ -69,6 +72,10 @@ services:
       VITE_API_URL: ${VITE_API_URL:-http://localhost:8080/api/v1}
     ports:
       - "3000:${FRONTEND_PORT:-80}"
+    networks:
+      default:
+        # Fixed address so the backend can trust exactly this proxy
+        ipv4_address: 172.30.84.10
     depends_on:
       backend:
         condition: service_started
@@ -76,15 +83,11 @@ services:
 volumes:
   postgres_data:
   redis_data:
-# Optional: Enable IPv6 dual-stack networking
-# Uncomment to enable IPv6 support in Docker containers
-# networks:
-#   default:
-#     enable_ipv6: true
-#     driver: bridge
-#     ipam:
-#       config:
-#         - subnet: 172.20.0.0/16
-#           gateway: 172.20.0.1
-#         - subnet: fd00:dead:beef::/48
-#           gateway: fd00:dead:beef::1
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.84.0/24
+    # For IPv6 dual-stack add `enable_ipv6: true` and an IPv6 subnet entry,
+    # e.g. `- subnet: fd00:dead:beef::/48`.

@@ -33,6 +33,7 @@ vi.mock('libsodium-wrappers-sumo', () => {
 })
 
 import {
+  EncryptionLockedError,
   deriveKey,
   encryptTextWithKey,
   decryptTextWithKey,
@@ -384,7 +385,7 @@ describe('encryption-utils', () => {
         writable: true,
       })
 
-      await expect(encryptTextWithStoredKey('test')).rejects.toThrow('Encryption key not available')
+      await expect(encryptTextWithStoredKey('test')).rejects.toBeInstanceOf(EncryptionLockedError)
     })
   })
 

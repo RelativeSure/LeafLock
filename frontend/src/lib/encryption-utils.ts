@@ -274,10 +274,21 @@ export async function setStoredSalt(saltInput: string) {
   window.localStorage.setItem(ENCRYPTION_SALT_STORAGE_KEY, toStore)
 }
 
+/**
+ * Thrown when content would have to leave the browser without an encryption
+ * key. Callers should ask the user to unlock instead of saving.
+ */
+export class EncryptionLockedError extends Error {
+  constructor(message = 'Unlock encryption before saving notes') {
+    super(message)
+    this.name = 'EncryptionLockedError'
+  }
+}
+
 export async function encryptTextWithStoredKey(plaintext: string): Promise<string> {
   const key = getStoredKey()
   if (!key) {
-    throw new Error('Encryption key not available')
+    throw new EncryptionLockedError()
   }
   return encryptTextWithKey(plaintext, key)
 }

@@ -167,6 +167,8 @@ secrets:
 | `corsOrigins` | `CORS_ORIGINS` | `https://leaflock.app` |
 | `frontendUrl` | `FRONTEND_URL` | `https://leaflock.app` |
 | `enableRegistration` | `ENABLE_REGISTRATION` | `true` |
+| `trustedProxies` | `TRUSTED_PROXIES` | private ranges (`10.0.0.0/8,...`) |
+| `clientIpHeader` | `CLIENT_IP_HEADER` | `""` |
 | `trustProxyHeaders` | `TRUST_PROXY_HEADERS` | `false` |
 | `enableMetrics` | `ENABLE_METRICS` | `true` |
 | `logLevel` | `LOG_LEVEL` | `info` |

@@ -53,3 +53,33 @@ func TestRateLimitTiersHaveIndependentCounters(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, fiber.StatusOK, resp.StatusCode, "auth tier must not be consumed by CRUD traffic")
 }
+
+// Regression (#828): failed authentications must be throttled per IP before
+// session validation, while successful requests are never counted.
+func TestAuthFailureLimiterCountsOnlyFailures(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	cfg := NewRateLimitConfig(rdb)
+	app := fiber.New()
+	app.Get("/ok", cfg.AuthFailureLimiter, func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) })
+	app.Get("/denied", cfg.AuthFailureLimiter, func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusUnauthorized) })
+
+	for i := 0; i < 100; i++ {
+		resp, err := app.Test(httptest.NewRequest("GET", "/ok", nil))
+		require.NoError(t, err)
+		require.Equal(t, fiber.StatusOK, resp.StatusCode, "successful requests must not be limited")
+	}
+
+	limited := false
+	for i := 0; i < 70; i++ {
+		resp, err := app.Test(httptest.NewRequest("GET", "/denied", nil))
+		require.NoError(t, err)
+		if resp.StatusCode == fiber.StatusTooManyRequests {
+			limited = true
+			break
+		}
+	}
+	require.True(t, limited, "repeated 401s must hit the failure limit")
+}

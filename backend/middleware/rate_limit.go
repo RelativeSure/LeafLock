@@ -30,6 +30,10 @@ type RateLimitConfig struct {
 	StandardCRUDLimiter     fiber.Handler
 	CollaborationLimiter    fiber.Handler
 	LightweightLimiter      fiber.Handler
+	// AuthFailureLimiter runs before session validation on protected routes
+	// and counts only failed requests, so junk tokens are throttled per IP
+	// without counting normal traffic.
+	AuthFailureLimiter fiber.Handler
 }
 
 // tierKey namespaces the per-IP counter by tier. Without a prefix every tier
@@ -206,7 +210,23 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 		},
 	})
 
+	// Counts only failed responses (>= 400). 60 failures/min per IP is far
+	// above what a real client produces, but stops junk-token floods.
+	authFailureLimiter := limiter.New(limiter.Config{
+		Max:                    60,
+		Expiration:             time.Minute,
+		KeyGenerator:           tierKey("authFailure"),
+		Storage:                storage,
+		SkipSuccessfulRequests: true,
+		LimitReached: func(c *fiber.Ctx) error {
+			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
+				"error": "Too many failed requests. Please try again later.",
+			})
+		},
+	})
+
 	return &RateLimitConfig{
+		AuthFailureLimiter:      authFailureLimiter,
 		AuthLimiter:             authLimiter,
 		RegisterLimiter:         registerLimiter,
 		MFAVerifyLimiter:        mfaVerifyLimiter,

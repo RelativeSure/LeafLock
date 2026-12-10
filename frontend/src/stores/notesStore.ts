@@ -65,7 +65,12 @@ import {
   type NoteVersion,
 } from '@/services/api'
 import { searchService } from '@/services/api/searchService'
-import { ENCRYPTION_VERSION, encryptTextWithStoredKey, getStoredKey } from '@/lib/encryption-utils'
+import {
+  ENCRYPTION_VERSION,
+  EncryptionLockedError,
+  encryptTextWithStoredKey,
+  getStoredKey,
+} from '@/lib/encryption-utils'
 
 interface NotesState {
   /**
@@ -674,33 +679,21 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     const { selectedFolder } = get()
     const folderId = note.folderId ?? selectedFolder ?? null
 
-    // Check if encryption key is available
-    const encryptionKeyAvailable = getStoredKey() !== null
-    let titlePayload = note.title ?? ''
-    let contentPayload = note.content ?? ''
-    let shouldEncrypt = false
-
-    if (encryptionKeyAvailable) {
-      try {
-        titlePayload = await encryptTextWithStoredKey(note.title ?? '')
-        contentPayload = await encryptTextWithStoredKey(note.content ?? '')
-        shouldEncrypt = true
-      } catch (error) {
-        // If encryption fails, store as plaintext
-        console.warn('Encryption failed, storing note as plaintext:', error)
-        shouldEncrypt = false
-      }
-    } else {
-      // No encryption key available, store as plaintext
-      shouldEncrypt = false
+    // Notes are end-to-end encrypted: never send plaintext. Without a key (or
+    // if encryption fails) this throws before any request is made, and the
+    // UI asks the user to unlock.
+    if (getStoredKey() === null) {
+      throw new EncryptionLockedError()
     }
+    const titlePayload = await encryptTextWithStoredKey(note.title ?? '')
+    const contentPayload = await encryptTextWithStoredKey(note.content ?? '')
 
     const created = await contentService.createNote({
       title: titlePayload,
       content: contentPayload,
       pinned: note.pinned ?? false,
-      encrypted: shouldEncrypt,
-      encryptionVersion: shouldEncrypt ? ENCRYPTION_VERSION : undefined,
+      encrypted: true,
+      encryptionVersion: ENCRYPTION_VERSION,
       userId: user.id,
     })
 

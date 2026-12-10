@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
-	"golang.org/x/crypto/argon2"
 	appcrypto "leaflock/crypto"
 )
 
@@ -222,11 +222,13 @@ func (sm *SessionManager) DeleteMFASession(ctx context.Context, token string) er
 	return nil
 }
 
-// hashToken creates a deterministic hash of a token for Redis keys
+// hashToken derives the Redis key for a session token. Tokens are 256 bits
+// from crypto/rand, so they can't be brute-forced and a fast hash is enough.
+// A slow hash (Argon2) here let unauthenticated requests with junk tokens
+// cost 32 MiB each.
 func (sm *SessionManager) hashToken(token string) string {
-	// Use Argon2id for consistent hashing (lighter params for token hashing)
-	hash := argon2.IDKey([]byte(token), []byte("session-salt"), 1, 32*1024, 2, 32)
-	return base64.URLEncoding.EncodeToString(hash)
+	sum := sha256.Sum256([]byte(token))
+	return "v2:" + base64.URLEncoding.EncodeToString(sum[:])
 }
 
 // RefreshSession extends the session expiration
