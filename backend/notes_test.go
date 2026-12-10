@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
@@ -531,7 +532,6 @@ func (suite *DatabaseIntegrationTestSuite) TestUserRegistrationFlow() {
 	}
 	passwordHash := HashPassword("TestPassword123!", salt)
 
-	encryptedEmail := []byte("encrypted_email_data")
 	encryptedMasterKey := make([]byte, 64)
 	if _, err := rand.Read(encryptedMasterKey); err != nil {
 		suite.T().Fatalf("Failed to generate random data: %v", err)
@@ -540,10 +540,10 @@ func (suite *DatabaseIntegrationTestSuite) TestUserRegistrationFlow() {
 	// Test user creation
 	var userID uuid.UUID
 	err := suite.db.QueryRow(ctx, `
-		INSERT INTO users (email, email_encrypted, password_hash, salt, master_key_encrypted)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO users (email_plaintext, email_hash, password_hash, salt, master_key_encrypted)
+		VALUES ($1, sha256(convert_to(lower($1), 'UTF8')), $2, $3, $4)
 		RETURNING id`,
-		email, encryptedEmail, passwordHash, salt, encryptedMasterKey,
+		email, passwordHash, salt, encryptedMasterKey,
 	).Scan(&userID)
 
 	suite.NoError(err)
@@ -553,7 +553,7 @@ func (suite *DatabaseIntegrationTestSuite) TestUserRegistrationFlow() {
 	var retrievedEmail string
 	var retrievedHash string
 	err = suite.db.QueryRow(ctx, `
-		SELECT email, password_hash FROM users WHERE id = $1`,
+		SELECT email_plaintext, password_hash FROM users WHERE id = $1`,
 		userID,
 	).Scan(&retrievedEmail, &retrievedHash)
 
@@ -679,17 +679,17 @@ func (suite *DatabaseIntegrationTestSuite) TestAuditLogging() {
 	action := "test.action"
 	resourceType := "test_resource"
 	resourceID := uuid.New()
-	encryptedIP := []byte("encrypted_ip")
-	encryptedUA := []byte("encrypted_user_agent")
+	ipHash := sha256.Sum256([]byte("203.0.113.7"))
+	uaHash := sha256.Sum256([]byte("test-agent"))
 	metadata := map[string]interface{}{"key": "value"}
 	metadataJSON, _ := json.Marshal(metadata)
 
 	var auditID uuid.UUID
 	err := suite.db.QueryRow(ctx, `
-		INSERT INTO audit_log (user_id, action, resource_type, resource_id, ip_address_encrypted, user_agent_encrypted, metadata)
+		INSERT INTO audit_log (user_id, action, resource_type, resource_id, ip_address_hash, user_agent_hash, metadata)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id`,
-		userID, action, resourceType, resourceID, encryptedIP, encryptedUA, metadataJSON,
+		userID, action, resourceType, resourceID, ipHash[:], uaHash[:], metadataJSON,
 	).Scan(&auditID)
 
 	suite.NoError(err)
@@ -718,7 +718,6 @@ func (suite *DatabaseIntegrationTestSuite) createTestUser() uuid.UUID {
 		suite.T().Fatalf("Failed to generate random data: %v", err)
 	}
 	passwordHash := HashPassword("TestPassword123!", salt)
-	encryptedEmail := []byte("encrypted_email")
 	encryptedMasterKey := make([]byte, 64)
 	if _, err := rand.Read(encryptedMasterKey); err != nil {
 		suite.T().Fatalf("Failed to generate random data: %v", err)
@@ -726,10 +725,10 @@ func (suite *DatabaseIntegrationTestSuite) createTestUser() uuid.UUID {
 
 	var userID uuid.UUID
 	err := suite.db.QueryRow(ctx, `
-		INSERT INTO users (email, email_encrypted, password_hash, salt, master_key_encrypted)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO users (email_plaintext, email_hash, password_hash, salt, master_key_encrypted)
+		VALUES ($1, sha256(convert_to(lower($1), 'UTF8')), $2, $3, $4)
 		RETURNING id`,
-		email, encryptedEmail, passwordHash, salt, encryptedMasterKey,
+		email, passwordHash, salt, encryptedMasterKey,
 	).Scan(&userID)
 
 	require.NoError(suite.T(), err)
@@ -785,13 +784,14 @@ func TestSQLInjectionPrevention(t *testing.T) {
 		"test' UNION SELECT password_hash FROM users --",
 	}
 
-	for _, email := range maliciousEmails {
+	for i, email := range maliciousEmails {
+		inserted := i + 1
 		t.Run("SQLInjection_"+email, func(t *testing.T) {
 			// This should fail safely without executing the injection
 			_, err := db.Exec(ctx, `
-				INSERT INTO users (email, email_encrypted, password_hash, salt, master_key_encrypted)
-				VALUES ($1, $2, $3, $4, $5)`,
-				email, []byte("encrypted"), "hash", []byte("salt"), []byte("key"),
+				INSERT INTO users (email_plaintext, email_hash, password_hash, salt, master_key_encrypted)
+				VALUES ($1, sha256(convert_to(lower($1), 'UTF8')), $2, $3, $4)`,
+				email, "hash", []byte("salt"), []byte("key"),
 			)
 
 			// The query should either succeed (treating it as literal data) or fail gracefully
@@ -800,10 +800,10 @@ func TestSQLInjectionPrevention(t *testing.T) {
 				// Verify no damage was done
 				var count int
 				_ = db.QueryRow(ctx, "SELECT COUNT(*) FROM users").Scan(&count) // Test verification
-				assert.Equal(t, 1, count, "Only the inserted user should exist")
+				assert.Equal(t, inserted, count, "each attempt must insert exactly one literal row")
 
 				var retrievedEmail string
-				_ = db.QueryRow(ctx, "SELECT email FROM users WHERE email = $1", email).Scan(&retrievedEmail) // Test verification
+				_ = db.QueryRow(ctx, "SELECT email_plaintext FROM users WHERE email_plaintext = $1", email).Scan(&retrievedEmail) // Test verification
 				assert.Equal(t, email, retrievedEmail, "Email should be stored as literal data")
 			}
 		})
@@ -811,7 +811,7 @@ func TestSQLInjectionPrevention(t *testing.T) {
 }
 
 func TestRateLimitingBypass(t *testing.T) {
-	t.Skip("Skipping legacy rate limiting test - incompatible with new auth system")
+	t.Skip("Skipping rate limiting test - covered by middleware/rate_limit_test.go")
 }
 
 func TestEncryptionKeyRotation(t *testing.T) {

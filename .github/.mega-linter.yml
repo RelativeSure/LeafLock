@@ -53,13 +53,13 @@ SHOW_ELAPSED_TIME: true
 
 # YAML - Use project config located under .github/linters
 YAML_YAMLLINT_ARGUMENTS: "-c .github/linters/.yamllint"
+BASH_SHELLCHECK_ARGUMENTS: "--external-sources --rcfile=.github/linters/.shellcheckrc"
 
 # JSON - keep default behavior; special files (locks/tsconfig) are ignored by linters config
 # (No FILTER_REGEX_EXCLUDE keys here to ensure schema compatibility)
 
 # Bash - Provide shellcheck args so the config file under .github/linters is used
 # Using arguments rather than a separate CONFIG_FILE key keeps the mega-linter schema happy
-BASH_SHELLCHECK_ARGUMENTS: "--external-sources --rcfile=.github/linters/.shellcheckrc"
 
 # Dockerfile - Ignore Alpine package pinning warnings
 DOCKERFILE_HADOLINT_ARGUMENTS: "--ignore DL3006 --ignore DL3018 --ignore DL3008"
@@ -68,7 +68,7 @@ DOCKERFILE_HADOLINT_ARGUMENTS: "--ignore DL3006 --ignore DL3018 --ignore DL3008"
 
 # SQL - Dialect and configuration (config file remains under .github/linters)
 SQL_SQLFLUFF_CONFIG_FILE: ".github/linters/.sqlfluff"
-SQL_SQLFLUFF_ARGUMENTS: "--dialect postgres --exclude-rules L034,L031"
+SQL_SQLFLUFF_ARGUMENTS: "--dialect postgres --exclude-rules ST06,AL07"
 SQL_SQLFLUFF_FILE_EXTENSIONS: [".sql"]
 
 # Security - Secret scanning with allowlist for test database URLs

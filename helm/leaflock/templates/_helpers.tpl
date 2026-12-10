@@ -63,7 +63,6 @@ helm.sh/chart: {{ include "leaflock.chart" . }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- end }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
-app.kubernetes.io/component: backend
 {{- if .Values.commonLabels }}
 {{ toYaml .Values.commonLabels }}
 {{- end }}
@@ -88,7 +87,6 @@ helm.sh/chart: {{ include "leaflock.chart" . }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- end }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
-app.kubernetes.io/component: frontend
 {{- if .Values.commonLabels }}
 {{ toYaml .Values.commonLabels }}
 {{- end }}
@@ -194,6 +192,13 @@ PostgreSQL service name from subchart
 {{- end }}
 
 {{/*
+PostgreSQL port from subchart
+*/}}
+{{- define "leaflock.postgresql.port" -}}
+{{- include "postgresql.v1.service.port" .Subcharts.postgresql }}
+{{- end }}
+
+{{/*
 Redis service name from subchart
 */}}
 {{- define "leaflock.redis.serviceName" -}}
@@ -203,30 +208,48 @@ Redis service name from subchart
 {{- end }}
 
 {{/*
-Database URL
+Redis port from subchart
 */}}
-{{- define "leaflock.databaseUrl" -}}
-{{- if .Values.postgresql.enabled }}
-{{- $host := include "leaflock.postgresql.serviceName" . }}
-{{- $port := .Values.postgresql.primary.service.ports.postgresql | default 5432 }}
-{{- $database := .Values.postgresql.auth.database }}
-{{- $username := .Values.postgresql.auth.username }}
-{{- printf "postgres://%s:$(POSTGRES_PASSWORD)@%s:%v/%s?sslmode=require" $username $host $port $database }}
-{{- else }}
-{{- .Values.externalDatabase.url | default "postgres://postgres:password@localhost:5432/notes" }}
-{{- end }}
+{{- define "leaflock.redis.port" -}}
+{{- .Values.redis.master.service.ports.redis | default 6379 }}
 {{- end }}
 
 {{/*
-Redis URL
+Secret holding the PostgreSQL user password (created by the subchart unless
+postgresql.auth.existingSecret is set)
 */}}
-{{- define "leaflock.redisUrl" -}}
-{{- if .Values.redis.enabled }}
-{{- $host := include "leaflock.redis.serviceName" . }}
-{{- $port := .Values.redis.master.service.ports.redis | default 6379 }}
-{{- printf "%s:%v" $host $port }}
+{{- define "leaflock.postgresql.secretName" -}}
+{{- include "postgresql.v1.secretName" .Subcharts.postgresql }}
+{{- end }}
+
+{{- define "leaflock.postgresql.secretKey" -}}
+{{- include "postgresql.v1.userPasswordKey" .Subcharts.postgresql }}
+{{- end }}
+
+{{/*
+Secret holding the Redis password (created by the subchart unless
+redis.auth.existingSecret is set)
+*/}}
+{{- define "leaflock.redis.secretName" -}}
+{{- include "redis.secretName" .Subcharts.redis }}
+{{- end }}
+
+{{- define "leaflock.redis.secretKey" -}}
+{{- include "redis.secretPasswordKey" .Subcharts.redis }}
+{{- end }}
+
+{{/*
+Name of the secret holding AUTH_SECRET
+*/}}
+{{- define "leaflock.authSecretName" -}}
+{{- .Values.secrets.existingSecret | default (include "leaflock.secretName" .) }}
+{{- end }}
+
+{{- define "leaflock.authSecretKey" -}}
+{{- if .Values.secrets.existingSecret }}
+{{- .Values.secrets.existingSecretKey | default "auth-secret" }}
 {{- else }}
-{{- .Values.externalRedis.url | default "localhost:6379" }}
+{{- "auth-secret" }}
 {{- end }}
 {{- end }}
 
@@ -244,7 +267,8 @@ Pod annotations for backend
 */}}
 {{- define "leaflock.backend.podAnnotations" -}}
 checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+{{- /* Hash the inputs, not the rendered Secret: a generated value differs per render */}}
+checksum/secret: {{ .Values.secrets | toJson | sha256sum }}
 {{- if .Values.backend.deployment.annotations }}
 {{ toYaml .Values.backend.deployment.annotations }}
 {{- end }}
@@ -286,60 +310,82 @@ imagePullSecrets:
 Validate required values
 */}}
 {{- define "leaflock.validateRequiredValues" -}}
-{{- if and (not .Values.postgresql.enabled) (not .Values.externalDatabase.url) }}
-  {{- fail "Either postgresql must be enabled or externalDatabase.url must be provided" }}
+{{- if and (not .Values.postgresql.enabled) (not .Values.externalDatabase.url) (not .Values.externalDatabase.existingSecret) }}
+  {{- fail "Either postgresql.enabled must be true or externalDatabase.url / externalDatabase.existingSecret must be set" }}
 {{- end }}
 {{- if and (not .Values.redis.enabled) (not .Values.externalRedis.url) }}
-  {{- fail "Either redis must be enabled or externalRedis.url must be provided" }}
+  {{- fail "Either redis.enabled must be true or externalRedis.url must be set" }}
+{{- end }}
+{{- if and (not .Values.secrets.existingSecret) (not .Values.secrets.authSecret) (not .Values.secrets.autoGenerate) }}
+  {{- fail "AUTH_SECRET is required: set secrets.existingSecret (recommended) or secrets.authSecret (at least 32 characters)" }}
+{{- end }}
+{{- if and .Values.secrets.authSecret (lt (len .Values.secrets.authSecret) 32) }}
+  {{- fail "secrets.authSecret must be at least 32 characters" }}
 {{- end }}
 {{- end }}
 
 {{/*
-Generate backend environment variables
+Backend environment variables that reference secrets or computed values.
+Plain settings come from the ConfigMap via envFrom.
 */}}
 {{- define "leaflock.backend.env" -}}
-- name: PORT
-  value: {{ .Values.backend.env.PORT | quote }}
-- name: DATABASE_URL
-  value: {{ include "leaflock.databaseUrl" . | quote }}
-- name: REDIS_URL
-  value: {{ include "leaflock.redisUrl" . | quote }}
-- name: CORS_ORIGINS
-  value: {{ .Values.config.backend.corsOrigins | quote }}
-- name: FRONTEND_URL
-  value: {{ .Values.config.backend.frontendUrl | default "https://leaflock.app" | quote }}
-# JWT_SECRET removed - Clerk-only authentication
-{{- if .Values.secrets.clerkPublishableKey }}
-- name: CLERK_PUBLISHABLE_KEY
+- name: AUTH_SECRET
   valueFrom:
     secretKeyRef:
-      name: {{ include "leaflock.secretName" . }}
-      key: clerk-publishable-key
-{{- end }}
-{{- if .Values.secrets.clerkSecretKey }}
-- name: CLERK_SECRET_KEY
-  valueFrom:
-    secretKeyRef:
-      name: {{ include "leaflock.secretName" . }}
-      key: clerk-secret-key
-{{- end }}
-- name: SERVER_ENCRYPTION_KEY
-  valueFrom:
-    secretKeyRef:
-      name: {{ include "leaflock.secretName" . }}
-      key: server-encryption-key
+      name: {{ include "leaflock.authSecretName" . }}
+      key: {{ include "leaflock.authSecretKey" . }}
 {{- if .Values.postgresql.enabled }}
-- name: POSTGRES_PASSWORD
+- name: POSTGRESQL_HOST
+  value: {{ include "leaflock.postgresql.serviceName" . | quote }}
+- name: POSTGRESQL_PORT
+  value: {{ include "leaflock.postgresql.port" . | quote }}
+- name: POSTGRESQL_USER
+  value: {{ .Values.postgresql.auth.username | quote }}
+- name: POSTGRESQL_DATABASE
+  value: {{ .Values.postgresql.auth.database | quote }}
+- name: POSTGRESQL_SSLMODE
+  value: {{ ternary "require" "disable" (.Values.postgresql.tls.enabled | default false) | quote }}
+- name: POSTGRESQL_PASSWORD
   valueFrom:
     secretKeyRef:
-      name: {{ .Values.postgresql.auth.existingSecret | default (printf "%s-postgresql" .Release.Name) }}
-      key: {{ .Values.postgresql.auth.secretKeys.userPasswordKey | default "password" }}
+      name: {{ include "leaflock.postgresql.secretName" . }}
+      key: {{ include "leaflock.postgresql.secretKey" . }}
+{{- else if .Values.externalDatabase.existingSecret }}
+- name: DATABASE_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.externalDatabase.existingSecret }}
+      key: {{ .Values.externalDatabase.existingSecretKey | default "database-url" }}
+{{- else }}
+- name: DATABASE_URL
+  value: {{ .Values.externalDatabase.url | quote }}
 {{- end }}
 {{- if .Values.redis.enabled }}
+- name: REDIS_URL
+  value: {{ printf "%s:%v" (include "leaflock.redis.serviceName" .) (include "leaflock.redis.port" .) | quote }}
+{{- if .Values.redis.auth.enabled }}
 - name: REDIS_PASSWORD
   valueFrom:
     secretKeyRef:
-      name: {{ .Values.redis.auth.existingSecret | default (printf "%s-redis" .Release.Name) }}
-      key: {{ .Values.redis.auth.existingSecretPasswordKey | default "redis-password" }}
+      name: {{ include "leaflock.redis.secretName" . }}
+      key: {{ include "leaflock.redis.secretKey" . }}
+{{- end }}
+{{- else }}
+- name: REDIS_URL
+  value: {{ .Values.externalRedis.url | quote }}
+{{- if .Values.externalRedis.existingSecret }}
+- name: REDIS_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.externalRedis.existingSecret }}
+      key: {{ .Values.externalRedis.existingSecretKey | default "redis-password" }}
+{{- end }}
+{{- end }}
+{{- if and .Values.config.smtp.enabled .Values.config.smtp.existingSecret }}
+- name: SMTP_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.config.smtp.existingSecret }}
+      key: {{ .Values.config.smtp.existingSecretKey | default "smtp-password" }}
 {{- end }}
 {{- end }}

@@ -34,11 +34,14 @@ describe('organizationService', () => {
     })
 
     it('creates a tag', async () => {
-      const tag = { id: 'tag-1', name: 'urgent', color: 'red', userId: '123' }
       const { organizationService, requestSpy } = await setupOrganizationService()
-      requestSpy.mockResolvedValue(tag)
+      requestSpy.mockResolvedValue({ id: 'tag-1', message: 'Tag created successfully' })
 
-      const result = await organizationService.createTag({ name: 'urgent', color: 'red' })
+      const result = await organizationService.createTag({
+        name: 'urgent',
+        color: 'red',
+        userId: '123',
+      })
 
       expect(requestSpy).toHaveBeenCalledWith(
         '/tags',
@@ -47,7 +50,7 @@ describe('organizationService', () => {
           body: JSON.stringify({ name: 'urgent', color: 'red' }),
         })
       )
-      expect(result).toEqual(tag)
+      expect(result).toEqual({ id: 'tag-1', name: 'urgent', color: 'red', userId: '123' })
     })
 
     it('assigns a tag to a note', async () => {
@@ -99,12 +102,12 @@ describe('organizationService', () => {
         { id: 'note-2', title: 'B', content: 'y' },
       ]
       const { organizationService, requestSpy } = await setupOrganizationService()
-      requestSpy.mockResolvedValue(notes)
+      requestSpy.mockResolvedValue({ notes })
 
       const result = await organizationService.getNotesByTag('tag-7')
 
       expect(requestSpy).toHaveBeenCalledWith('/tags/tag-7/notes')
-      expect(result).toEqual(notes)
+      expect(result.map((note) => note.id)).toEqual(['note-1', 'note-2'])
     })
   })
 
@@ -157,7 +160,7 @@ describe('organizationService', () => {
 
       const result = await organizationService.healthCheck()
 
-      expect(requestSpy).toHaveBeenCalledWith('/health')
+      expect(requestSpy).toHaveBeenCalledWith('/health/live')
       expect(result).toEqual({ status: 'ok' })
     })
   })

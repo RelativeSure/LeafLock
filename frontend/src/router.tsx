@@ -1,58 +1,42 @@
 /**
- * Application Router Configuration with Clerk Authentication
+ * Application Router
  *
- * @description
- * Defines all application routes using TanStack Router with Clerk authentication.
- * Implements authentication flow, protected routes, and role-based access control via Clerk.
+ * TanStack Router configuration. Authentication state comes from
+ * `stores/authStore`; the protected layout's `beforeLoad` guard sends signed-out
+ * visitors to /login, and the auth pages send signed-in users to /.
  *
- * @architecture
- * - Root layout provides ClerkProvider, ThemeProvider and EncryptionProvider to all routes
- * - Auth routes use Clerk's pre-built components for login, registration, and password recovery
- * - Protected routes require authentication via Clerk's useAuth hook
- * - Lazy loading reduces initial bundle size and improves performance
- *
- * @route-structure
- * / (root) - Theme, encryption, and Clerk providers
- * ├── /login - Clerk SignIn component
- * ├── /register - Clerk SignUp component with registration check
- * ├── /forgot - Clerk password recovery flow
- * └── / (protected layout) - Requires authentication
- *     ├── / - Dashboard view (default route)
- *     ├── /settings - User settings page
- *     ├── /account - Account management page
- *     └── /manage - Folder and tag management
- *
- * @performance-features
- * - Component lazy loading with React.Suspense fallback
- * - Route-based code splitting
- * - Dynamic imports for heavy components
- *
- * @security-features
- * - Protected routes with Clerk authentication
- * - Role-based access control using Clerk user metadata
- * - Automatic redirects for unauthorized access via Clerk
+ * Route structure:
+ * / (root) - Theme and encryption providers
+ * ├── /login - Email/password sign-in with MFA step
+ * ├── /register - Account creation (respects GET /auth/registration)
+ * ├── /forgot - Request a password reset email
+ * ├── /reset-password?token= - Set a new password from the reset email link
+ * └── /_auth (protected layout)
+ *     ├── / - Dashboard
+ *     ├── /settings
+ *     ├── /account
+ *     └── /manage - Folders and tags
  */
+
 import React from 'react'
-import { Outlet, createRoute, createRouter, createRootRoute } from '@tanstack/react-router'
-import { SignIn, SignUp } from '@clerk/clerk-react'
+import {
+  Outlet,
+  createRoute,
+  createRouter,
+  createRootRoute,
+  redirect,
+  useNavigate,
+  useSearch,
+} from '@tanstack/react-router'
 
 import { ThemeProvider } from './context/ThemeContext'
 import { EncryptionProvider } from './lib/encryption-context'
-import { useSyncClerkAuth } from './stores/clerkAuthStore'
-import { ClerkAuthWithErrorBoundary } from './components/auth/clerk-error-boundary'
+import { hasValidSession } from './stores/authStore'
+import { LoginForm } from './components/auth/login-form'
+import { RegisterForm } from './components/auth/register-form'
+import { ForgotPasswordForm } from './components/auth/forgot-password-form'
+import { ResetPasswordForm } from './components/auth/reset-password-form'
 
-// Legacy components - no longer used but kept for reference during migration
-// const LoginForm = React.lazy(() =>
-//   import('./components/auth/login-form').then((m) => ({ default: m.LoginForm }))
-// )
-// const RegisterForm = React.lazy(() =>
-//   import('./components/auth/register-form').then((m) => ({ default: m.RegisterForm }))
-// )
-// const ForgotPasswordForm = React.lazy(() =>
-//   import('./components/auth/forgot-password-form').then((m) => ({ default: m.ForgotPasswordForm }))
-// )
-
-// New Layouts & Views
 import { ProtectedLayout } from './components/layout/protected-layout'
 import { DashboardView } from './components/dashboard/dashboard-view'
 import { SettingsPage } from './components/settings/settings-page-new'
@@ -61,216 +45,102 @@ import { FoldersTagsPage } from './components/management/folders-tags-page'
 import { AccountPage } from './components/account/account-page'
 import { InteractiveGridPattern } from './components/ui/interactive-grid-pattern'
 
-const RootLayout: React.FC = () => {
-  useSyncClerkAuth() // Sync Clerk auth state with our store
-
-  return (
-    <ThemeProvider>
-      <EncryptionProvider>
-        <div className="min-h-screen transition-all duration-300 ease-in-out">
-          <Outlet />
-        </div>
-      </EncryptionProvider>
-    </ThemeProvider>
-  )
-}
+const RootLayout: React.FC = () => (
+  <ThemeProvider>
+    <EncryptionProvider>
+      <div className="min-h-screen transition-all duration-300 ease-in-out">
+        <Outlet />
+      </div>
+    </EncryptionProvider>
+  </ThemeProvider>
+)
 
 const rootRoute = createRootRoute({
   component: RootLayout,
 })
 
-// Clerk authentication components with LeafLock design system and enhanced loading
-const ClerkAuthLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="clerk-auth-modern">
+const AuthLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background px-4 py-12">
     <InteractiveGridPattern width={50} height={50} className="absolute inset-0 opacity-30" />
-    <div className="clerk-card-enhanced animate-fade-in-zoom">{children}</div>
+    <div className="relative z-10 w-full max-w-md animate-in fade-in-0 zoom-in-95 duration-300">
+      {children}
+    </div>
   </div>
 )
+
+/** Auth pages are pointless with a live session; go straight to the app. */
+const redirectIfSignedIn = () => {
+  if (hasValidSession()) {
+    throw redirect({ to: '/' })
+  }
+}
+
+const LoginPage: React.FC = () => {
+  const navigate = useNavigate()
+  return (
+    <AuthLayout>
+      <LoginForm
+        onSuccess={() => navigate({ to: '/' })}
+        onRegister={() => navigate({ to: '/register' })}
+        onForgotPassword={() => navigate({ to: '/forgot' })}
+      />
+    </AuthLayout>
+  )
+}
+
+const RegisterPage: React.FC = () => {
+  const navigate = useNavigate()
+  return (
+    <AuthLayout>
+      <RegisterForm
+        onSuccess={() => navigate({ to: '/' })}
+        onLogin={() => navigate({ to: '/login' })}
+      />
+    </AuthLayout>
+  )
+}
+
+const ForgotPage: React.FC = () => {
+  const navigate = useNavigate()
+  return (
+    <AuthLayout>
+      <ForgotPasswordForm onBack={() => navigate({ to: '/login' })} />
+    </AuthLayout>
+  )
+}
 
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'login',
-  component: () => (
-    <ClerkAuthLayout>
-      <ClerkAuthWithErrorBoundary>
-        <SignIn
-          routing="hash"
-          signUpUrl="/register"
-          fallbackRedirectUrl="/"
-          appearance={{
-            elements: {
-              // Root container
-              rootBox: 'w-full',
-              card: 'w-full bg-transparent border-0 shadow-none p-0 space-y-6',
-
-              // Header
-              headerTitle: 'clerk-title-enhanced',
-              headerSubtitle: 'clerk-subtitle-enhanced',
-
-              // Form fields
-              formFieldLabel: 'clerk-label-enhanced',
-              formFieldInput: 'clerk-input-enhanced',
-              formFieldInput__emailAddress: 'clerk-input-enhanced',
-              formFieldInput__password: 'clerk-input-enhanced',
-              formFieldInput__code: 'clerk-code-input-enhanced', // 2FA code input
-              formFieldInputShowPasswordButton:
-                'text-muted-foreground hover:text-foreground hover:scale-110 transition-all',
-              formFieldErrorText: 'clerk-message-error-enhanced',
-              formFieldSuccessText: 'clerk-message-success-enhanced',
-              formFieldHintText: 'text-muted-foreground text-xs mt-2',
-
-              // Buttons
-              formButtonPrimary: 'clerk-button-primary-enhanced',
-              formButtonReset: 'clerk-button-secondary-enhanced',
-
-              // Social auth
-              socialButtonsBlockButton: 'clerk-social-button-enhanced',
-              socialButtonsBlockButtonText: 'font-medium',
-              socialButtonsProviderIcon: 'clerk-social-icon-enhanced',
-
-              // Footer
-              footerActionText: 'clerk-footer-text-enhanced',
-              footerActionLink: 'clerk-footer-link-enhanced',
-              footer: 'clerk-footer-enhanced',
-
-              // Divider
-              dividerLine: 'clerk-divider-enhanced',
-              dividerText: 'clerk-divider-text-enhanced',
-
-              // Alternative methods
-              alternativeMethods: 'mt-8 pt-6 border-t border-border/30',
-              alternativeMethodsBlockButton: 'clerk-button-secondary-enhanced',
-
-              // Identity preview
-              identityPreview: 'clerk-identity-enhanced',
-              identityPreviewText: 'clerk-identity-text-enhanced',
-              identityPreviewEditButton: 'clerk-identity-edit-enhanced',
-
-              // Loading
-              spinner: 'clerk-spinner-enhanced',
-            },
-            variables: {
-              colorPrimary: '#3b82f6',
-              colorBackground: 'transparent',
-              colorText: '#f8fafc',
-              colorInputBackground: 'rgba(30, 41, 59, 0.8)',
-              colorInputText: '#f8fafc',
-              fontFamily:
-                'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-              fontSize: '16px',
-              borderRadius: '12px',
-              spacingUnit: '6px',
-            },
-            layout: {
-              socialButtonsPlacement: 'bottom',
-              socialButtonsVariant: 'blockButton',
-              helpPageUrl: '/help',
-              showOptionalFields: true,
-            },
-          }}
-        />
-      </ClerkAuthWithErrorBoundary>
-    </ClerkAuthLayout>
-  ),
+  beforeLoad: redirectIfSignedIn,
+  component: LoginPage,
 })
 
 const registerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'register',
-  component: () => (
-    <ClerkAuthLayout>
-      <ClerkAuthWithErrorBoundary>
-        <SignUp
-          routing="hash"
-          signInUrl="/login"
-          fallbackRedirectUrl="/"
-          appearance={{
-            elements: {
-              // Root container
-              rootBox: 'w-full',
-              card: 'w-full bg-transparent border-0 shadow-none p-0 space-y-6',
+  beforeLoad: redirectIfSignedIn,
+  component: RegisterPage,
+})
 
-              // Header
-              headerTitle: 'clerk-title-enhanced',
-              headerSubtitle: 'clerk-subtitle-enhanced',
+const forgotRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'forgot',
+  component: ForgotPage,
+})
 
-              // Form fields
-              formFieldLabel: 'clerk-label-enhanced',
-              formFieldLabel__emailAddress: 'clerk-label-enhanced',
-              formFieldLabel__password: 'clerk-label-enhanced',
-              formFieldLabel__confirmPassword: 'clerk-label-enhanced',
-              formFieldLabel__firstName: 'clerk-label-enhanced',
-              formFieldLabel__lastName: 'clerk-label-enhanced',
-              formFieldInput: 'clerk-input-enhanced',
-              formFieldInput__emailAddress: 'clerk-input-enhanced',
-              formFieldInput__password: 'clerk-input-enhanced',
-              formFieldInput__confirmPassword: 'clerk-input-enhanced',
-              formFieldInput__firstName: 'clerk-input-enhanced',
-              formFieldInput__lastName: 'clerk-input-enhanced',
-              formFieldInputShowPasswordButton:
-                'text-muted-foreground hover:text-foreground hover:scale-110 transition-all',
-              formFieldErrorText: 'clerk-message-error-enhanced',
-              formFieldSuccessText: 'clerk-message-success-enhanced',
-              formFieldHintText: 'text-muted-foreground text-xs mt-2',
-              formFieldHintText__password: 'text-muted-foreground text-xs mt-2',
-              formFieldHintText__confirmPassword: 'text-muted-foreground text-xs mt-2',
-
-              // Buttons
-              formButtonPrimary: 'clerk-button-primary-enhanced',
-              formButtonReset: 'clerk-button-secondary-enhanced',
-
-              // Social auth
-              socialButtonsBlockButton: 'clerk-social-button-enhanced',
-              socialButtonsBlockButtonText: 'font-medium',
-              socialButtonsProviderIcon: 'clerk-social-icon-enhanced',
-
-              // Footer
-              footerActionText: 'clerk-footer-text-enhanced',
-              footerActionLink: 'clerk-footer-link-enhanced',
-              footer: 'clerk-footer-enhanced',
-
-              // Divider
-              dividerLine: 'clerk-divider-enhanced',
-              dividerText: 'clerk-divider-text-enhanced',
-
-              // Alternative methods
-              alternativeMethods: 'mt-8 pt-6 border-t border-border/30',
-              alternativeMethodsBlockButton: 'clerk-button-secondary-enhanced',
-
-              // Identity preview
-              identityPreview: 'clerk-identity-enhanced',
-              identityPreviewText: 'clerk-identity-text-enhanced',
-              identityPreviewEditButton: 'clerk-identity-edit-enhanced',
-
-              // Loading
-              spinner: 'clerk-spinner-enhanced',
-            },
-            variables: {
-              colorPrimary: '#3b82f6',
-              colorBackground: 'transparent',
-              colorText: '#f8fafc',
-              colorInputBackground: 'rgba(30, 41, 59, 0.8)',
-              colorInputText: '#f8fafc',
-              fontFamily:
-                'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-              fontSize: '16px',
-              borderRadius: '12px',
-              spacingUnit: '6px',
-            },
-            layout: {
-              socialButtonsPlacement: 'bottom',
-              socialButtonsVariant: 'blockButton',
-              helpPageUrl: '/help',
-              showOptionalFields: true,
-            },
-          }}
-        />
-      </ClerkAuthWithErrorBoundary>
-    </ClerkAuthLayout>
-  ),
-  beforeLoad: async () => {
-    // Registration is controlled by Clerk dashboard settings
-    // Clerk handles user registration restrictions automatically
+const resetPasswordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'reset-password',
+  component: function ResetPasswordPage() {
+    const navigate = useNavigate()
+    const search = useSearch({ strict: false }) as { token?: unknown }
+    const token = typeof search.token === 'string' ? search.token : ''
+    return (
+      <AuthLayout>
+        <ResetPasswordForm token={token} onDone={() => navigate({ to: '/login' })} />
+      </AuthLayout>
+    )
   },
 })
 
@@ -278,6 +148,11 @@ const registerRoute = createRoute({
 const protectedLayoutRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: '_auth',
+  beforeLoad: () => {
+    if (!hasValidSession()) {
+      throw redirect({ to: '/login' })
+    }
+  },
   component: ProtectedLayout,
 })
 
@@ -310,9 +185,10 @@ export const router = createRouter({
   routeTree: rootRoute.addChildren([
     loginRoute,
     registerRoute,
+    forgotRoute,
+    resetPasswordRoute,
     protectedLayoutRoute.addChildren([dashboardRoute, settingsRoute, accountRoute, manageRoute]),
   ]),
-  // Note: forgotRoute removed - handled by Clerk's built-in password recovery
 })
 
 declare module '@tanstack/react-router' {

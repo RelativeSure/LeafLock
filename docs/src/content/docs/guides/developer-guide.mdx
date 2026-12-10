@@ -19,13 +19,13 @@ All endpoints are documented in `backend/docs/openapi.json`.
 
 ### Authentication
 
-- Add a JWT bearer token (from `/auth/register` or `/auth/login`)
+- Add the session token from `POST /api/v1/auth/login` as a Bearer token
 - Access requires `admin` role
 
 ### Testing Locally
 
-- Admin access is managed through Clerk user metadata
-- Open the UI and try the admin endpoints (requires Clerk authentication)
+- Promote your account with `UPDATE users SET is_admin = true WHERE email_plaintext = 'you@example.com';`
+- Open the UI and try the admin endpoints with that account's session token
 
 <Aside type="tip" title="Contributing to the API Spec">
   Update `backend/docs/openapi.json` and include:
@@ -56,12 +56,12 @@ Roles are stored in tables `roles` and `user_roles`. Users also have a boolean `
 | `POST` | `/api/v1/admin/users/:id/roles` | Add role to user |
 | `DELETE` | `/api/v1/admin/users/:id/roles/:role` | Remove role from user |
 
-All admin endpoints require JWT and `admin` role.
+All admin endpoints require a session token for a user with `is_admin = true`.
 
 ### Local Bootstrap
 
-- Admin access is managed through Clerk user metadata
-- Set `is_admin: true` in Clerk user metadata via API or dashboard
+- Register an account via `POST /api/v1/auth/register` (requires `ENABLE_REGISTRATION=true`)
+- Set `users.is_admin = true` for it in PostgreSQL; `RequireSession` picks up the change on the next request
 
 ## Rate Limiting
 

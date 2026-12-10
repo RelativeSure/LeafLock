@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -173,6 +174,10 @@ func (m *mockSessionManager) DeleteSession(ctx context.Context, token string) er
 	return nil
 }
 
+func (m *mockSessionManager) GetSession(ctx context.Context, token string) (*Session, error) {
+	return nil, fmt.Errorf("session not found")
+}
+
 func TestCreateAuthResponsePopulatesFields(t *testing.T) {
 	userID := uuid.New()
 	workspaceID := uuid.New()
@@ -310,5 +315,3 @@ func TestAuditLogExecutesInsert(t *testing.T) {
 		t.Fatal("expected audit log to execute insert")
 	}
 }
-
-

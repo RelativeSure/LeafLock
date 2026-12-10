@@ -13,9 +13,11 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appdb "leaflock/database"
 )
 
 // setupAuthTestDB creates a test database connection
@@ -25,10 +27,11 @@ func setupAuthTestDB(t *testing.T) (*pgxpool.Pool, func()) {
 		dbURL = "postgres://test:test@localhost:5433/leaflock_test?sslmode=disable" // secretlint-disable-line
 	}
 
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dbURL)
+	// Apply the schema through the real (advisory-locked) migration path so the
+	// tests don't depend on another package having migrated a fresh database.
+	pool, err := appdb.SetupDatabase(dbURL)
 	if err != nil {
-		t.Skipf("Skipping integration test: cannot connect to test database: %v", err)
+		t.Skipf("Skipping integration test: cannot set up test database: %v", err)
 		return nil, func() {}
 	}
 

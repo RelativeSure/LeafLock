@@ -1,6 +1,6 @@
-// Export stores in dependency order to prevent circular dependencies
-// Clerk auth store should be loaded first as other stores may depend on it
-export { useClerkAuthStore, useSyncClerkAuth, useAuth, useUser, useSession } from './clerkAuthStore'
+// Export stores in dependency order to prevent circular dependencies.
+// The auth store is loaded first because other stores read the session from it.
+export { useAuthStore, getAuthToken, hasValidSession } from './authStore'
 
 // Notes store should be loaded second as it's used by most components
 export { useNotesStore } from './notesStore'

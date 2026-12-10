@@ -1,6 +1,6 @@
 // Centralized navigation helpers to prevent redirect loops
 
-const AUTH_PATHS = new Set(['/login', '/register', '/forgot'])
+const AUTH_PATHS = new Set(['/login', '/register', '/forgot', '/reset-password'])
 
 let lastRedirectAt = 0
 const REDIRECT_DEBOUNCE_MS = 1500

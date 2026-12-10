@@ -14,37 +14,32 @@ check_pattern_simple() {
   message="$2"
   skip_components_ui="$3" # Set to "true" to skip checking components/ui
   
-  # Use grep to find matches, excluding test files and stories
-  matches=$(find src -name "*.tsx" -o -name "*.ts" | \
-    grep -v node_modules | grep -v dist | grep -v ".git" | \
-    grep -v "\.test\." | grep -v "\.stories\." | \
-    {
-      if [ "$skip_components_ui" = "true" ]; then
-        grep -v "src/components/ui/"
-      else
-        cat
-      fi
-    } | \
-    xargs grep -n -E "$pattern" 2>/dev/null || true)
-  
+  # Find matches, excluding tests, stories and (optionally) components/ui.
+  # Use -exec so filenames with spaces are handled.
+  if [ "$skip_components_ui" = "true" ]; then
+    matches=$(find src \( -name "*.tsx" -o -name "*.ts" \) \
+      ! -name "*.test.*" ! -name "*.stories.*" \
+      ! -path "*/node_modules/*" ! -path "*/dist/*" ! -path "src/components/ui/*" \
+      -exec grep -n -E "$pattern" {} + 2>/dev/null || true)
+  else
+    matches=$(find src \( -name "*.tsx" -o -name "*.ts" \) \
+      ! -name "*.test.*" ! -name "*.stories.*" \
+      ! -path "*/node_modules/*" ! -path "*/dist/*" \
+      -exec grep -n -E "$pattern" {} + 2>/dev/null || true)
+  fi
+
+  # The shadcn implementations themselves are allowed to use raw elements
+  matches=$(printf '%s\n' "$matches" |
+    grep -v -E '/components/ui/(input|textarea|button|sidebar)\.tsx:' |
+    grep -v '^$' || true)
+
   if [ -n "$matches" ]; then
     echo "❌ VIOLATION: $message"
-    echo "$matches" | while read -r match; do
-      if [ -n "$match" ]; then
-        file=$(echo "$match" | cut -d: -f1)
-        line=$(echo "$match" | cut -d: -f2)
-        
-        # Skip if this is a shadcn component implementation file
-        case "$file" in
-          */components/ui/input.tsx|*/components/ui/textarea.tsx|*/components/ui/button.tsx|*/components/ui/sidebar.tsx)
-            continue
-            ;;
-        esac
-        
-        echo "   File: $file:$line"
-        VIOLATIONS=$((VIOLATIONS + 1))
-      fi
-    done
+    # Count outside the pipeline: a counter incremented inside
+    # "... | while read" lives in a subshell and is lost.
+    printf '%s\n' "$matches" | cut -d: -f1,2 | sed 's/^/   File: /'
+    count=$(printf '%s\n' "$matches" | wc -l)
+    VIOLATIONS=$((VIOLATIONS + count))
     echo ""
   fi
 }
@@ -71,8 +66,8 @@ if [ -d "src/components" ]; then
   echo "🔍 Checking for pointless Dialog wrappers..."
   
   # Find potential dialog wrapper files (but exclude test files and components/ui)
-  dialog_files=$(find src/components -name "*.tsx" ! -name "*.test.tsx" ! -path "*/ui/*" | \
-    xargs grep -l 'export.*function.*[Dd]ialog' 2>/dev/null || true)
+  dialog_files=$(find src/components -name "*.tsx" ! -name "*.test.tsx" ! -path "*/ui/*" \
+    -exec grep -l 'export.*function.*[Dd]ialog' {} + 2>/dev/null || true)
   
   for file in $dialog_files; do
     # Check if this file imports from @/components/ui/dialog
@@ -97,8 +92,9 @@ fi
 
 # Check for raw HTML in components/ui that aren't standard implementations
 echo "🔍 Checking components/ui for non-shadcn patterns..."
-UI_ELEMENTS=$(find src/components/ui -name "*.tsx" ! -name "*.test.tsx" ! -name "input.tsx" ! -name "textarea.tsx" ! -name "button.tsx" ! -name "sidebar.tsx" | \
-  xargs grep -n -E '<button|<input|<select|<textarea' 2>/dev/null || true)
+UI_ELEMENTS=$(find src/components/ui -name "*.tsx" ! -name "*.test.tsx" ! -name "input.tsx" \
+  ! -name "textarea.tsx" ! -name "button.tsx" ! -name "sidebar.tsx" \
+  -exec grep -n -E '<button|<input|<select|<textarea' {} + 2>/dev/null || true)
 
 if [ -n "$UI_ELEMENTS" ]; then
   echo "❌ VIOLATION: Unexpected raw HTML elements found in components/ui/:"

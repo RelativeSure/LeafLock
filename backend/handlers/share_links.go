@@ -716,7 +716,7 @@ func (h *ShareLinksHandler) GetSharedNote(c *fiber.Ctx) error {
 
 	// Get creator email
 	var creatorEmail string
-	_ = h.db.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, createdBy).Scan(&creatorEmail)
+	_ = h.db.QueryRow(ctx, `SELECT email_plaintext FROM users WHERE id = $1`, createdBy).Scan(&creatorEmail)
 
 	// Return note data with permission level
 	return c.JSON(fiber.Map{

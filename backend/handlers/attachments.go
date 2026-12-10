@@ -277,7 +277,8 @@ func (h *AttachmentsHandler) DownloadAttachment(c *fiber.Ctx) error {
 		SELECT a.filename_encrypted, a.content_encrypted, a.mime_type
 		FROM attachments a
 		JOIN notes n ON a.note_id = n.id
-		WHERE a.id = $1 AND a.note_id = $2 AND n.user_id = $3`,
+		JOIN workspaces w ON n.workspace_id = w.id
+		WHERE a.id = $1 AND a.note_id = $2 AND w.owner_id = $3`,
 		attachmentUUID, noteUUID, userID).Scan(&encryptedFilename, &encryptedContent, &mimeType)
 
 	if err != nil {
@@ -330,8 +331,9 @@ func (h *AttachmentsHandler) DeleteAttachment(c *fiber.Ctx) error {
 	// Delete attachment (verify ownership through note)
 	result, err := h.db.Exec(c.Context(), `
 		DELETE FROM attachments a
-		USING notes n
-		WHERE a.id = $1 AND a.note_id = $2 AND a.note_id = n.id AND n.user_id = $3`,
+		USING notes n, workspaces w
+		WHERE a.id = $1 AND a.note_id = $2 AND a.note_id = n.id
+		  AND n.workspace_id = w.id AND w.owner_id = $3`,
 		attachmentUUID, noteUUID, userID)
 
 	if err != nil {

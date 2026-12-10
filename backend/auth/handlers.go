@@ -4,11 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"fmt"
 	"log"
-	"os"
 	"strings"
-	"time"
 
 	"leaflock/config"
 	"leaflock/utils"
@@ -179,7 +176,7 @@ func (h *Handler) Register(c *fiber.Ctx) error {
 // - Authenticates users with email/password credentials
 // - Supports Multi-Factor Authentication (MFA) workflow
 // - Implements account lockout protection against brute force attacks
-// - Provides secure session management with Clerk authentication
+// - Provides Redis-backed session management
 //
 // Security Considerations & Threat Model:
 // - Protects against brute force attacks via account lockout mechanism
@@ -207,7 +204,7 @@ func (h *Handler) Register(c *fiber.Ctx) error {
 // - Fallback mechanisms for lost MFA devices
 //
 // Session Management:
-// - Clerk session tokens with configurable expiration
+// - Opaque session tokens (24h, Redis-backed)
 // - Refresh token mechanism for extended sessions
 // - Secure token storage in encrypted Redis cache
 // - Token blacklisting for logout functionality
@@ -796,222 +793,4 @@ func (h *Handler) GetRegistrationStatus(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{
 		"enabled": enabled,
 	})
-}
-
-// DebugLogin provides detailed login debugging information (development only)
-// @Summary Debug login information
-// @Description Get detailed login debugging info for troubleshooting
-// @Tags Authentication
-// @Accept json
-// @Produce json
-// @Param request body AuthRequest true "Login credentials"
-// @Success 200 {object} map[string]interface{}
-// @Failure 400 {object} ErrorResponse
-// @Router /auth/debug-login [post]
-func (h *Handler) DebugLogin(c *fiber.Ctx) error {
-	// Only allow in development mode - check multiple indicators
-	environment := os.Getenv("ENVIRONMENT")
-	appEnv := os.Getenv("APP_ENV")
-	isProduction := environment == "production" || appEnv == "production" ||
-		strings.Contains(os.Getenv("RAILWAY_ENVIRONMENT"), "production") ||
-		os.Getenv("NODE_ENV") == "production"
-
-	if isProduction {
-		return c.Status(fiber.StatusForbidden).JSON(ErrorResponse{
-			Error: "Debug endpoint not available in production",
-			Code:  ErrCodeAccessDenied,
-		})
-	}
-
-	// Additional security: require debug token
-	debugToken := c.Get("X-Debug-Token")
-	expectedToken := os.Getenv("DEBUG_TOKEN")
-	if expectedToken != "" && debugToken != expectedToken {
-		return c.Status(fiber.StatusForbidden).JSON(ErrorResponse{
-			Error: "Invalid debug token",
-			Code:  ErrCodeAccessDenied,
-		})
-	}
-
-	var req AuthRequest
-	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(ErrorResponse{
-			Error: "Invalid request body",
-			Code:  ErrCodeValidationFailed,
-		})
-	}
-
-	// Create deterministic search hash
-	emailBytes := []byte(strings.ToLower(strings.TrimSpace(req.Email)))
-	searchHash := sha256.Sum256(append(emailBytes, []byte("search-salt")...))
-
-	// Look up user
-	query := `
-		SELECT id, password_hash, salt, mfa_enabled, mfa_secret_encrypted,
-		       failed_attempts, locked_until, is_admin, created_at
-		FROM users
-		WHERE email_search_hash = $1 AND deleted_at IS NULL
-	`
-
-	var userID uuid.UUID
-	var passwordHash string
-	var salt []byte
-	var mfaEnabled bool
-	var mfaSecretEncrypted []byte
-	var failedAttempts int
-	var lockedUntil *time.Time
-	var isAdmin bool
-	var createdAt time.Time
-
-	err := h.service.db.QueryRow(c.Context(), query, searchHash[:]).Scan(
-		&userID, &passwordHash, &salt, &mfaEnabled, &mfaSecretEncrypted,
-		&failedAttempts, &lockedUntil, &isAdmin, &createdAt,
-	)
-
-	debugInfo := map[string]interface{}{
-		"email_provided":    req.Email,
-		"email_normalized":  string(emailBytes),
-		"search_hash_hex":   fmt.Sprintf("%x", searchHash[:]),
-		"user_found":        err == nil,
-		"user_id":           userID.String(),
-		"is_admin":          isAdmin,
-		"mfa_enabled":       mfaEnabled,
-		"failed_attempts":   failedAttempts,
-		"locked_until":      lockedUntil,
-		"created_at":        createdAt,
-		"password_hash_len": len(passwordHash),
-		"salt_len":          len(salt),
-	}
-
-	if err != nil {
-		debugInfo["error"] = err.Error()
-		return c.JSON(debugInfo)
-	}
-
-	// Test password verification
-	passwordValid := h.service.password.VerifyPassword(req.Password, passwordHash, salt)
-	debugInfo["password_valid"] = passwordValid
-
-	// Check account lock
-	if lockedUntil != nil && time.Now().UTC().Before(*lockedUntil) {
-		debugInfo["account_locked"] = true
-		debugInfo["locked_until"] = lockedUntil.Format(time.RFC3339)
-	} else {
-		debugInfo["account_locked"] = false
-	}
-
-	return c.JSON(debugInfo)
-}
-
-// DebugEncryptionKey provides encryption key debugging information (development only)
-// @Summary Debug encryption key information
-// @Description Get encryption key debugging info for troubleshooting
-// @Tags Authentication
-// @Produce json
-// @Success 200 {object} map[string]interface{}
-// @Failure 403 {object} ErrorResponse
-// @Router /auth/debug-encryption [get]
-func (h *Handler) DebugEncryptionKey(c *fiber.Ctx) error {
-	// Only allow in development mode - check multiple indicators
-	environment := os.Getenv("ENVIRONMENT")
-	appEnv := os.Getenv("APP_ENV")
-	isProduction := environment == "production" || appEnv == "production" ||
-		strings.Contains(os.Getenv("RAILWAY_ENVIRONMENT"), "production") ||
-		os.Getenv("NODE_ENV") == "production"
-
-	if isProduction {
-		return c.Status(fiber.StatusForbidden).JSON(ErrorResponse{
-			Error: "Debug endpoint not available in production",
-			Code:  ErrCodeAccessDenied,
-		})
-	}
-
-	// Additional security: require debug token
-	debugToken := c.Get("X-Debug-Token")
-	expectedToken := os.Getenv("DEBUG_TOKEN")
-	if expectedToken != "" && debugToken != expectedToken {
-		return c.Status(fiber.StatusForbidden).JSON(ErrorResponse{
-			Error: "Invalid debug token",
-			Code:  ErrCodeAccessDenied,
-		})
-	}
-
-	// Note: Service-level crypto removed for zero-knowledge architecture
-	// MFA and session encryption are handled by dedicated managers with JWT-derived keys
-	return c.JSON(map[string]interface{}{
-		"encryption_architecture": "zero-knowledge",
-		"note":                    "Service-level crypto removed. Encryption is handled by MFA and session managers with system-derived keys.",
-		"mfa_encryption":          "Derived from system secret with '-mfa-encryption' suffix",
-		"session_encryption":      "Derived from system secret with '-session-encryption' suffix",
-		"user_note_encryption":    "End-to-end encrypted with password-derived keys (client-side)",
-	})
-}
-
-
-// DebugAuthState provides debugging information about the current authentication state
-// @Summary Debug current auth state
-// @Description Get detailed information about the current authentication state for debugging
-// @Tags Authentication
-// @Security BearerAuth
-// @Produce json
-// @Success 200 {object} map[string]interface{}
-// @Failure 401 {object} ErrorResponse
-// @Failure 403 {object} ErrorResponse
-// @Router /auth/debug-state [get]
-func (h *Handler) DebugAuthState(c *fiber.Ctx) error {
-	// Only allow in development mode - check multiple indicators
-	environment := os.Getenv("ENVIRONMENT")
-	appEnv := os.Getenv("APP_ENV")
-	isProduction := environment == "production" || appEnv == "production" ||
-		strings.Contains(os.Getenv("RAILWAY_ENVIRONMENT"), "production") ||
-		os.Getenv("NODE_ENV") == "production"
-
-	if isProduction {
-		return c.Status(fiber.StatusForbidden).JSON(ErrorResponse{
-			Error: "Debug endpoint not available in production",
-			Code:  ErrCodeAccessDenied,
-		})
-	}
-
-	// Additional security: require debug token
-	debugToken := c.Get("X-Debug-Token")
-	expectedToken := os.Getenv("DEBUG_TOKEN")
-	if expectedToken != "" && debugToken != expectedToken {
-		return c.Status(fiber.StatusForbidden).JSON(ErrorResponse{
-			Error: "Invalid debug token",
-			Code:  ErrCodeAccessDenied,
-		})
-	}
-
-	// Collect authentication state information
-	authState := map[string]interface{}{
-		"timestamp":       time.Now().Unix(),
-		"request_path":    c.Path(),
-		"method":          c.Method(),
-		"has_auth_header": c.Get("Authorization") != "",
-	}
-
-	// Check if we have user context
-	userID := c.Locals("user_id")
-	if userID != nil {
-		authState["authenticated"] = true
-		authState["user_id"] = userID
-		authState["is_admin"] = c.Locals("is_admin")
-		authState["clerk_user_id"] = c.Locals("clerk_user_id")
-		authState["auth_type"] = c.Locals("auth_type")
-		authState["has_token"] = c.Locals("token") != nil
-		authState["has_claims"] = c.Locals("clerk_claims") != nil
-	} else {
-		authState["authenticated"] = false
-		authState["reason"] = "No user_id in context"
-	}
-
-	// Check Clerk SDK status
-	authState["clerk_configured"] = h.config != nil && h.config.ClerkSecretKey != ""
-	authState["clerk_secret_key_length"] = 0
-	if h.config != nil && h.config.ClerkSecretKey != "" {
-		authState["clerk_secret_key_length"] = len(h.config.ClerkSecretKey)
-	}
-
-	return c.JSON(authState)
 }

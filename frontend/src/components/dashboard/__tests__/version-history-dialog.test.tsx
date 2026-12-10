@@ -5,7 +5,6 @@ import { VersionHistoryDialog } from '../version-history-dialog'
 import { useNotesStore } from '@/stores/notesStore'
 import { useToast } from '@/hooks/use-toast'
 
-const createNoteVersionMock = vi.fn()
 const getNoteVersionsMock = vi.fn()
 const restoreNoteVersionMock = vi.fn()
 const deleteNoteVersionMock = vi.fn()
@@ -172,14 +171,12 @@ describe('VersionHistoryDialog', () => {
     vi.clearAllMocks()
 
     getNoteVersionsMock.mockResolvedValue([])
-    createNoteVersionMock.mockResolvedValue(undefined)
     restoreNoteVersionMock.mockResolvedValue(undefined)
     deleteNoteVersionMock.mockResolvedValue(undefined)
     compareNoteVersionsMock.mockResolvedValue({ v1: mockVersion1, v2: mockVersion2 })
     updateRetentionPolicyMock.mockResolvedValue(undefined)
 
     vi.mocked(useNotesStore).mockReturnValue({
-      createNoteVersion: createNoteVersionMock,
       getNoteVersions: getNoteVersionsMock,
       restoreNoteVersion: restoreNoteVersionMock,
       deleteNoteVersion: deleteNoteVersionMock,
@@ -320,9 +317,8 @@ describe('VersionHistoryDialog', () => {
     })
   })
 
-  it('opens create version dialog when button clicked', async () => {
-    getNoteVersionsMock.mockResolvedValue([])
-
+  it('explains that versions are saved automatically', async () => {
+    getNoteVersionsMock.mockResolvedValue([mockVersion1, mockVersion2])
     render(
       <VersionHistoryDialog noteId="note-1" noteTitle="Note">
         <span>History</span>
@@ -332,115 +328,9 @@ describe('VersionHistoryDialog', () => {
     fireEvent.click(screen.getByTestId('dialog-trigger'))
 
     await waitFor(() => {
-      const createButton = screen.getByText(/Create Version/)
-      fireEvent.click(createButton)
+      expect(screen.getByText(/saved automatically/i)).toBeInTheDocument()
     })
-
-    expect(screen.getByText('Create New Version')).toBeInTheDocument()
-  })
-
-  it('creates version with description', async () => {
-    getNoteVersionsMock.mockResolvedValue([])
-
-    render(
-      <VersionHistoryDialog noteId="note-1" noteTitle="Note">
-        <span>History</span>
-      </VersionHistoryDialog>
-    )
-
-    fireEvent.click(screen.getByTestId('dialog-trigger'))
-
-    await waitFor(() => {
-      fireEvent.click(screen.getByText(/Create Version/))
-    })
-
-    const input = screen.getByPlaceholderText(/Describe what changed/)
-    fireEvent.change(input, { target: { value: 'Added new section' } })
-
-    const submitButton = screen.getByRole('button', { name: 'Create Version' })
-    fireEvent.click(submitButton)
-
-    await waitFor(() => {
-      expect(createNoteVersionMock).toHaveBeenCalledWith('note-1', 'Added new section')
-    })
-  })
-
-  it('shows error when creating version without description', async () => {
-    getNoteVersionsMock.mockResolvedValue([])
-
-    render(
-      <VersionHistoryDialog noteId="note-1" noteTitle="Note">
-        <span>History</span>
-      </VersionHistoryDialog>
-    )
-
-    fireEvent.click(screen.getByTestId('dialog-trigger'))
-
-    await waitFor(() => {
-      fireEvent.click(screen.getByText(/Create Version/))
-    })
-
-    const submitButton = screen.getByRole('button', { name: 'Create Version' })
-    fireEvent.click(submitButton)
-
-    await waitFor(() => {
-      expect(toastMock.error).toHaveBeenCalledWith('Please enter a description for this version.')
-    })
-  })
-
-  it('shows success toast after creating version', async () => {
-    getNoteVersionsMock.mockResolvedValue([])
-
-    render(
-      <VersionHistoryDialog noteId="note-1" noteTitle="Note">
-        <span>History</span>
-      </VersionHistoryDialog>
-    )
-
-    fireEvent.click(screen.getByTestId('dialog-trigger'))
-
-    await waitFor(() => {
-      fireEvent.click(screen.getByText(/Create Version/))
-    })
-
-    const input = screen.getByPlaceholderText(/Describe what changed/)
-    fireEvent.change(input, { target: { value: 'New changes' } })
-
-    const submitButton = screen.getByRole('button', { name: 'Create Version' })
-    fireEvent.click(submitButton)
-
-    await waitFor(() => {
-      expect(toastMock.success).toHaveBeenCalledWith('Version saved', {
-        description: 'A new version has been saved successfully.',
-      })
-    })
-  })
-
-  it('handles create version error', async () => {
-    createNoteVersionMock.mockRejectedValue(new Error('Failed'))
-    getNoteVersionsMock.mockResolvedValue([])
-
-    render(
-      <VersionHistoryDialog noteId="note-1" noteTitle="Note">
-        <span>History</span>
-      </VersionHistoryDialog>
-    )
-
-    fireEvent.click(screen.getByTestId('dialog-trigger'))
-
-    await waitFor(() => {
-      fireEvent.click(screen.getByText(/Create Version/))
-    })
-
-    const input = screen.getByPlaceholderText(/Describe what changed/)
-    fireEvent.change(input, { target: { value: 'Changes' } })
-
-    const submitButton = screen.getByRole('button', { name: 'Create Version' })
-    fireEvent.click(submitButton)
-
-    await waitFor(() => {
-      expect(toastMock.error).toHaveBeenCalledWith('Failed to create version.')
-    })
+    expect(screen.queryByText(/Create Version/)).not.toBeInTheDocument()
   })
 
   it('opens restore dialog when restore button clicked', async () => {
@@ -483,7 +373,7 @@ describe('VersionHistoryDialog', () => {
     fireEvent.click(confirmButton)
 
     await waitFor(() => {
-      expect(restoreNoteVersionMock).toHaveBeenCalledWith('v1')
+      expect(restoreNoteVersionMock).toHaveBeenCalledWith('note-1', 1)
     })
   })
 
@@ -581,7 +471,7 @@ describe('VersionHistoryDialog', () => {
     fireEvent.click(confirmButton)
 
     await waitFor(() => {
-      expect(deleteNoteVersionMock).toHaveBeenCalledWith('v1')
+      expect(deleteNoteVersionMock).toHaveBeenCalledWith('note-1', 'v1')
     })
   })
 

@@ -105,7 +105,7 @@ func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
 
 	// Prevent self-sharing
 	var userEmail string
-	err = h.db.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, userID).Scan(&userEmail)
+	err = h.db.QueryRow(ctx, `SELECT email_plaintext FROM users WHERE id = $1`, userID).Scan(&userEmail)
 	if err == nil && userEmail == req.UserEmail {
 		return c.Status(400).JSON(fiber.Map{"error": "Cannot share note with yourself"})
 	}
@@ -125,7 +125,7 @@ func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
 
 	// Find the user to share with
 	var targetUserID uuid.UUID
-	err = h.db.QueryRow(ctx, `SELECT id FROM users WHERE email = $1`, req.UserEmail).Scan(&targetUserID)
+	err = h.db.QueryRow(ctx, `SELECT id FROM users WHERE lower(email_plaintext) = lower(trim($1)) AND deleted_at IS NULL`, req.UserEmail).Scan(&targetUserID)
 	if err != nil {
 		utils.LogRequestError(c, "ShareNote: user not found", err, "target_email", req.UserEmail)
 		return c.Status(404).JSON(fiber.Map{"error": "User not found"})
@@ -293,7 +293,7 @@ func (h *CollaborationHandler) GetCollaborators(c *fiber.Ctx) error {
 
 	// Get collaborators
 	rows, err := h.db.Query(ctx, `
-		SELECT c.id, c.user_id, u.email, c.permission, c.can_edit, c.can_delete, c.can_share, c.can_comment, c.expires_at, c.created_at
+		SELECT c.id, c.user_id, u.email_plaintext, c.permission, c.can_edit, c.can_delete, c.can_share, c.can_comment, c.expires_at, c.created_at
 		FROM collaborations c
 		JOIN users u ON c.user_id = u.id
 		WHERE c.note_id = $1
@@ -409,7 +409,7 @@ func (h *CollaborationHandler) GetSharedNotes(c *fiber.Ctx) error {
 	// Get notes shared with the user
 	rows, err := h.db.Query(ctx, `
 		SELECT n.id, n.title_encrypted, n.content_encrypted, n.created_at, n.updated_at,
-			   c.permission, u.email as owner_email
+			   c.permission, u.email_plaintext as owner_email
 		FROM notes n
 		JOIN collaborations c ON n.id = c.note_id
 		JOIN workspaces w ON n.workspace_id = w.id

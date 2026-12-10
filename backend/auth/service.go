@@ -51,6 +51,7 @@ type sessionManager interface {
 	GetMFASession(ctx context.Context, token string) (*MFASession, error)
 	DeleteMFASession(ctx context.Context, token string) error
 	DeleteSession(ctx context.Context, token string) error
+	GetSession(ctx context.Context, token string) (*Session, error)
 }
 
 const defaultEncryptionVersion = 1
@@ -221,7 +222,6 @@ func (s *Service) Register(ctx context.Context, email, password string) (*AuthRe
 		}, nil
 	}
 
-	// Create session for Clerk-based auth
 	ipAddress := utils.GetClientIPFromContext(ctx)
 	userAgent := utils.GetUserAgentFromContext(ctx)
 
@@ -411,10 +411,8 @@ func (s *Service) VerifyMFA(ctx context.Context, sessionToken, code string) (*Au
 	return response, nil
 }
 
-// Logout logs out a user (Clerk-based authentication)
+// Logout deletes the user's session
 func (s *Service) Logout(ctx context.Context, token string) error {
-	// For Clerk-based auth, we don't need JWT blacklisting
-	// Just delete the session
 	if err := s.session.DeleteSession(ctx, token); err != nil {
 		return fmt.Errorf("failed to delete session: %w", err)
 	}
@@ -498,8 +496,6 @@ func (s *Service) resetFailedAttempts(ctx context.Context, userID uuid.UUID) {
 	`
 	_, _ = s.db.Exec(ctx, query, userID)
 }
-
-
 
 // auditLog logs an audit event for security tracking
 func (s *Service) auditLog(ctx context.Context, userID uuid.UUID, action string, metadata map[string]interface{}) {

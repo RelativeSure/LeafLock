@@ -32,6 +32,14 @@ type RateLimitConfig struct {
 	LightweightLimiter      fiber.Handler
 }
 
+// tierKey namespaces the per-IP counter by tier. Without a prefix every tier
+// shares one Redis key per IP, so ordinary CRUD traffic exhausts the auth limit.
+func tierKey(tier string) func(*fiber.Ctx) string {
+	return func(c *fiber.Ctx) string {
+		return "rl:" + tier + ":" + utils.ClientIP(c)
+	}
+}
+
 // NewRateLimitConfig creates all rate limiters using Redis storage
 func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	// Create Redis storage instance for distributed rate limiting from existing client
@@ -39,12 +47,10 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 
 	// Tier 1: Auth Endpoints (Strictest - Prevent brute force)
 	authLimiter := limiter.New(limiter.Config{
-		Max:        10,
-		Expiration: 5 * time.Minute,
-		KeyGenerator: func(c *fiber.Ctx) string {
-			return utils.ClientIP(c)
-		},
-		Storage: storage,
+		Max:          10,
+		Expiration:   5 * time.Minute,
+		KeyGenerator: tierKey("auth"),
+		Storage:      storage,
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 				"error": "Too many authentication attempts. Please try again later.",
@@ -53,12 +59,10 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	registerLimiter := limiter.New(limiter.Config{
-		Max:        5,
-		Expiration: 15 * time.Minute,
-		KeyGenerator: func(c *fiber.Ctx) string {
-			return utils.ClientIP(c)
-		},
-		Storage: storage,
+		Max:          5,
+		Expiration:   15 * time.Minute,
+		KeyGenerator: tierKey("register"),
+		Storage:      storage,
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 				"error": "Too many registration attempts. Please try again later.",
@@ -67,12 +71,10 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	mfaVerifyLimiter := limiter.New(limiter.Config{
-		Max:        10,
-		Expiration: 5 * time.Minute,
-		KeyGenerator: func(c *fiber.Ctx) string {
-			return utils.ClientIP(c)
-		},
-		Storage: storage,
+		Max:          10,
+		Expiration:   5 * time.Minute,
+		KeyGenerator: tierKey("mfaVerify"),
+		Storage:      storage,
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 				"error": "Too many MFA verification attempts. Please try again later.",
@@ -81,12 +83,10 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	adminRecoveryLimiter := limiter.New(limiter.Config{
-		Max:        3,
-		Expiration: 15 * time.Minute,
-		KeyGenerator: func(c *fiber.Ctx) string {
-			return utils.ClientIP(c)
-		},
-		Storage: storage,
+		Max:          3,
+		Expiration:   15 * time.Minute,
+		KeyGenerator: tierKey("adminRecovery"),
+		Storage:      storage,
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 				"error": "Too many admin recovery attempts. Please try again later.",
@@ -96,12 +96,10 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 
 	// Tier 2: Public Share Links (Aggressive - Prevent abuse)
 	shareLinkPublicLimiter := limiter.New(limiter.Config{
-		Max:        20,
-		Expiration: 5 * time.Minute,
-		KeyGenerator: func(c *fiber.Ctx) string {
-			return utils.ClientIP(c)
-		},
-		Storage: storage,
+		Max:          20,
+		Expiration:   5 * time.Minute,
+		KeyGenerator: tierKey("shareLinkPublic"),
+		Storage:      storage,
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 				"error": "Too many share link requests. Please try again later.",
@@ -110,12 +108,10 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	shareLinkCreateLimiter := limiter.New(limiter.Config{
-		Max:        10,
-		Expiration: 15 * time.Minute,
-		KeyGenerator: func(c *fiber.Ctx) string {
-			return utils.ClientIP(c)
-		},
-		Storage: storage,
+		Max:          10,
+		Expiration:   15 * time.Minute,
+		KeyGenerator: tierKey("shareLinkCreate"),
+		Storage:      storage,
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 				"error": "Too many share link creation requests. Please try again later.",
@@ -125,12 +121,10 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 
 	// Tier 3: Heavy Operations (Resource intensive)
 	searchLimiter := limiter.New(limiter.Config{
-		Max:        30,
-		Expiration: time.Minute,
-		KeyGenerator: func(c *fiber.Ctx) string {
-			return utils.ClientIP(c)
-		},
-		Storage: storage,
+		Max:          30,
+		Expiration:   time.Minute,
+		KeyGenerator: tierKey("search"),
+		Storage:      storage,
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 				"error": "Too many search requests. Please try again later.",
@@ -139,12 +133,10 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	importExportLimiter := limiter.New(limiter.Config{
-		Max:        10,
-		Expiration: 5 * time.Minute,
-		KeyGenerator: func(c *fiber.Ctx) string {
-			return utils.ClientIP(c)
-		},
-		Storage: storage,
+		Max:          10,
+		Expiration:   5 * time.Minute,
+		KeyGenerator: tierKey("importExport"),
+		Storage:      storage,
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 				"error": "Too many import/export requests. Please try again later.",
@@ -153,12 +145,10 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	bulkImportLimiter := limiter.New(limiter.Config{
-		Max:        5,
-		Expiration: 15 * time.Minute,
-		KeyGenerator: func(c *fiber.Ctx) string {
-			return utils.ClientIP(c)
-		},
-		Storage: storage,
+		Max:          5,
+		Expiration:   15 * time.Minute,
+		KeyGenerator: tierKey("bulkImport"),
+		Storage:      storage,
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 				"error": "Too many bulk import requests. Please try again later.",
@@ -167,12 +157,10 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	attachmentUploadLimiter := limiter.New(limiter.Config{
-		Max:        20,
-		Expiration: 5 * time.Minute,
-		KeyGenerator: func(c *fiber.Ctx) string {
-			return utils.ClientIP(c)
-		},
-		Storage: storage,
+		Max:          20,
+		Expiration:   5 * time.Minute,
+		KeyGenerator: tierKey("attachmentUpload"),
+		Storage:      storage,
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 				"error": "Too many attachment upload requests. Please try again later.",
@@ -182,12 +170,10 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 
 	// Tier 4: Standard CRUD (Normal usage)
 	standardCRUDLimiter := limiter.New(limiter.Config{
-		Max:        100,
-		Expiration: time.Minute,
-		KeyGenerator: func(c *fiber.Ctx) string {
-			return utils.ClientIP(c)
-		},
-		Storage: storage,
+		Max:          100,
+		Expiration:   time.Minute,
+		KeyGenerator: tierKey("standardCRUD"),
+		Storage:      storage,
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 				"error": "Too many requests. Please try again later.",
@@ -196,12 +182,10 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	collaborationLimiter := limiter.New(limiter.Config{
-		Max:        50,
-		Expiration: time.Minute,
-		KeyGenerator: func(c *fiber.Ctx) string {
-			return utils.ClientIP(c)
-		},
-		Storage: storage,
+		Max:          50,
+		Expiration:   time.Minute,
+		KeyGenerator: tierKey("collaboration"),
+		Storage:      storage,
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 				"error": "Too many collaboration requests. Please try again later.",
@@ -211,12 +195,10 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 
 	// Tier 5: Read-Only/Lightweight (Liberal)
 	lightweightLimiter := limiter.New(limiter.Config{
-		Max:        200,
-		Expiration: time.Minute,
-		KeyGenerator: func(c *fiber.Ctx) string {
-			return utils.ClientIP(c)
-		},
-		Storage: storage,
+		Max:          200,
+		Expiration:   time.Minute,
+		KeyGenerator: tierKey("lightweight"),
+		Storage:      storage,
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 				"error": "Too many requests. Please try again later.",

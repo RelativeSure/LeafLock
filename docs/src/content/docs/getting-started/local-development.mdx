@@ -107,7 +107,7 @@ Skip check (benchmarks only): `SKIP_MIGRATION_CHECK=true`
 **Swagger UI**: `http://localhost:8080/api/v1/docs` (development only)
 **OpenAPI Spec**: `http://localhost:8080/api/v1/docs/openapi.json`
 
-**Local access**: Admin access is managed through Clerk user metadata.
+**Local admin**: register an account, then run `UPDATE users SET is_admin = true WHERE email_plaintext = 'you@example.com';`
 
 Complete API reference: [REST API](/api/rest-api)
 

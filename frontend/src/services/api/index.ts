@@ -1,5 +1,6 @@
 // Export all services
 export { authService } from './authService'
+export { apiClient, ApiClient, ApiError } from './apiClient'
 export { contentService } from './contentService'
 export { socialService } from './socialService'
 export { organizationService } from './organizationService'
@@ -8,6 +9,7 @@ export { organizationService } from './organizationService'
 export type {
   RegisterResponse,
   MFAStatusResponse,
+  MFASetupResponse,
   Note,
   Folder,
   Template,

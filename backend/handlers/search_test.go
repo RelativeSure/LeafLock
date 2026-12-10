@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -16,18 +17,18 @@ type SearchHandlerTestSuite struct {
 }
 
 func (suite *SearchHandlerTestSuite) SetupTest() {
-	suite.handler = NewSearchHandler(nil)
+	suite.handler = NewSearchHandler(nil, nil)
 }
 
 func (suite *SearchHandlerTestSuite) TestNewSearchHandler() {
-	handler := NewSearchHandler(nil)
+	handler := NewSearchHandler(nil, nil)
 	suite.NotNil(handler)
 }
 
 func (suite *SearchHandlerTestSuite) TestSearchNotes_InvalidRequest() {
 	app := fiber.New()
 	app.Post("/search", func(c *fiber.Ctx) error {
-		c.Locals("user_id", "test-user-id")
+		c.Locals("user_id", uuid.New())
 		return suite.handler.SearchNotes(c)
 	})
 
@@ -44,4 +45,13 @@ func (suite *SearchHandlerTestSuite) TestSearchNotes_InvalidRequest() {
 
 func TestSearchHandlerTestSuite(t *testing.T) {
 	suite.Run(t, new(SearchHandlerTestSuite))
+}
+
+func TestPlaceholder(t *testing.T) {
+	// Regression: string(rune(2)) produced "$\x02" instead of "$2".
+	for n, want := range map[int]string{1: "$1", 2: "$2", 10: "$10", 123: "$123"} {
+		if got := placeholder(n); got != want {
+			t.Fatalf("placeholder(%d) = %q, want %q", n, got, want)
+		}
+	}
 }

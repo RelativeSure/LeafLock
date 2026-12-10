@@ -13,9 +13,17 @@ vi.mock('@/services/api', () => ({
     createNote: vi.fn(),
     getNotes: vi.fn(),
     getFolders: vi.fn(),
+    moveNoteToFolder: vi.fn(),
   },
   organizationService: {
     getTags: vi.fn(),
+    createTag: vi.fn(async (tag: { name?: string }) => ({
+      id: `tag-${tag.name}`,
+      name: tag.name ?? '',
+      color: '#3b82f6',
+      userId: 'user-1',
+    })),
+    assignTagToNote: vi.fn(),
   },
 }))
 
@@ -26,7 +34,7 @@ vi.mock('@/lib/encryption-utils', () => ({
 }))
 
 // Import mocked services after mocks are declared
-import { contentService } from '@/services/api'
+import { contentService, organizationService } from '@/services/api'
 
 describe('Integration: Template Usage Flow', () => {
   const mockUser = {
@@ -151,6 +159,8 @@ describe('Integration: Template Usage Flow', () => {
       })
 
       expect(useNotesStore.getState().notes).toHaveLength(1)
+      // Template tags are attached through POST /notes/:id/tags
+      expect(organizationService.assignTagToNote).toHaveBeenCalledWith('note-1', 'tag-daily')
 
       // Step 3: Increment template usage count via updateTemplate
       const updatedTemplate = { ...template, usageCount: 6 }

@@ -54,8 +54,8 @@ func (r *ReadyState) MarkRedisReady() {
 
 // IsFullyReady returns true if all initialization steps are complete
 func (r *ReadyState) IsFullyReady() bool {
-	return r.adminReady.Load() &&
-		r.templatesReady.Load() &&
+	// Admin bootstrapping no longer exists, so adminReady is not required.
+	return r.templatesReady.Load() &&
 		r.allowlistReady.Load() &&
 		r.redisReady.Load()
 }

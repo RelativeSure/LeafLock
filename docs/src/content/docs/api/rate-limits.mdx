@@ -7,7 +7,7 @@ sidebar:
 
 import { Card, CardGrid, Code, Tabs, TabItem } from '@astrojs/starlight/components';
 
-`middleware/rate_limit.go` wires Fiber limiters backed by Redis. Each limiter uses `utils.ClientIP(c)` as the key so IPv4 and IPv6 clients share the same budgeting behaviour.
+`middleware/rate_limit.go` wires Fiber limiters backed by Redis. Each limiter keys its counter as `rl:<tier>:<ip>` (`tierKey` with `utils.ClientIP(c)`), so tiers do not share a budget.
 
 ## Tiers at a Glance
 
@@ -36,7 +36,7 @@ import { Card, CardGrid, Code, Tabs, TabItem } from '@astrojs/starlight/componen
 Tier 2: 20 requests / 5 minutes (public share) and 10 / 15 minutes (create)
 Tier 3: 30 requests / minute (search), 10 / 5 minutes (import/export), 5 / 15 minutes (bulk import)
 Tier 4: 100 requests / minute (CRUD), 50 / minute (collaboration)
-Tier 5: 300 requests / minute (status/endpoints)`}
+Tier 5: 200 requests / minute (status/endpoints)`}
   language="text"
 />
 

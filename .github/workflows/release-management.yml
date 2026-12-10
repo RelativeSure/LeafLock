@@ -44,7 +44,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0  # Fetch full history for changelog
 
@@ -53,7 +53,7 @@ jobs:
         run: |
           # Get latest tag, default to v0.0.0 if no tags exist
           CURRENT_VERSION=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
-          echo "version=${CURRENT_VERSION}" >> $GITHUB_OUTPUT
+          echo "version=${CURRENT_VERSION}" >> "$GITHUB_OUTPUT"
           echo "Current version: ${CURRENT_VERSION}"
 
       - name: Calculate next version
@@ -109,7 +109,7 @@ jobs:
             fi
           fi
 
-          echo "version=${NEXT_VERSION}" >> $GITHUB_OUTPUT
+          echo "version=${NEXT_VERSION}" >> "$GITHUB_OUTPUT"
           echo "Next version: ${NEXT_VERSION}"
 
       - name: Generate changelog
@@ -146,7 +146,7 @@ jobs:
             echo "changelog<<CHANGELOG_EOF"
             cat changelog.md
             echo "CHANGELOG_EOF"
-          } >> $GITHUB_OUTPUT
+          } >> "$GITHUB_OUTPUT"
 
       - name: Validate version
         run: |
@@ -196,22 +196,22 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Setup Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: "1.25"
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 10.24.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: "24"
+          node-version: "26"
           cache: 'pnpm'
           cache-dependency-path: frontend/pnpm-lock.yaml
 
@@ -231,11 +231,8 @@ jobs:
           DATABASE_URL: postgres://postgres:testpass123@localhost:5432/notes?sslmode=disable # secretlint-disable-line
           REDIS_URL: localhost:6379
           SERVER_ENCRYPTION_KEY: test_encryption_key_32_chars_ok12
-          # Clerk test configuration for integration test
-          CLERK_PUBLISHABLE_KEY: pk_test_integration_test_only_not_for_production
-          CLERK_SECRET_KEY: sk_test_integration_test_only_not_for_production
-          # Frontend Clerk configuration
-          VITE_CLERK_PUBLISHABLE_KEY: pk_test_integration_test_only_not_for_production
+          # Auth secret for integration test (keys sessions and MFA secrets)
+          AUTH_SECRET: integration_test_only_auth_secret_not_for_production
           VITE_ENABLE_REGISTRATION: true
           # Application environment
           APP_ENV: test
@@ -271,7 +268,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -288,7 +285,7 @@ jobs:
 
       - name: Create GitHub Release
         id: create_release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -327,12 +324,10 @@ jobs:
             - 💡 Request features: https://github.com/${{ github.repository }}/issues/new?template=feature_request.md
             - 📝 Docs improvements: https://github.com/${{ github.repository }}/issues/new?template=docs_improvement.md
             - 💬 Discussions (Q&A/ideas/design): https://github.com/${{ github.repository }}/discussions
-
-            ---
-
-            ## 🚄 Railway Deploy (Manual)
-            - Run the manual Railway deploy workflow from Actions: https://github.com/${{ github.repository }}/actions/workflows/railway-deploy.yml
-            - Choose target (backend|frontend|both) and environment. Requires repository secret `RAILWAY_TOKEN`.
+          # Requires Railway (disabled). Release-notes section, restore inside `body` above:
+          #   ## 🚄 Railway Deploy (Manual)
+          #   - Run the manual Railway deploy workflow from Actions: https://github.com/${{ github.repository }}/actions/workflows/railway-deploy.yml
+          #   - Choose target (backend|frontend|both) and environment. Requires repository secret `RAILWAY_TOKEN`.
           draft: false
           prerelease: ${{ contains(needs.version-calculation.outputs.next_version, '-rc.') }}
 
@@ -340,7 +335,7 @@ jobs:
   container-build-info:
     name: 🐳 Container Build Info
     runs-on: ubuntu-latest
-    needs: create-release
+    needs: [version-calculation, create-release]
 
     steps:
       - name: Container build notification
@@ -366,7 +361,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Update version in files
         run: |
@@ -386,7 +381,7 @@ jobs:
           fi
 
       - name: Create version bump PR
-        uses: peter-evans/create-pull-request@v7
+        uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7.0.11
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           commit-message: "🔖 Bump version to ${{ needs.version-calculation.outputs.next_version }}"
@@ -406,22 +401,25 @@ jobs:
 
       - name: Create release summary
         run: |
-          echo "## 🎉 Release ${{ needs.version-calculation.outputs.next_version }} Created Successfully!" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### 📊 Release Details:" >> $GITHUB_STEP_SUMMARY
-          echo "- **Previous Version**: ${{ needs.version-calculation.outputs.current_version }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **New Version**: ${{ needs.version-calculation.outputs.next_version }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Release Type**: ${{ github.event.inputs.version_type }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Release ID**: ${{ needs.create-release.outputs.release_id }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### 🔗 Links:" >> $GITHUB_STEP_SUMMARY
-          echo "- [📋 View Release](https://github.com/${{ github.repository }}/releases/tag/${{ needs.version-calculation.outputs.next_version }})" >> $GITHUB_STEP_SUMMARY
-          echo "- [📦 View Packages](https://github.com/${{ github.repository }}/pkgs/container)" >> $GITHUB_STEP_SUMMARY
-          echo "- [🔄 Build Workflow](https://github.com/${{ github.repository }}/actions/workflows/ci-container-build.yml)" >> $GITHUB_STEP_SUMMARY
-          echo "- [🚄 Railway Deploy (Manual)](https://github.com/${{ github.repository }}/actions/workflows/railway-deploy.yml)" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### 🚀 Next Steps:" >> $GITHUB_STEP_SUMMARY
-          echo "1. ✅ **Release created and tagged**" >> $GITHUB_STEP_SUMMARY
-          echo "2. ⏳ **Container images building** (check build workflow)" >> $GITHUB_STEP_SUMMARY
-          echo "3. 🔄 **Version bump PR created** (can be auto-merged)" >> $GITHUB_STEP_SUMMARY
-          echo "4. 🚀 **Ready for deployment** once containers are built" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## 🎉 Release ${{ needs.version-calculation.outputs.next_version }} Created Successfully!"
+            echo ""
+            echo "### 📊 Release Details:"
+            echo "- **Previous Version**: ${{ needs.version-calculation.outputs.current_version }}"
+            echo "- **New Version**: ${{ needs.version-calculation.outputs.next_version }}"
+            echo "- **Release Type**: ${{ github.event.inputs.version_type }}"
+            echo "- **Release ID**: ${{ needs.create-release.outputs.release_id }}"
+            echo ""
+            echo "### 🔗 Links:"
+            echo "- [📋 View Release](https://github.com/${{ github.repository }}/releases/tag/${{ needs.version-calculation.outputs.next_version }})"
+            echo "- [📦 View Packages](https://github.com/${{ github.repository }}/pkgs/container)"
+            echo "- [🔄 Build Workflow](https://github.com/${{ github.repository }}/actions/workflows/ci-container-build.yml)"
+            # Requires Railway (disabled):
+            # echo "- [🚄 Railway Deploy (Manual)](https://github.com/${{ github.repository }}/actions/workflows/railway-deploy.yml)" >> "$GITHUB_STEP_SUMMARY"
+            echo ""
+            echo "### 🚀 Next Steps:"
+            echo "1. ✅ **Release created and tagged**"
+            echo "2. ⏳ **Container images building** (check build workflow)"
+            echo "3. 🔄 **Version bump PR created** (can be auto-merged)"
+            echo "4. 🚀 **Ready for deployment** once containers are built"
+          } >> "$GITHUB_STEP_SUMMARY"

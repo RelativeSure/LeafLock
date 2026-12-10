@@ -380,7 +380,7 @@ func (h *TemplatesHandler) UseTemplate(c *fiber.Ctx) error {
 
 	// Get user email for variable substitution
 	var userEmail string
-	err = h.db.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, userID).Scan(&userEmail)
+	err = h.db.QueryRow(ctx, `SELECT email_plaintext FROM users WHERE id = $1`, userID).Scan(&userEmail)
 	if err != nil {
 		// Don't fail if we can't get user email, just skip substitution
 		log.Printf("Failed to get user email for template variables: %v", err)

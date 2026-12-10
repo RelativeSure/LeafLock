@@ -11,23 +11,19 @@ export const DEFAULT_NOTE_FIELDS = {
   pinned: false,
 }
 
-// Clerk-compatible user interface for legacy compatibility
-export interface ClerkUser {
-  id: string
-  email: string
-  name: string
-  role: 'admin' | 'user'
-  mfaEnabled: boolean
-  createdAt: string
-}
-
 export interface RegisterResponse {
   message: string
 }
 
 export interface MFAStatusResponse {
   enabled: boolean
-  backupCodes?: string[]
+  backupCodesRemaining: number
+}
+
+export interface MFASetupResponse {
+  secret: string
+  /** otpauth:// URI for authenticator apps */
+  otpauthUrl: string
 }
 
 export interface Note {
@@ -126,7 +122,12 @@ export function normalizeNoteResponse(note: any): Note {
     : Array.isArray(note.sharedWith)
       ? [...note.sharedWith]
       : [...DEFAULT_NOTE_FIELDS.sharedWith]
-  const pinned = typeof note.pinned === 'boolean' ? note.pinned : DEFAULT_NOTE_FIELDS.pinned
+  const pinned =
+    typeof note.is_pinned === 'boolean'
+      ? note.is_pinned
+      : typeof note.pinned === 'boolean'
+        ? note.pinned
+        : DEFAULT_NOTE_FIELDS.pinned
   const userId = note.user_id || note.userId || ''
 
   return {
@@ -144,6 +145,28 @@ export function normalizeNoteResponse(note: any): Note {
     isTrashed: deletedAt != null,
     trashedAt: deletedAt ?? undefined,
     pinned,
+    pinnedOrder: note.pinned_order ?? note.pinnedOrder,
+    locked: note.is_locked ?? note.locked,
     encryptionVersion: note.encryption_version ?? note.encryptionVersion,
+  }
+}
+
+/**
+ * `GET /notes/:id/versions` returns `{id, version_number, created_at, created_by}`;
+ * `GET /notes/:id/versions/compare` adds `title_encrypted`/`content_encrypted`.
+ */
+export function normalizeNoteVersion(raw: unknown, noteId: string): NoteVersion {
+  const v = (raw ?? {}) as Record<string, unknown>
+  const str = (value: unknown): string => (typeof value === 'string' ? value : '')
+  const versionNumber = v.version_number ?? v.versionNumber
+  return {
+    id: str(v.id) || `${noteId}-v${String(versionNumber ?? '')}`,
+    noteId: str(v.note_id) || str(v.noteId) || noteId,
+    title: str(v.title_encrypted) || str(v.title),
+    content: str(v.content_encrypted) || str(v.content),
+    createdAt: str(v.created_at) || str(v.createdAt) || new Date().toISOString(),
+    createdBy: str(v.created_by) || str(v.createdBy),
+    changeDescription: str(v.change_description) || undefined,
+    versionNumber: typeof versionNumber === 'number' ? versionNumber : Number(versionNumber) || 0,
   }
 }

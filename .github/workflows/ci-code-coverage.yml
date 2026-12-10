@@ -46,10 +46,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Set up Go
-        uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c # v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: '1.25'
           cache-dependency-path: backend/go.sum
@@ -75,12 +75,14 @@ jobs:
         working-directory: backend
         run: |
           TOTAL_LINE_COVERAGE=$(go tool cover -func=coverage.out | awk '/total:/ {print $3}')
-          echo "## Backend Coverage" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Line coverage: ${TOTAL_LINE_COVERAGE}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Threshold: ${BACKEND_COVERAGE_THRESHOLD}%" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Backend Coverage"
+            echo "- Line coverage: ${TOTAL_LINE_COVERAGE}"
+            echo "- Threshold: ${BACKEND_COVERAGE_THRESHOLD}%"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./backend/coverage.out
@@ -90,7 +92,7 @@ jobs:
           verbose: true
 
       - name: Upload coverage artifacts
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: backend-coverage
           path: |
@@ -104,17 +106,17 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Set up pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 10.24.0
 
       - name: Set up Node.js
-        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
@@ -135,16 +137,20 @@ jobs:
             STATEMENTS=$(jq -r '.total.statements.pct' "$SUMMARY_FILE")
             BRANCHES=$(jq -r '.total.branches.pct' "$SUMMARY_FILE")
             FUNCTIONS=$(jq -r '.total.functions.pct' "$SUMMARY_FILE")
-            echo "## Frontend Coverage" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Lines: ${LINES}%" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Statements: ${STATEMENTS}%" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Branches: ${BRANCHES}%" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Functions: ${FUNCTIONS}%" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Target: 90% (Threshold: 85%)" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Test Files: 104 files with 20,500+ lines" >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "## Frontend Coverage"
+              echo "- Lines: ${LINES}%"
+              echo "- Statements: ${STATEMENTS}%"
+              echo "- Branches: ${BRANCHES}%"
+              echo "- Functions: ${FUNCTIONS}%"
+              echo "- Target: 90% (Threshold: 85%)"
+              echo "- Test Files: 104 files with 20,500+ lines"
+            } >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "## Frontend Coverage" >> "$GITHUB_STEP_SUMMARY"
-            echo "- Coverage summary not found (expected at coverage/coverage-summary.json)" >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "## Frontend Coverage"
+              echo "- Coverage summary not found (expected at coverage/coverage-summary.json)"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Check coverage threshold (75%)
@@ -180,7 +186,7 @@ jobs:
           fi
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: |
@@ -192,7 +198,7 @@ jobs:
           verbose: true
 
       - name: Upload coverage artifacts
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: frontend-coverage
           path: |

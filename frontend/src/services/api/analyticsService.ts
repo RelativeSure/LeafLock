@@ -30,21 +30,8 @@ export interface RecentActivityEntry {
   timestamp: string
 }
 
-export interface AdminStats {
-  total_users: number
-  total_notes: number
-  total_workspaces: number
-  active_users: number
-  user_growth: ActivityData[]
-  note_growth: ActivityData[]
-}
-
 export const analyticsService = {
   async getUserAnalytics(): Promise<UserStats> {
     return await apiClient.get<UserStats>('/analytics')
-  },
-
-  async getAdminAnalytics(): Promise<AdminStats> {
-    return await apiClient.get<AdminStats>('/admin/analytics')
   },
 }

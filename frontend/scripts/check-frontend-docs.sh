@@ -14,10 +14,7 @@ VIOLATIONS=0
 if [ -n "$PROHIBITED_DOCS" ]; then
   echo "❌ PROHIBITED DOCUMENTATION FILES FOUND IN frontend/src/:"
   echo ""
-  echo "$PROHIBITED_DOCS" | while read -r file; do
-    echo "   - $file"
-    VIOLATIONS=$((VIOLATIONS + 1))
-  done
+  printf '%s\n' "$PROHIBITED_DOCS" | sed 's/^/   - /'
   echo ""
   echo "📋 DOCUMENTATION POLICY (from AGENTS.md):"
   echo "   ❌ NEVER create standalone .md files in /frontend/src"
@@ -37,9 +34,8 @@ fi
 
 # Check common component directories
 check_dir() {
-  local dir="$1"
+  dir="$1"
   if [ -d "src/$dir" ]; then
-    local DOCS_IN_DIR
     DOCS_IN_DIR=$(find "src/$dir" -name "*.md" -type f 2>/dev/null || true)
     if [ -n "$DOCS_IN_DIR" ]; then
       if [ "$VIOLATIONS" -eq 0 ]; then
@@ -48,18 +44,21 @@ check_dir() {
         echo ""
       fi
       echo "   In src/$dir/:"
-      echo "$DOCS_IN_DIR" | while read -r file; do
-        rel_path=$(echo "$file" | sed "s|src/$dir/||")
-        echo "     - $rel_path"
+      # A heredoc (POSIX, works under sh/dash) keeps the loop in this shell so
+      # VIOLATIONS survives; a pipeline would run it in a subshell.
+      while read -r file; do
+        echo "     - ${file#"src/$dir/"}"
         VIOLATIONS=$((VIOLATIONS + 1))
-      done
+      done <<DOCS
+$DOCS_IN_DIR
+DOCS
     fi
   fi
 }
 
 # Check component directories
 check_dir "components"
-check_dir "stores" 
+check_dir "stores"
 check_dir "lib"
 check_dir "utils"
 check_dir "hooks"

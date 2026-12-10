@@ -1,7 +1,28 @@
-import { ClerkApiClient } from './clerkApiClient'
-import { Note, Folder, Template, NoteVersion, normalizeNoteResponse } from './types'
+import { ApiClient } from './apiClient'
+import {
+  Note,
+  Folder,
+  Template,
+  NoteVersion,
+  normalizeNoteResponse,
+  normalizeNoteVersion,
+} from './types'
 
-class ContentService extends ClerkApiClient {
+/**
+ * Fields `POST /notes` and `PUT /notes/:id` accept. Folder and tag membership are
+ * separate endpoints: `POST /notes/:id/folder` and `POST /notes/:id/tags`.
+ */
+function buildNotePayload(note: Partial<Note>) {
+  return {
+    title_encrypted: note.title || '',
+    content_encrypted: note.content || '',
+    encryption_version: note.encryptionVersion,
+    ...(note.pinned !== undefined ? { is_pinned: note.pinned } : {}),
+    ...(note.pinnedOrder !== undefined ? { pinned_order: note.pinnedOrder } : {}),
+  }
+}
+
+class ContentService extends ApiClient {
   // Notes methods
   async getNotes(): Promise<Note[]> {
     const response = await this.request<{ notes: any[] }>('/notes')
@@ -21,15 +42,7 @@ class ContentService extends ClerkApiClient {
   }
 
   async createNote(note: Partial<Note>): Promise<Note> {
-    // Send encrypted data as expected by backend
-    const noteData = {
-      title_encrypted: note.title || '',
-      content_encrypted: note.content || '',
-      folderId: note.folderId,
-      tags: note.tags || [],
-      pinned: note.pinned,
-      encryption_version: note.encryptionVersion,
-    }
+    const noteData = buildNotePayload(note)
 
     const response = await this.request<any>('/notes', {
       method: 'POST',
@@ -44,15 +57,7 @@ class ContentService extends ClerkApiClient {
   }
 
   async updateNote(id: string, note: Partial<Note>): Promise<Note> {
-    // Send encrypted data as expected by backend
-    const noteData = {
-      title_encrypted: note.title || '',
-      content_encrypted: note.content || '',
-      folderId: note.folderId,
-      tags: note.tags,
-      pinned: note.pinned,
-      encryption_version: note.encryptionVersion,
-    }
+    const noteData = buildNotePayload(note)
 
     const response = await this.request<any>(`/notes/${id}`, {
       method: 'PUT',
@@ -89,13 +94,6 @@ class ContentService extends ClerkApiClient {
     })
   }
 
-  async searchNotes(query: string): Promise<Note[]> {
-    const response = await this.request<{ notes: any[] }>(
-      `/notes/search?q=${encodeURIComponent(query)}`
-    )
-    return (response.notes || []).map(normalizeNoteResponse)
-  }
-
   // Folders methods
   async getFolders(): Promise<Folder[]> {
     const response = await this.request<{ folders: Folder[] }>('/folders')
@@ -114,13 +112,6 @@ class ContentService extends ClerkApiClient {
     })
   }
 
-  async updateFolder(id: string, folder: Partial<Folder>): Promise<Folder> {
-    return this.request<Folder>(`/folders/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(folder),
-    })
-  }
-
   async deleteFolder(id: string): Promise<void> {
     await this.request(`/folders/${id}`, {
       method: 'DELETE',
@@ -134,7 +125,8 @@ class ContentService extends ClerkApiClient {
     })
   }
 
-  async moveNoteToFolder(noteId: string, folderId: string): Promise<void> {
+  /** Pass null to move the note out of any folder. */
+  async moveNoteToFolder(noteId: string, folderId: string | null): Promise<void> {
     await this.request(`/notes/${noteId}/folder`, {
       method: 'POST',
       body: JSON.stringify({ folder_id: folderId }),
@@ -254,31 +246,24 @@ class ContentService extends ClerkApiClient {
     return new Date().toISOString()
   }
 
-  // Version methods
-  async createNoteVersion(data: {
-    noteId: string
-    title: string
-    content: string
-    changeDescription?: string
-  }): Promise<NoteVersion> {
-    return this.request<NoteVersion>('/notes/versions', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    })
-  }
-
+  // Version methods. Versions are created by the server on every note update.
   async getNoteVersions(noteId: string): Promise<NoteVersion[]> {
-    return this.request<NoteVersion[]>(`/notes/${noteId}/versions`)
+    const response = await this.request<{ versions: unknown[] | null }>(`/notes/${noteId}/versions`)
+    const versions = Array.isArray(response?.versions) ? response.versions : []
+    return versions.map((version) => normalizeNoteVersion(version, noteId))
   }
 
-  async restoreNoteVersion(versionId: string): Promise<Note> {
-    return this.request<Note>(`/notes/versions/${versionId}/restore`, {
-      method: 'POST',
-    })
+  /** Restores the note to `versionNumber`. The server answers `{ message }`, not the note. */
+  async restoreNoteVersion(noteId: string, versionNumber: number): Promise<string> {
+    const response = await this.request<{ message?: string }>(
+      `/notes/${noteId}/versions/${versionNumber}`,
+      { method: 'POST' }
+    )
+    return response?.message ?? ''
   }
 
-  async deleteNoteVersion(versionId: string): Promise<void> {
-    await this.request<void>(`/notes/versions/${versionId}`, {
+  async deleteNoteVersion(noteId: string, versionId: string): Promise<void> {
+    await this.request<void>(`/notes/${noteId}/versions/${versionId}`, {
       method: 'DELETE',
     })
   }
@@ -288,9 +273,13 @@ class ContentService extends ClerkApiClient {
     v1: number,
     v2: number
   ): Promise<{ v1: NoteVersion; v2: NoteVersion }> {
-    return this.request<{ v1: NoteVersion; v2: NoteVersion }>(
+    const response = await this.request<{ v1: unknown; v2: unknown }>(
       `/notes/${noteId}/versions/compare?v1=${v1}&v2=${v2}`
     )
+    return {
+      v1: normalizeNoteVersion(response.v1, noteId),
+      v2: normalizeNoteVersion(response.v2, noteId),
+    }
   }
 
   async updateRetentionPolicy(noteId: string, policy: number): Promise<void> {
@@ -336,27 +325,6 @@ class ContentService extends ClerkApiClient {
       }
     )
   }
-
-  async moveNotesToFolder(noteIds: string[], folderId: string): Promise<void> {
-    await this.request<void>('/notes/bulk/move', {
-      method: 'POST',
-      body: JSON.stringify({ note_ids: noteIds, folder_id: folderId }),
-    })
-  }
-
-  async addTagsToNotes(noteIds: string[], tagNames: string[]): Promise<void> {
-    await this.request<void>('/notes/bulk/tags/add', {
-      method: 'POST',
-      body: JSON.stringify({ noteIds, tagNames }),
-    })
-  }
-
-  async removeTagsFromNotes(noteIds: string[], tagNames: string[]): Promise<void> {
-    await this.request<void>('/notes/bulk/tags/remove', {
-      method: 'POST',
-      body: JSON.stringify({ noteIds, tagNames }),
-    })
-  }
 }
 
-export const contentService = new ContentService(import.meta.env.VITE_API_URL || '')
+export const contentService = new ContentService()

@@ -53,7 +53,7 @@ import {
   NavigationMenuList,
   NavigationMenuTrigger,
 } from '@/components/ui/navigation-menu'
-import { useClerkAuthStore } from '@/stores/clerkAuthStore'
+import { useAuthStore } from '@/stores/authStore'
 
 const components: { title: string; href: string; description: string; icon: React.ReactNode }[] = [
   {
@@ -93,7 +93,7 @@ const externalLinks: { title: string; href: string; description: string; icon: R
   ]
 
 export function MainNavigation() {
-  const { user } = useClerkAuthStore()
+  const { user } = useAuthStore()
   const isAdmin = user?.isAdmin === true
 
   return (

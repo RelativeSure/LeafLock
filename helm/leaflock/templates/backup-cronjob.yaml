@@ -1,4 +1,4 @@
-{{- if .Values.backup.enabled }}
+{{- if and .Values.backup.enabled .Values.postgresql.enabled }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -28,9 +28,9 @@ spec:
             env:
             # Database connection
             - name: POSTGRES_HOST
-              value: {{ include "leaflock.fullname" . }}-postgresql
+              value: {{ include "leaflock.postgresql.serviceName" . | quote }}
             - name: POSTGRES_PORT
-              value: "5432"
+              value: {{ include "leaflock.postgresql.port" . | quote }}
             - name: POSTGRES_DB
               value: {{ .Values.postgresql.auth.database | default "notes" }}
             - name: POSTGRES_USER
@@ -38,8 +38,8 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.postgresql.auth.existingSecret | default (printf "%s-postgresql" (include "leaflock.fullname" .)) }}
-                  key: {{ .Values.postgresql.auth.secretKeys.userPasswordKey | default "postgres-password" }}
+                  name: {{ include "leaflock.postgresql.secretName" . }}
+                  key: {{ include "leaflock.postgresql.secretKey" . }}
 
             # S3 configuration
             {{- if .Values.backup.s3.enabled }}

@@ -373,12 +373,12 @@ func TestConfig(t *testing.T) {
 	})
 }
 
-// Authentication Tests (Clerk-compatible)
+// Authorization header handling tests
 func TestAuthentication(t *testing.T) {
-	t.Run("ClerkAuthHeaderProcessing", func(t *testing.T) {
+	t.Run("BearerAuthHeaderProcessing", func(t *testing.T) {
 		app := fiber.New()
 		app.Get("/test", func(c *fiber.Ctx) error {
-			// Simulate Clerk authentication header processing
+			// Echo the Authorization header back when present
 			authHeader := c.Get("Authorization")
 			if authHeader != "" {
 				return c.JSON(fiber.Map{"status": "authenticated", "auth_header": authHeader})
@@ -387,7 +387,7 @@ func TestAuthentication(t *testing.T) {
 		})
 
 		req := httptest.NewRequest("GET", "/test", nil)
-		req.Header.Set("Authorization", "Bearer clerk_test_token")
+		req.Header.Set("Authorization", "Bearer test_session_token")
 		resp, err := app.Test(req)
 		require.NoError(t, err)
 		assert.Equal(t, 200, resp.StatusCode)
@@ -431,7 +431,7 @@ type AuthHandlerTestSuite struct {
 }
 
 func (suite *AuthHandlerTestSuite) SetupTest() {
-	suite.T().Skip("Skipping AuthHandlerTestSuite - incompatible with new auth system that requires real database connections")
+	suite.T().Skip("Skipping AuthHandlerTestSuite - requires real database connections")
 	suite.mockDB = &MockDB{}
 
 	// Ensure registration toggle is enabled for auth tests
@@ -448,7 +448,7 @@ func (suite *AuthHandlerTestSuite) SetupTest() {
 	suite.crypto = appcrypto.NewCryptoService(key)
 
 	suite.config = &appconfig.Config{
-		ClerkSecretKey: "test-jwt-secret-key-for-testing-purposes-with-sufficient-length",
+		AuthSecret: "test-jwt-secret-key-for-testing-purposes-with-sufficient-length",
 		// Zero-knowledge: No global EncryptionKey needed
 		MaxLoginAttempts: 5,
 		LockoutDuration:  15 * time.Minute,
@@ -732,16 +732,11 @@ func setupTestDB(t *testing.T) (*pgxpool.Pool, func()) {
 	}
 
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, TestDatabaseURL)
+	// Use the real migration path: it creates _migrations before applying the
+	// schema, which references it. Executing DatabaseSchema directly fails.
+	pool, err := appdb.SetupDatabase(TestDatabaseURL)
 	if err != nil {
-		t.Skipf("Cannot connect to test database: %v", err)
-	}
-
-	// Run schema setup
-	_, err = pool.Exec(ctx, appdb.DatabaseSchema)
-	if err != nil {
-		pool.Close()
-		t.Skipf("Failed to setup test schema: %v", err)
+		t.Skipf("Cannot set up test database: %v", err)
 	}
 
 	cleanup := func() {
@@ -836,7 +831,7 @@ func TestSetupDatabase_InvalidConnection(t *testing.T) {
 }
 
 func TestRegister_Disabled(t *testing.T) {
-	t.Skip("Skipping TestRegister_Disabled - incompatible with new auth system")
+	t.Skip("Skipping TestRegister_Disabled - AuthHandler requires a database pool")
 	t.Setenv("ENABLE_REGISTRATION", "false")
 
 	h := &AuthHandler{}
@@ -865,15 +860,15 @@ type LockoutTestSuite struct {
 }
 
 func (suite *LockoutTestSuite) SetupTest() {
-	suite.T().Skip("Skipping LockoutTestSuite - incompatible with new auth system that requires real database connections")
+	suite.T().Skip("Skipping LockoutTestSuite - requires real database connections")
 	// Test config
 	suite.config = &appconfig.Config{
-		// Zero-knowledge: No global EncryptionKey - derive from Clerk secret
-		MaxLoginAttempts:     3,
-		MaxIPLoginAttempts:   5,
-		IPLockoutDuration:    3 * time.Second, // Short duration for testing
-		LockoutDuration:      3 * time.Second, // Short duration for testing
-		SessionDuration:      1 * time.Hour,
+		// No global EncryptionKey; the crypto key is derived from a test secret below
+		MaxLoginAttempts:   3,
+		MaxIPLoginAttempts: 5,
+		IPLockoutDuration:  3 * time.Second, // Short duration for testing
+		LockoutDuration:    3 * time.Second, // Short duration for testing
+		SessionDuration:    1 * time.Hour,
 	}
 
 	// Test DB and Redis
@@ -881,7 +876,7 @@ func (suite *LockoutTestSuite) SetupTest() {
 	suite.rdb, suite.cleanupRedis = setupTestRedis(suite.T())
 
 	// Zero-knowledge: Derive test crypto key from test secret
-	testSecret := []byte("test-clerk-secret-key-for-testing-only")
+	testSecret := []byte("test-auth-secret-key-for-testing-only")
 	testKey := sha256.Sum256(append(testSecret, []byte("-test-crypto")...))
 	suite.crypto = appcrypto.NewCryptoService(testKey[:])
 

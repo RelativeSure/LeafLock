@@ -1,142 +1,264 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-
-vi.mock('@/lib/config', () => ({
-  config: {
-    apiUrl: 'http://localhost:8080/api/v1',
-  },
-}))
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { useAuthStore } from '@/stores/authStore'
+import { deriveKey, getStoredKey, getStoredSalt } from '@/lib/encryption-utils'
+import { ApiError } from '../apiClient'
+import { authService, authErrorMessage } from '../authService'
 
 vi.mock('@/lib/navigation', () => ({
-  clearAuthStorage: vi.fn(),
   safeRedirectToLogin: vi.fn(),
-  isOnAuthRoute: vi.fn(),
+  isOnAuthRoute: vi.fn(() => false),
 }))
 
-const setupAuthService = async () => {
-  const module = await import('../authService')
-  const requestSpy = vi.spyOn(module.authService as any, 'request')
-  return { authService: module.authService, requestSpy }
-}
+vi.mock('@/lib/encryption-utils', () => {
+  const store = new Map<string, string>()
+  return {
+    ENCRYPTION_SALT_STORAGE_KEY: 'encryptionSalt',
+    deriveKey: vi.fn(async (password: string, salt: string) => `key(${password},${salt})`),
+    setStoredSalt: vi.fn(async (salt: string) => {
+      store.set('salt', salt)
+    }),
+    getStoredSalt: vi.fn(() => store.get('salt') ?? null),
+    setStoredKey: vi.fn((key: string | null) => {
+      if (key) store.set('key', key)
+      else store.delete('key')
+    }),
+    getStoredKey: vi.fn(() => store.get('key') ?? null),
+    __reset: () => store.clear(),
+  }
+})
 
-describe('authService (Clerk-compatible)', () => {
-  beforeEach(() => {
-    localStorage.clear()
-    vi.clearAllMocks()
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
   })
 
-  describe('registration', () => {
-    it('should register user successfully', async () => {
-      const { authService, requestSpy } = await setupAuthService()
+const loginBody = {
+  token: 'session-token',
+  user_id: 'user-1',
+  workspace_id: 'ws-1',
+  is_admin: true,
+  expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+  encryption_salt: 'c2FsdA==',
+  encryption_version: 1,
+}
 
-      const mockResponse = {
-        message: 'Registration request accepted. Check your email for verification.',
-      }
+describe('authService', () => {
+  let fetchMock: ReturnType<typeof vi.fn>
 
-      requestSpy.mockResolvedValue(mockResponse)
+  const call = (index: number) => {
+    const [url, init] = fetchMock.mock.calls[index]
+    return {
+      url: String(url),
+      method: init.method,
+      body: init.body ? JSON.parse(init.body) : undefined,
+      auth: (init.headers as Headers).get('Authorization'),
+    }
+  }
 
-      const result = await authService.register('test@example.com', 'password123', 'Test User')
+  beforeEach(async () => {
+    localStorage.clear()
+    const utils = (await import('@/lib/encryption-utils')) as unknown as { __reset: () => void }
+    utils.__reset()
+    useAuthStore.getState().clearSession()
+    vi.mocked(deriveKey).mockClear()
+    fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+  })
 
-      expect(requestSpy).toHaveBeenCalledWith(
-        '/auth/register',
-        expect.objectContaining({
-          method: 'POST',
-          body: JSON.stringify({
-            email: 'test@example.com',
-            password: 'password123',
-            name: 'Test User',
-          }),
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  describe('login', () => {
+    it('stores the session and the note key derived from the password and salt', async () => {
+      fetchMock
+        .mockResolvedValueOnce(json(200, loginBody))
+        .mockResolvedValueOnce(json(200, { email: 'me@x.io', display_name: 'Me' }))
+
+      const result = await authService.login('me@x.io', 'Secret-Password-1')
+
+      expect(result).toEqual({ status: 'authenticated' })
+      expect(call(0)).toMatchObject({
+        method: 'POST',
+        body: { email: 'me@x.io', password: 'Secret-Password-1' },
+      })
+      expect(call(0).url).toMatch(/\/auth\/login$/)
+      expect(deriveKey).toHaveBeenCalledWith('Secret-Password-1', 'c2FsdA==')
+      expect(getStoredSalt()).toBe('c2FsdA==')
+      expect(getStoredKey()).toBe('key(Secret-Password-1,c2FsdA==)')
+
+      const state = useAuthStore.getState()
+      expect(state.token).toBe('session-token')
+      expect(state.isAuthenticated).toBe(true)
+      expect(state.isAdmin).toBe(true)
+      expect(state.user).toMatchObject({ id: 'user-1', email: 'me@x.io', workspaceId: 'ws-1' })
+    })
+
+    it('holds the MFA session without signing in when a code is required', async () => {
+      fetchMock.mockResolvedValueOnce(
+        json(200, {
+          mfa_required: true,
+          session_token: 'mfa-session',
+          user_id: 'user-1',
+          encryption_salt: 'c2FsdA==',
         })
       )
 
-      expect(result.message).toContain('Registration request accepted')
+      const result = await authService.login('me@x.io', 'Secret-Password-1')
+
+      expect(result).toEqual({ status: 'mfa_required' })
+      const state = useAuthStore.getState()
+      expect(state.token).toBeNull()
+      expect(state.pendingMfa).toMatchObject({ sessionToken: 'mfa-session', email: 'me@x.io' })
+      expect(getStoredKey()).toBeNull()
     })
 
-    it('should handle registration errors gracefully', async () => {
-      const { authService, requestSpy } = await setupAuthService()
+    it('completes an MFA login with the session token and stores the key', async () => {
+      fetchMock
+        .mockResolvedValueOnce(
+          json(200, { mfa_required: true, session_token: 'mfa-session', user_id: 'user-1' })
+        )
+        .mockResolvedValueOnce(json(200, { ...loginBody, encryption_salt: 'c2FsdA==' }))
+        .mockResolvedValueOnce(json(200, {}))
 
-      requestSpy.mockRejectedValue(new Error('Email already registered'))
+      await authService.login('me@x.io', 'pw')
+      await authService.verifyMFA('123456')
 
-      await expect(
-        authService.register('existing@example.com', 'password123', 'Test User')
-      ).rejects.toThrow('Email already registered')
+      expect(call(1).url).toMatch(/\/auth\/mfa\/verify$/)
+      expect(call(1).body).toEqual({ session_token: 'mfa-session', code: '123456' })
+      expect(useAuthStore.getState().token).toBe('session-token')
+      expect(useAuthStore.getState().pendingMfa).toBeNull()
     })
 
-    it('should provide default message when response is empty', async () => {
-      const { authService, requestSpy } = await setupAuthService()
+    it('rejects verifyMFA without a pending login', async () => {
+      await expect(authService.verifyMFA('123456')).rejects.toThrow(/expired/)
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
 
-      requestSpy.mockResolvedValue({})
-
-      const result = await authService.register('test@example.com', 'password123', 'Test User')
-
-      expect(result.message).toBe(
-        'Registration request accepted. If this email is eligible, you will receive further instructions shortly.'
+    it('surfaces bad credentials without touching the session', async () => {
+      fetchMock.mockResolvedValueOnce(
+        json(401, { error: 'Invalid credentials', code: 'INVALID_CREDENTIALS' })
       )
+
+      const error = await authService.login('me@x.io', 'nope').catch((e: unknown) => e)
+
+      expect(authErrorMessage(error)).toBe('Invalid email or password.')
+      expect(useAuthStore.getState().isAuthenticated).toBe(false)
     })
   })
 
-  describe('MFA functionality', () => {
-    it('should get MFA status successfully', async () => {
-      const { authService, requestSpy } = await setupAuthService()
+  it('logout revokes the token on the server and clears token and key', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json(200, loginBody))
+      .mockResolvedValueOnce(json(200, {}))
+      .mockResolvedValueOnce(json(200, { message: 'Logged out successfully' }))
+    await authService.login('me@x.io', 'pw')
 
-      const mockResponse = { enabled: false }
-      requestSpy.mockResolvedValue(mockResponse)
+    await authService.logout()
 
-      const result = await authService.getMFAStatus()
+    expect(call(2)).toMatchObject({ method: 'POST', auth: 'Bearer session-token' })
+    expect(call(2).url).toMatch(/\/auth\/logout$/)
+    expect(useAuthStore.getState().token).toBeNull()
+    expect(getStoredKey()).toBeNull()
+  })
 
-      expect(requestSpy).toHaveBeenCalledWith('/auth/mfa/status')
-      expect(result).toEqual(mockResponse)
+  it('logout clears local state even when the server call fails', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, loginBody)).mockResolvedValueOnce(json(200, {}))
+    await authService.login('me@x.io', 'pw')
+    fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+
+    await authService.logout()
+
+    expect(useAuthStore.getState().isAuthenticated).toBe(false)
+  })
+
+  it('register sends email and password and returns the server message', async () => {
+    fetchMock.mockResolvedValueOnce(json(202, { message: 'Registration request accepted.' }))
+
+    await expect(authService.register('new@x.io', 'Secret-Password-1')).resolves.toEqual({
+      message: 'Registration request accepted.',
     })
+    expect(call(0).body).toEqual({ email: 'new@x.io', password: 'Secret-Password-1' })
+  })
 
-    it('should begin MFA setup successfully', async () => {
-      const { authService, requestSpy } = await setupAuthService()
+  it('reads registration status', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { enabled: false }))
 
-      const mockResponse = {
-        secret: 'mfa-secret-key',
-        qrCode:
-          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-      }
+    await expect(authService.isRegistrationEnabled()).resolves.toBe(false)
+    expect(call(0).url).toMatch(/\/auth\/registration$/)
+  })
 
-      requestSpy.mockResolvedValue(mockResponse)
+  it('requests a password reset at /auth/password/reset-request', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { message: 'sent' }))
 
-      const result = await authService.beginMFASetup()
+    await expect(authService.requestPasswordReset('me@x.io')).resolves.toBe('sent')
+    expect(call(0).url).toMatch(/\/auth\/password\/reset-request$/)
+  })
 
-      expect(requestSpy).toHaveBeenCalledWith('/auth/mfa/begin', {
-        method: 'POST',
+  it('confirms a password reset with token and new_password', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { message: 'ok' }))
+
+    await authService.confirmPasswordReset('t0k', 'Secret-Password-1')
+
+    expect(call(0).body).toEqual({ token: 't0k', new_password: 'Secret-Password-1' })
+  })
+
+  it('verifyResetToken returns false for an invalid token', async () => {
+    fetchMock.mockResolvedValueOnce(json(400, { valid: false, error: 'expired' }))
+
+    await expect(authService.verifyResetToken('bad')).resolves.toBe(false)
+  })
+
+  describe('MFA management', () => {
+    it('maps MFA status', async () => {
+      fetchMock.mockResolvedValueOnce(json(200, { mfa_enabled: true, backup_codes_remaining: 7 }))
+
+      await expect(authService.getMFAStatus()).resolves.toEqual({
+        enabled: true,
+        backupCodesRemaining: 7,
       })
-      expect(result).toEqual(mockResponse)
     })
 
-    it('should enable MFA successfully', async () => {
-      const { authService, requestSpy } = await setupAuthService()
+    it('starts setup at /auth/mfa/setup', async () => {
+      fetchMock.mockResolvedValueOnce(
+        json(200, { secret: 'ABC', qr_code_url: 'otpauth://totp/LeafLock:me' })
+      )
 
-      requestSpy.mockResolvedValue(undefined)
-
-      await authService.enableMFA('123456')
-
-      expect(requestSpy).toHaveBeenCalledWith('/auth/mfa/enable', {
-        method: 'POST',
-        body: JSON.stringify({ code: '123456' }),
+      await expect(authService.beginMFASetup()).resolves.toEqual({
+        secret: 'ABC',
+        otpauthUrl: 'otpauth://totp/LeafLock:me',
       })
+      expect(call(0)).toMatchObject({ method: 'POST' })
+      expect(call(0).url).toMatch(/\/auth\/mfa\/setup$/)
     })
 
-    it('should disable MFA successfully', async () => {
-      const { authService, requestSpy } = await setupAuthService()
+    it('enables MFA with secret and code and returns backup codes', async () => {
+      fetchMock.mockResolvedValueOnce(json(200, { backup_codes: ['AAAA-BBBB-CCCC'] }))
 
-      requestSpy.mockResolvedValue(undefined)
-
-      await authService.disableMFA()
-
-      expect(requestSpy).toHaveBeenCalledWith('/auth/mfa/disable', {
-        method: 'POST',
-      })
+      await expect(authService.enableMFA('ABC', '123456')).resolves.toEqual(['AAAA-BBBB-CCCC'])
+      expect(call(0).body).toEqual({ secret: 'ABC', code: '123456' })
     })
 
-    it('should handle MFA errors gracefully', async () => {
-      const { authService, requestSpy } = await setupAuthService()
+    it('regenerates backup codes with the password', async () => {
+      fetchMock.mockResolvedValueOnce(json(200, { backup_codes: ['X'] }))
 
-      requestSpy.mockRejectedValue(new Error('Invalid MFA code'))
+      await expect(authService.regenerateBackupCodes('pw')).resolves.toEqual(['X'])
+      expect(call(0).url).toMatch(/\/auth\/mfa\/backup-codes\/regenerate$/)
+      expect(call(0).body).toEqual({ password: 'pw' })
+    })
+  })
 
-      await expect(authService.enableMFA('000000')).rejects.toThrow('Invalid MFA code')
+  describe('authErrorMessage', () => {
+    it.each([
+      [new ApiError('locked', 403, 'ACCOUNT_LOCKED'), /locked/i],
+      [new ApiError('slow down', 429), /too many attempts/i],
+      [new ApiError('off', 403, 'REGISTRATION_DISABLED'), /disabled/i],
+      [new ApiError('bad', 401, 'INVALID_MFA_CODE'), /verification code/i],
+      [new ApiError('x', undefined, 'NETWORK_ERROR'), /cannot reach/i],
+      [new ApiError('password too short', 400), /password too short/],
+    ])('maps %o', (error, expected) => {
+      expect(authErrorMessage(error)).toMatch(expected)
     })
   })
 })

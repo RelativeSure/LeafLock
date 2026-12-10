@@ -215,7 +215,7 @@ func TestBuildDatabaseURLFromEnv(t *testing.T) {
 			} else {
 				_ = os.Unsetenv(env.key)
 			}
-			}
+		}
 	}()
 
 	t.Run("returns empty when required vars missing", func(t *testing.T) {
@@ -400,6 +400,7 @@ func TestLoadConfigBuildsDatabaseURLFromEnv(t *testing.T) {
 	t.Setenv("POSTGRESQL_PORT", "6543")
 	t.Setenv("POSTGRESQL_SSLMODE", "disable")
 	t.Setenv("APP_ENV", "production")
+	t.Setenv("AUTH_SECRET", "prod-auth-secret-0123456789abcdef0123456789")
 	t.Setenv("CORS_ORIGINS", "https://example.com, https://another.example")
 	t.Setenv("LOG_LEVEL", "VERBOSE")
 	t.Setenv("MAX_LOGIN_ATTEMPTS", "7")
@@ -490,4 +491,25 @@ func TestLoadConfigBuildsDatabaseURLFromEnv(t *testing.T) {
 
 func contains(s, substr string) bool {
 	return len(substr) > 0 && len(s) >= len(substr) && (strings.Contains(s, substr) || s == substr)
+}
+
+func TestResolveAuthSecret(t *testing.T) {
+	t.Run("returns AUTH_SECRET in development", func(t *testing.T) {
+		t.Setenv("AUTH_SECRET", "explicit-secret")
+		if got := resolveAuthSecret("development"); got != "explicit-secret" {
+			t.Fatalf("got %q", got)
+		}
+	})
+	t.Run("returns AUTH_SECRET in production when long enough", func(t *testing.T) {
+		t.Setenv("AUTH_SECRET", "  production-secret-0123456789abcdef0123  ")
+		if got := resolveAuthSecret("production"); got != "production-secret-0123456789abcdef0123" {
+			t.Fatalf("got %q", got)
+		}
+	})
+	t.Run("development default when unset", func(t *testing.T) {
+		t.Setenv("AUTH_SECRET", "")
+		if got := resolveAuthSecret("development"); got != devAuthSecret {
+			t.Fatalf("got %q", got)
+		}
+	})
 }

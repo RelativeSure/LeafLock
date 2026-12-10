@@ -95,8 +95,10 @@ func TestListenWithIPv6Fallback_DualStackAttempt(t *testing.T) {
 }
 
 func TestListenWithIPv6Fallback_PortInUse(t *testing.T) {
-	// Occupy a port
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	// Occupy the port on the wildcard address. Occupying only 127.0.0.1 is not
+	// enough: binding [::]:port still succeeds on some platforms (macOS), and
+	// the server would then serve forever.
+	listener, err := net.Listen("tcp", ":0")
 	assert.NoError(t, err)
 	defer func() { _ = listener.Close() }()
 
@@ -105,10 +107,19 @@ func TestListenWithIPv6Fallback_PortInUse(t *testing.T) {
 	app := fiber.New(fiber.Config{
 		DisableStartupMessage: true,
 	})
+	defer func() { _ = app.Shutdown() }()
 
-	// Try to bind to the same port - should fail
-	err = ListenWithIPv6Fallback(app, fmt.Sprintf("%d", port), time.Now())
-	assert.Error(t, err)
+	done := make(chan error, 1)
+	go func() {
+		done <- ListenWithIPv6Fallback(app, fmt.Sprintf("%d", port), time.Now())
+	}()
+
+	select {
+	case err := <-done:
+		assert.Error(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("ListenWithIPv6Fallback bound an occupied port instead of returning an error")
+	}
 }
 
 func TestReadyState_NewReadyState(t *testing.T) {

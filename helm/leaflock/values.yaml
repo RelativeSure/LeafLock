@@ -16,14 +16,14 @@ backend:
     registry: ""
     repository: leaflock/backend
     tag: "latest"
-    pullPolicy: Never
+    pullPolicy: IfNotPresent
     pullSecrets: []
 
   # Service configuration
   service:
     type: ClusterIP
     port: 8080
-    targetPort: 8080
+    targetPort: http
     annotations: {}
 
   # Deployment configuration
@@ -44,9 +44,9 @@ backend:
   # Security context
   podSecurityContext:
     runAsNonRoot: true
-    runAsUser: 1000
-    runAsGroup: 1000
-    fsGroup: 1000
+    runAsUser: 1001
+    runAsGroup: 1001
+    fsGroup: 1001
     seccompProfile:
       type: RuntimeDefault
 
@@ -54,16 +54,16 @@ backend:
     allowPrivilegeEscalation: false
     readOnlyRootFilesystem: true
     runAsNonRoot: true
-    runAsUser: 1000
+    runAsUser: 1001
     capabilities:
       drop:
         - ALL
 
-  # Health checks
+  # Health checks (backend/server/health.go)
   livenessProbe:
     enabled: true
     httpGet:
-      path: /api/v1/health
+      path: /api/v1/health/live
       port: http
     initialDelaySeconds: 30
     periodSeconds: 10
@@ -74,7 +74,7 @@ backend:
   readinessProbe:
     enabled: true
     httpGet:
-      path: /api/v1/ready
+      path: /api/v1/health/ready
       port: http
     initialDelaySeconds: 15
     periodSeconds: 5
@@ -86,12 +86,12 @@ backend:
   startupProbe:
     enabled: true
     httpGet:
-      path: /api/v1/health
+      path: /api/v1/health/live
       port: http
-    initialDelaySeconds: 10
+    initialDelaySeconds: 5
     periodSeconds: 5
     timeoutSeconds: 3
-    failureThreshold: 10
+    failureThreshold: 24
     successThreshold: 1
 
   # Pod disruption budget
@@ -112,12 +112,9 @@ backend:
     targetCPUUtilizationPercentage: 70
     targetMemoryUtilizationPercentage: 80
 
-  # Environment variables (secrets managed separately)
-  env:
-    PORT: "8080"
-    CORS_ORIGINS: "https://localhost:3000"
-    ENABLE_METRICS: "true"
-
+  # Extra plain environment variables added to the ConfigMap.
+  # Use config.backend for the documented settings; AUTH_SECRET lives in secrets.
+  env: {}
 
   # Volume mounts for temporary files
   volumeMounts:
@@ -137,14 +134,14 @@ frontend:
     registry: ""
     repository: leaflock/frontend
     tag: "latest"
-    pullPolicy: Never
+    pullPolicy: IfNotPresent
     pullSecrets: []
 
   # Service configuration
   service:
     type: ClusterIP
     port: 80
-    targetPort: 80
+    targetPort: http
     annotations: {}
 
   # Deployment configuration
@@ -152,8 +149,14 @@ frontend:
     annotations: {}
     labels: {}
 
-  # Container configuration
-  containerPort: 80
+  # Caddy listens on $PORT, set from containerPort. Use a port above 1024:
+  # the container runs as non-root with all capabilities dropped.
+  containerPort: 8080
+  # Upstream for /api/* in the Caddyfile (BACKEND_INTERNAL_URL).
+  # Empty means the backend service of this release.
+  backendInternalUrl: ""
+  # Extra environment variables for the frontend container
+  env: {}
   resources:
     requests:
       cpu: 50m
@@ -180,13 +183,13 @@ frontend:
       drop:
         - ALL
 
-  # Health checks
+  # Health checks (/health is answered by Caddy itself, see frontend/Caddyfile)
   livenessProbe:
     enabled: true
     httpGet:
-      path: /
+      path: /health
       port: http
-    initialDelaySeconds: 30
+    initialDelaySeconds: 10
     periodSeconds: 10
     timeoutSeconds: 5
     failureThreshold: 3
@@ -195,7 +198,7 @@ frontend:
   readinessProbe:
     enabled: true
     httpGet:
-      path: /
+      path: /health
       port: http
     initialDelaySeconds: 5
     periodSeconds: 5
@@ -221,19 +224,21 @@ frontend:
     targetCPUUtilizationPercentage: 70
     targetMemoryUtilizationPercentage: 80
 
-  # Volume mounts for nginx cache and temp
+  # Writable paths for Caddy (XDG_CONFIG_HOME, XDG_DATA_HOME) with a read-only root filesystem
   volumeMounts:
-    - name: nginx-cache
-      mountPath: /var/cache/nginx
-      readOnly: false
-    - name: nginx-run
-      mountPath: /var/run
-      readOnly: false
+    - name: caddy-config
+      mountPath: /config
+    - name: caddy-data
+      mountPath: /data
+    - name: tmp
+      mountPath: /tmp
 
   volumes:
-    - name: nginx-cache
+    - name: caddy-config
       emptyDir: {}
-    - name: nginx-run
+    - name: caddy-data
+      emptyDir: {}
+    - name: tmp
       emptyDir: {}
 
 # Ingress configuration
@@ -241,7 +246,6 @@ ingress:
   enabled: true
   className: "nginx"
   annotations:
-    nginx.ingress.kubernetes.io/rewrite-target: /
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
     nginx.ingress.kubernetes.io/backend-protocol: "HTTP"
@@ -287,7 +291,7 @@ networkPolicy:
     from:
       - namespaceSelector:
           matchLabels:
-            name: ingress-nginx
+            kubernetes.io/metadata.name: ingress-nginx
       - podSelector:
           matchLabels:
             app.kubernetes.io/name: leaflock
@@ -296,7 +300,7 @@ networkPolicy:
     to:
       - namespaceSelector:
           matchLabels:
-            name: kube-system
+            kubernetes.io/metadata.name: kube-system
         ports:
           - protocol: TCP
             port: 53
@@ -309,22 +313,61 @@ networkPolicy:
           matchLabels:
             app.kubernetes.io/name: redis
 
-# Secrets configuration
+# AUTH_SECRET for the backend. It signs sessions and derives the keys for
+# MFA secrets and share links, so it must stay stable across upgrades.
+# With APP_ENV=production it must be at least 32 characters or the backend exits.
+# Pick one source, in order of precedence:
 secrets:
-  # Clerk authentication keys (base64 encoded)
-  clerkPublishableKey: ""
-  clerkSecretKey: ""
-  # Server encryption key (base64 encoded)
-  serverEncryptionKey: ""
+  # 1. Name of an existing Secret (created by you, External Secrets, Sealed Secrets, ...)
+  existingSecret: ""
+  # Key inside existingSecret that holds the value
+  existingSecretKey: "auth-secret"
+  # 2. Literal value (plain text, not base64). Stored in the chart's Secret.
+  authSecret: ""
+  # 3. Generate a random 64-character value on first install and keep it on upgrade
+  autoGenerate: true
 
-# ConfigMap for application configuration
+# Plain backend settings, rendered into the ConfigMap (backend/config/config.go)
 config:
   backend:
-    maxLoginAttempts: "5"
-    lockoutDuration: "15m"
-    sessionDuration: "24h"
-    corsOrigins: "https://leaflock.example.com"
+    appEnv: "production"
+    corsOrigins: "https://leaflock.app"
     frontendUrl: "https://leaflock.app"
+    # Allow new accounts to register
+    enableRegistration: true
+    # Trust X-Forwarded-For / X-Real-IP; enable only behind a trusted ingress
+    trustProxyHeaders: false
+    # Expose /metrics for the ServiceMonitor
+    enableMetrics: true
+    logLevel: "info"
+    rateLimitMode: "progressive"
+    maxLoginAttempts: 5
+    lockoutMinutes: 15
+    maxIpLoginAttempts: 15
+    ipLockoutMinutes: 15
+
+  # Outgoing mail (password reset). The password comes from existingSecret.
+  smtp:
+    enabled: false
+    host: ""
+    port: 587
+    user: ""
+    from: "LeafLock <noreply@leaflock.app>"
+    useTLS: true
+    existingSecret: ""
+    existingSecretKey: "smtp-password"
+
+# Used when postgresql.enabled=false. Set url, or existingSecret holding a DATABASE_URL.
+externalDatabase:
+  url: ""
+  existingSecret: ""
+  existingSecretKey: "database-url"
+
+# Used when redis.enabled=false. url is host:port or redis://...
+externalRedis:
+  url: ""
+  existingSecret: ""
+  existingSecretKey: "redis-password"
 
 #
 # PostgreSQL Subchart Configuration (Bitnami)
@@ -333,17 +376,23 @@ postgresql:
   enabled: true
   auth:
     enablePostgresUser: true
-    postgresPassword: ""  # Set in secrets
+    # Empty passwords are generated by the subchart; or set auth.existingSecret
+    postgresPassword: ""
     username: "notes"
-    password: ""  # Set in secrets
+    password: ""
     database: "notes"
-    existingSecret: "leaflock-postgresql"
+    existingSecret: ""
     secretKeys:
       adminPasswordKey: "postgres-password"
       userPasswordKey: "password"
 
   # Architecture
   architecture: standalone
+
+  # TLS between backend and PostgreSQL (sets POSTGRESQL_SSLMODE=require when enabled)
+  tls:
+    enabled: false
+    autoGenerated: false
 
   # Primary configuration
   primary:
@@ -389,19 +438,14 @@ postgresql:
       work_mem = 4MB
       maintenance_work_mem = 64MB
 
-      # SSL settings
-      ssl = on
-      ssl_ciphers = 'ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-AES128-GCM-SHA256'
-      ssl_prefer_server_ciphers = on
-
       # Logging
-      log_statement = 'all'
+      log_statement = 'ddl'
       log_duration = on
       log_connections = on
       log_disconnections = on
 
       # Extensions
-      shared_preload_libraries = 'pgcrypto,pg_stat_statements'
+      shared_preload_libraries = 'pg_stat_statements'
 
     # Init DB configuration
     initdb:
@@ -425,8 +469,9 @@ redis:
   enabled: true
   auth:
     enabled: true
-    password: ""  # Set in secrets
-    existingSecret: "leaflock-redis"
+    # Empty password is generated by the subchart; or set auth.existingSecret
+    password: ""
+    existingSecret: ""
     existingSecretPasswordKey: "redis-password"
 
   # Architecture
@@ -434,6 +479,10 @@ redis:
 
   # Master configuration
   master:
+    # Renamed to "" by the subchart
+    disableCommands:
+      - FLUSHDB
+      - FLUSHALL
     persistence:
       enabled: true
       size: 8Gi
@@ -468,19 +517,9 @@ redis:
 
     # Redis configuration
     configuration: |
-      # Network and connection
-      bind 0.0.0.0
-      port 6379
-
       # Persistence
       appendonly yes
       appendfsync everysec
-
-      # Security
-      rename-command FLUSHALL ""
-      rename-command FLUSHDB ""
-      rename-command DEBUG ""
-      rename-command CONFIG ""
 
       # Memory management
       maxmemory-policy allkeys-lru
@@ -502,7 +541,7 @@ podSecurityStandards:
   enforced: true
   profile: restricted
 
-# Monitoring and observability
+# Monitoring (ServiceMonitor/PrometheusRule render only when the CRDs exist)
 monitoring:
   enabled: true
   serviceMonitor:
@@ -544,14 +583,14 @@ monitoring:
           summary: "LeafLock backup failed"
           description: "Backup operation failed in the last hour"
 
-# Backup configuration
+# Backup CronJob (needs a backup image and backup.existingSecret)
 backup:
-  enabled: true
+  enabled: false
   image:
     registry: ""
     repository: leaflock/backup
     tag: "latest"
-    pullPolicy: Never
+    pullPolicy: IfNotPresent
 
   schedule: "0 2 * * *"  # Daily at 2 AM
   retentionDays: 30

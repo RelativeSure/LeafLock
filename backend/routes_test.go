@@ -19,11 +19,9 @@ import (
 func TestSetupRoutesInitializesDocs(t *testing.T) {
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
 
-	t.Setenv("CLERK_DEBUG", "true")
-
 	cfg := &appconfig.Config{
 		AllowedOrigins: []string{"*"},
-		ClerkSecretKey: strings.Repeat("s", 32),
+		AuthSecret:     strings.Repeat("s", 32),
 		Environment:    "development",
 	}
 
@@ -51,7 +49,7 @@ func TestSetupRoutesCorsAndMetricsInProduction(t *testing.T) {
 
 	cfg := &appconfig.Config{
 		AllowedOrigins: []string{"https://example.com", "https://*.example.com"},
-		ClerkSecretKey: strings.Repeat("p", 32),
+		AuthSecret:     strings.Repeat("p", 32),
 		Environment:    "production",
 	}
 
@@ -83,4 +81,29 @@ func TestSetupRoutesCorsAndMetricsInProduction(t *testing.T) {
 	assert.Equal(t, fiber.StatusOK, respWildcard.StatusCode)
 	assert.Equal(t, "https://sub.example.com", respWildcard.Header.Get("Access-Control-Allow-Origin"))
 	require.NoError(t, respWildcard.Body.Close())
+}
+
+// Regression: protected routes were registered via api.Group("", authMW), which
+// Fiber mounts as Use() on the whole prefix. Public routes registered after it
+// (e.g. /share/:token) then required auth, and unknown paths returned 401.
+func TestAuthedRouterOnlyGuardsItsOwnRoutes(t *testing.T) {
+	app := fiber.New(fiber.Config{DisableStartupMessage: true})
+	api := app.Group("/api/v1")
+	deny := func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusUnauthorized) }
+	ok := func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) }
+
+	protected := authedRouter{r: api, auth: deny}
+	protected.Get("/notes", ok)
+	api.Get("/share/:token", ok)
+
+	cases := map[string]int{
+		"/api/v1/notes":      fiber.StatusUnauthorized,
+		"/api/v1/share/abc":  fiber.StatusOK,
+		"/api/v1/no-such-rt": fiber.StatusNotFound,
+	}
+	for path, want := range cases {
+		resp, err := app.Test(httptest.NewRequest("GET", path, nil))
+		require.NoError(t, err)
+		assert.Equal(t, want, resp.StatusCode, path)
+	}
 }

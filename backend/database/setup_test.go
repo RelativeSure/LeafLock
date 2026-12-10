@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -315,6 +316,9 @@ func TestRunOptimizedMigrations_BeginTransactionError(t *testing.T) {
 func TestRunOptimizedMigrations_ExecSchemaError(t *testing.T) {
 	mockTx := &MockTx{
 		ExecFunc: func(ctx context.Context, sql string, args ...interface{}) (pgconn.CommandTag, error) {
+			if strings.Contains(sql, "pg_advisory_xact_lock") {
+				return pgconn.CommandTag{}, nil
+			}
 			return pgconn.CommandTag{}, errors.New("syntax error in schema")
 		},
 		RollbackFunc: func(ctx context.Context) error {
@@ -351,11 +355,11 @@ func TestRunOptimizedMigrations_UpdateVersionError(t *testing.T) {
 	mockTx := &MockTx{
 		ExecFunc: func(ctx context.Context, sql string, args ...interface{}) (pgconn.CommandTag, error) {
 			execCallCount++
-			if execCallCount == 1 {
-				// First call: execute schema (success)
+			if execCallCount <= 2 {
+				// First calls: advisory lock, then schema (success)
 				return pgconn.CommandTag{}, nil
 			}
-			// Second call: update version (failure)
+			// Third call: update version (failure)
 			return pgconn.CommandTag{}, errors.New("failed to insert version")
 		},
 		RollbackFunc: func(ctx context.Context) error {

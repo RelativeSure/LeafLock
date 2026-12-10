@@ -1,113 +1,215 @@
 /**
- * Pure Clerk Registration Form
+ * Registration Form
  *
- * @description
- * Pure Clerk authentication implementation.
- * This component uses Clerk's native SignUp component with custom styling.
- *
- * @features
- * - Pure Clerk SignUp component with custom appearance
- * - No legacy authentication methods
- * - Direct integration with Clerk's authentication system
- * - Custom styling to match LeafLock design system
+ * `POST /auth/register` answers 202 for every email and never returns a token,
+ * so after a successful request the form signs in with the same credentials.
+ * If that fails (for example the email was already registered), the user is
+ * sent to the sign-in form.
  */
 
 import * as React from 'react'
-import { SignUp } from '@clerk/clerk-react'
+import { Check, Loader2, Lock, Mail, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { authService, authErrorMessage } from '@/services/api/authService'
+import { PASSWORD_RULES, unmetPasswordRules } from '@/lib/password-policy'
 
-export function RegisterForm({
-  onToggleMode,
-  animatedTitle,
-}: {
-  onToggleMode: () => void
-  animatedTitle?: React.ReactNode
-}) {
+export interface RegisterFormProps {
+  /** Called once the new account is signed in. */
+  onSuccess: () => void
+  onLogin?: () => void
+}
+
+export function RegisterForm({ onSuccess, onLogin }: RegisterFormProps) {
+  const [email, setEmail] = React.useState('')
+  const [password, setPassword] = React.useState('')
+  const [confirmPassword, setConfirmPassword] = React.useState('')
+  const [error, setError] = React.useState<string | null>(null)
+  const [notice, setNotice] = React.useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = React.useState(false)
+  const [registrationEnabled, setRegistrationEnabled] = React.useState<boolean | null>(null)
+
+  React.useEffect(() => {
+    let cancelled = false
+    authService
+      .isRegistrationEnabled()
+      .then((enabled) => {
+        if (!cancelled) setRegistrationEnabled(enabled)
+      })
+      .catch(() => {
+        // Let the user try; the server rejects the request if sign-ups are off.
+        if (!cancelled) setRegistrationEnabled(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const unmet = unmetPasswordRules(password)
+  const passwordsMatch = password === confirmPassword
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setError(null)
+    setNotice(null)
+
+    if (unmet.length > 0) {
+      setError('Password does not meet the requirements below.')
+      return
+    }
+    if (!passwordsMatch) {
+      setError('Passwords do not match.')
+      return
+    }
+
+    setIsSubmitting(true)
+    try {
+      const trimmedEmail = email.trim()
+      const { message } = await authService.register(trimmedEmail, password)
+      try {
+        const result = await authService.login(trimmedEmail, password)
+        if (result.status === 'authenticated') {
+          onSuccess()
+          return
+        }
+        authService.cancelMFA()
+      } catch {
+        // Fall through to the notice below.
+      }
+      setNotice(message)
+    } catch (err) {
+      setError(authErrorMessage(err, 'Registration failed'))
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  if (registrationEnabled === false) {
+    return (
+      <Card className="w-full max-w-md mx-auto">
+        <CardHeader className="text-center">
+          <CardTitle className="text-2xl">Registration closed</CardTitle>
+          <CardDescription>New sign-ups are disabled on this LeafLock server.</CardDescription>
+        </CardHeader>
+        {onLogin && (
+          <CardContent>
+            <Button type="button" className="w-full" onClick={onLogin}>
+              Back to sign in
+            </Button>
+          </CardContent>
+        )}
+      </Card>
+    )
+  }
+
   return (
-    <div className="w-full max-w-md mx-auto">
-      {animatedTitle && <div className="mb-8 text-center">{animatedTitle}</div>}
-
-      <SignUp
-        routing="path"
-        path="/register"
-        signInUrl="/login"
-        fallbackRedirectUrl="/"
-        appearance={{
-          elements: {
-            // Root container
-            rootBox: 'w-full',
-            card: 'w-full bg-transparent border-0 shadow-none p-0 space-y-6',
-
-            // Header
-            headerTitle: 'clerk-title-enhanced',
-            headerSubtitle: 'clerk-subtitle-enhanced',
-
-            // Form fields
-            formFieldLabel: 'clerk-label-enhanced',
-            formFieldInput: 'clerk-input-enhanced',
-            formFieldInput__emailAddress: 'clerk-input-enhanced',
-            formFieldInput__password: 'clerk-input-enhanced',
-            formFieldInput__firstName: 'clerk-input-enhanced',
-            formFieldInput__lastName: 'clerk-input-enhanced',
-            formFieldInputShowPasswordButton:
-              'text-muted-foreground hover:text-foreground hover:scale-110 transition-all',
-            formFieldErrorText: 'clerk-message-error-enhanced',
-            formFieldSuccessText: 'clerk-message-success-enhanced',
-            formFieldHintText: 'text-muted-foreground text-xs mt-2',
-
-            // Primary action buttons
-            formButtonPrimary: 'clerk-button-primary-enhanced',
-            formButtonReset: 'clerk-button-secondary-enhanced',
-
-            // Social auth buttons
-            socialButtonsBlockButton: 'clerk-social-button-enhanced',
-            socialButtonsBlockButtonText: 'font-medium',
-            socialButtonsProviderIcon: 'clerk-social-icon-enhanced',
-
-            // Footer and links
-            footerActionText: 'clerk-footer-text-enhanced',
-            footerActionLink: 'clerk-footer-link-enhanced',
-            footer: 'clerk-footer-enhanced',
-
-            // Divider
-            dividerLine: 'clerk-divider-enhanced',
-            dividerText: 'clerk-divider-text-enhanced',
-
-            // Loading and spinners
-            spinner: 'clerk-spinner-enhanced',
-          },
-          variables: {
-            colorPrimary: '#3b82f6',
-            colorBackground: 'transparent',
-            colorText: '#f8fafc',
-            colorInputBackground: 'rgba(30, 41, 59, 0.8)',
-            colorInputText: '#f8fafc',
-            fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-            fontSize: '16px',
-            borderRadius: '12px',
-            spacingUnit: '6px',
-          },
-          layout: {
-            socialButtonsPlacement: 'bottom',
-            socialButtonsVariant: 'blockButton',
-            helpPageUrl: '/help',
-            showOptionalFields: true,
-          },
-        }}
-      />
-
-      <div className="mt-6 text-center">
-        <p className="text-sm text-muted-foreground">
-          Already have an account?{' '}
+    <Card className="w-full max-w-md mx-auto">
+      <CardHeader className="text-center">
+        <CardTitle className="text-2xl">Create your account</CardTitle>
+        <CardDescription>
+          Your password encrypts your notes. It cannot be recovered, so keep it safe.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          {error && (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+          {notice && (
+            <Alert>
+              <AlertDescription>{notice}</AlertDescription>
+            </Alert>
+          )}
+          <div className="space-y-2">
+            <Label htmlFor="register-email">Email</Label>
+            <div className="relative">
+              <Mail
+                className="absolute left-3 top-3 h-4 w-4 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                id="register-email"
+                type="email"
+                autoComplete="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                className="pl-10"
+              />
+            </div>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="register-password">Password</Label>
+            <div className="relative">
+              <Lock
+                className="absolute left-3 top-3 h-4 w-4 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                id="register-password"
+                type="password"
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                className="pl-10"
+                aria-describedby="password-rules"
+              />
+            </div>
+            <ul id="password-rules" className="space-y-1 text-xs" aria-label="Password rules">
+              {PASSWORD_RULES.map((rule) => {
+                const met = rule.test(password)
+                return (
+                  <li
+                    key={rule.id}
+                    className={`flex items-center gap-1 ${met ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'}`}
+                  >
+                    {met ? (
+                      <Check className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <X className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    {rule.label}
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="register-confirm-password">Confirm password</Label>
+            <Input
+              id="register-confirm-password"
+              type="password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              required
+            />
+          </div>
           <Button
-            variant="link"
-            onClick={onToggleMode}
-            className="text-primary hover:text-primary/90 font-medium underline-offset-4 hover:underline transition-all p-0 h-auto"
+            type="submit"
+            className="w-full"
+            disabled={isSubmitting || registrationEnabled === null}
           >
-            Sign in
+            {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
+            Create account
           </Button>
-        </p>
-      </div>
-    </div>
+          {onLogin && (
+            <p className="text-center text-sm text-muted-foreground">
+              Already have an account?{' '}
+              <Button type="button" variant="link" className="h-auto p-0" onClick={onLogin}>
+                Sign in
+              </Button>
+            </p>
+          )}
+        </form>
+      </CardContent>
+    </Card>
   )
 }

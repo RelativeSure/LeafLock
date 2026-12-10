@@ -83,7 +83,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 				strings.HasPrefix(path, "/api/v1/health") ||
 				strings.HasPrefix(path, "/api/v1/ready") ||
 				strings.HasPrefix(path, "/api/v1/auth/") ||
-				strings.HasPrefix(path, "/api/v1/") // Skip CSRF for all API routes (Clerk-authenticated, CSRF-safe)
+				strings.HasPrefix(path, "/api/v1/") // API auth is a Bearer header, never a cookie, so it is not CSRF-exposed
 		},
 	}))
 
@@ -130,15 +130,12 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	emailService := services.NewEmailService(config)
 	notificationService := services.NewNotificationService(db, emailService)
 
-	// Derive handler encryption key from a secure source
-	// Used for share links, attachments, and other server-managed encrypted data
-	// Note: User notes remain E2E encrypted with password-derived keys
-	// Use Clerk secret key as the base for handler encryption key
-	handlerKey := sha256.Sum256(append([]byte(config.ClerkSecretKey), []byte("-handler-encryption")...))
+	// Server-managed encryption (share links, attachments, templates) is keyed
+	// from AUTH_SECRET. User notes remain E2E encrypted with password-derived keys.
+	handlerKey := sha256.Sum256(append([]byte(config.AuthSecret), []byte("-handler-encryption")...))
 	handlerCrypto := appcrypto.NewCryptoService(handlerKey[:])
 
-	// Initialize modern auth package
-	authService := auth.NewService(db, rdb, config.ClerkSecretKey)
+	authService := auth.NewService(db, rdb, config.AuthSecret)
 	authConfig := auth.LoadConfig()
 	authHandler := auth.NewHandler(authService, emailService, authConfig)
 
@@ -152,7 +149,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	settingsHandler := handlers.NewSettingsHandler(db)
 	collabHandler := handlers.NewCollaborationHandler(db, handlerCrypto, notificationService)
 	attachmentsHandler := handlers.NewAttachmentsHandler(db, handlerCrypto)
-	searchHandler := handlers.NewSearchHandler(db)
+	searchHandler := handlers.NewSearchHandler(db, handlerCrypto)
 	importExportHandler := handlers.NewImportExportHandler(db, handlerCrypto)
 	shareLinksHandler := handlers.NewShareLinksHandler(db, handlerCrypto, rdb)
 	announcementsHandler := handlers.NewAnnouncementsHandler(db)
@@ -177,20 +174,11 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	app.Get("/swagger", swaggerUIHandler)
 	app.Get("/swagger/openapi.json", swaggerJSONHandler)
 
-	// Authentication routes (public) - Tier 1: Strictest rate limiting - MODERN AUTH PACKAGE
+	// Authentication routes (public) - Tier 1: Strictest rate limiting
 	api.Post("/auth/register", rateLimits.RegisterLimiter, authHandler.Register)
 	api.Post("/auth/login", rateLimits.AuthLimiter, authHandler.Login)
-	api.Post("/auth/logout", authHandler.ClerkMiddleware, authHandler.Logout)
+	api.Post("/auth/logout", authHandler.RequireSession, authHandler.Logout)
 	api.Get("/auth/registration", rateLimits.LightweightLimiter, authHandler.GetRegistrationStatus)
-
-	// Debug routes (development only) - double check for security
-	// Enable when CLERK_DEBUG=true (merged from ENABLE_DEBUG_ENDPOINTS)
-	if config.Environment != "production" && authConfig.EnableDebugEndpoints {
-		api.Post("/auth/debug-login", authHandler.DebugLogin)
-
-		api.Get("/auth/debug-encryption", authHandler.DebugEncryptionKey)
-		api.Get("/auth/debug-state", authHandler.EnhancedClerkMiddleware, authHandler.DebugAuthState)
-	}
 
 	// Password reset routes (public) - Tier 1: Strictest rate limiting
 	api.Post("/auth/password/reset-request", rateLimits.AuthLimiter, authHandler.RequestPasswordReset)
@@ -199,13 +187,14 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 
 	// Announcements (public with optional auth) - Tier 5: Lightweight
 	// Returns announcements based on auth status: 'all' for everyone, 'logged_in' only for authenticated users
-	// Using Clerk-specific optional middleware for enhanced security
-	api.Get("/announcements", rateLimits.LightweightLimiter, authHandler.OptionalClerkMiddleware, announcementsHandler.GetAnnouncements)
+	api.Get("/announcements", rateLimits.LightweightLimiter, authHandler.OptionalSession, announcementsHandler.GetAnnouncements)
 
-	// Protected routes (require authentication) - USING MODERN AUTH MIDDLEWARE
-	// Primary routes use Clerk authentication with enhanced security
-	protected := api.Group("", authHandler.EnhancedClerkMiddleware)
-	// MFA routes - Tier 5: Lightweight for status checks, Tier 1 for verification - MODERN AUTH PACKAGE
+	// Protected routes: the session check is attached per route. A Group with an
+	// empty prefix would register it as Use() on all of /api/v1, which also
+	// blocks public routes registered later (e.g. /share/:token) and turns
+	// unknown paths into 401 instead of 404.
+	protected := authedRouter{r: api, auth: authHandler.RequireSession}
+	// MFA routes - Tier 5: Lightweight for status checks, Tier 1 for verification
 	protected.Get("/auth/mfa/status", rateLimits.LightweightLimiter, authHandler.GetMFAStatus)
 	protected.Post("/auth/mfa/setup", rateLimits.AuthLimiter, authHandler.BeginMFASetup)
 	protected.Post("/auth/mfa/enable", rateLimits.AuthLimiter, authHandler.EnableMFA)
@@ -311,9 +300,11 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	// Notification routes - Tier 5: Lightweight
 	protected.Get("/notifications", rateLimits.LightweightLimiter, notificationsHandler.GetNotifications)
 	protected.Get("/notifications/unread-count", rateLimits.LightweightLimiter, notificationsHandler.GetUnreadCount)
-	protected.Post("/notifications/:user_id", rateLimits.StandardCRUDLimiter, notificationsHandler.CreateNotification)
-	protected.Post("/notifications/:id/read", rateLimits.StandardCRUDLimiter, notificationsHandler.MarkAsRead)
 	protected.Post("/notifications/read-all", rateLimits.StandardCRUDLimiter, notificationsHandler.MarkAllAsRead)
+	protected.Post("/notifications/:id/read", rateLimits.StandardCRUDLimiter, notificationsHandler.MarkAsRead)
+	// Sending arbitrary notifications to another user is an admin operation;
+	// share/collaboration notifications are created server-side.
+	protected.Post("/notifications/:user_id", rateLimits.StandardCRUDLimiter, authHandler.RequireAdminMiddleware, notificationsHandler.CreateNotification)
 	protected.Delete("/notifications/:id", rateLimits.StandardCRUDLimiter, notificationsHandler.DeleteNotification)
 
 	// Account management routes - Tier 3: Heavy operations
@@ -326,39 +317,48 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	// Analytics routes - Tier 5: Lightweight
 	protected.Get("/analytics", rateLimits.LightweightLimiter, analyticsHandler.GetUserAnalytics)
 
-	// Clerk-specific routes - Enhanced authentication features
-	// These routes leverage Clerk's advanced capabilities
-	clerkEnhanced := protected.Group("/clerk")
-
-	// Session management - Get current Clerk session info
-	clerkEnhanced.Get("/session/info", rateLimits.LightweightLimiter, authHandler.GetClerkSessionInfo)
-
-	// User profile - Get enhanced Clerk user information
-	clerkEnhanced.Get("/user/profile", rateLimits.LightweightLimiter, authHandler.GetClerkUserProfile)
-
-	// Device management - List active sessions/devices
-	clerkEnhanced.Get("/sessions", rateLimits.LightweightLimiter, authHandler.GetClerkSessions)
-
-	// Revoke specific session
-	clerkEnhanced.Post("/sessions/:sessionId/revoke", rateLimits.AuthLimiter, authHandler.RevokeClerkSession)
-
-	// Organization management (when organizations are enabled)
-	clerkEnhanced.Get("/organizations", rateLimits.LightweightLimiter, authHandler.GetClerkOrganizations)
-	clerkEnhanced.Post("/organizations", rateLimits.StandardCRUDLimiter, authHandler.CreateClerkOrganization)
-	clerkEnhanced.Get("/organizations/:orgId", rateLimits.LightweightLimiter, authHandler.GetClerkOrganization)
-	clerkEnhanced.Put("/organizations/:orgId", rateLimits.StandardCRUDLimiter, authHandler.UpdateClerkOrganization)
-
-
-
 	// WebSocket endpoint
+	// Browsers cannot set headers on a WebSocket upgrade, so the session token
+	// is passed as ?token= and validated here before upgrading.
 	app.Use("/ws", func(c *fiber.Ctx) error {
-		if fiberws.IsWebSocketUpgrade(c) {
-			return c.Next()
+		if !fiberws.IsWebSocketUpgrade(c) {
+			return fiber.ErrUpgradeRequired
 		}
-		return fiber.ErrUpgradeRequired
+		userID, err := authService.ValidateSessionToken(c, c.Query("token"))
+		if err != nil {
+			return fiber.ErrUnauthorized
+		}
+		c.Locals("user_id", userID)
+		return c.Next()
 	})
 
 	app.Get("/ws", fiberws.New(func(conn *fiberws.Conn) {
 		websocketpkg.HandleWebSocket(conn, hub, db)
 	}))
+}
+
+// authedRouter registers routes with the session middleware prepended.
+type authedRouter struct {
+	r    fiber.Router
+	auth fiber.Handler
+}
+
+func (a authedRouter) with(h []fiber.Handler) []fiber.Handler {
+	return append([]fiber.Handler{a.auth}, h...)
+}
+
+func (a authedRouter) Get(path string, h ...fiber.Handler) fiber.Router {
+	return a.r.Get(path, a.with(h)...)
+}
+
+func (a authedRouter) Post(path string, h ...fiber.Handler) fiber.Router {
+	return a.r.Post(path, a.with(h)...)
+}
+
+func (a authedRouter) Put(path string, h ...fiber.Handler) fiber.Router {
+	return a.r.Put(path, a.with(h)...)
+}
+
+func (a authedRouter) Delete(path string, h ...fiber.Handler) fiber.Router {
+	return a.r.Delete(path, a.with(h)...)
 }

@@ -64,6 +64,7 @@ import {
   type Tag,
   type NoteVersion,
 } from '@/services/api'
+import { searchService } from '@/services/api/searchService'
 import { ENCRYPTION_VERSION, encryptTextWithStoredKey, getStoredKey } from '@/lib/encryption-utils'
 
 interface NotesState {
@@ -188,19 +189,6 @@ interface NotesState {
    * - Added to folders collection for immediate use
    */
   createFolder: (folder: Partial<Folder>) => Promise<Folder>
-
-  /**
-   * Update folder properties
-   * @param id - Folder ID to update
-   * @param updates - Partial folder data to modify
-   * @throws {Error} On update failure
-   *
-   * @local-update
-   * - Updates folder in local collection immediately
-   * - Preserves other folder properties
-   * - No effect on contained notes
-   */
-  updateFolder: (id: string, updates: Partial<Folder>) => Promise<void>
 
   /**
    * Delete folder and move contents to root
@@ -350,20 +338,6 @@ interface NotesState {
   getTrashedNotes: () => Promise<Note[]>
 
   /**
-   * Create version snapshot of current note state
-   * @param noteId - Note ID to version
-   * @param changeDescription - Optional description of changes
-   * @returns Promise resolving to created version
-   * @throws {Error} If note not found or versioning fails
-   *
-   * @versioning
-   * - Captures current title and content state
-   * - Creates immutable snapshot for history tracking
-   * - Used by auto-save and manual save operations
-   */
-  createNoteVersion: (noteId: string, changeDescription?: string) => Promise<NoteVersion>
-
-  /**
    * Fetch all versions for specified note
    * @param noteId - Note ID to get versions for
    * @returns Promise resolving to array of versions
@@ -386,7 +360,7 @@ interface NotesState {
    * - Updates selected note if currently active
    * - Creates new version entry for the restoration
    */
-  restoreNoteVersion: (versionId: string) => Promise<void>
+  restoreNoteVersion: (noteId: string, versionNumber: number) => Promise<void>
 
   /**
    * Delete specific note version
@@ -398,7 +372,7 @@ interface NotesState {
    * - Does not affect current note state
    * - Used for version history management
    */
-  deleteNoteVersion: (versionId: string) => Promise<void>
+  deleteNoteVersion: (noteId: string, versionId: string) => Promise<void>
 
   /**
    * Compare two versions of a note
@@ -490,8 +464,7 @@ interface NotesState {
    *
    * @bulk-operation
    * - Updates folder assignment for all specified notes
-   * - Optimistic local update for immediate UI feedback
-   * - Single API call for efficiency
+   * - One `POST /notes/:id/folder` per note
    */
   moveNotesToFolder: (noteIds: string[], folderId: string) => Promise<void>
 
@@ -634,6 +607,28 @@ interface NotesState {
   toggleLock: (noteId: string, isLocked: boolean) => Promise<void>
 }
 
+/**
+ * Map tag names (or IDs) to tag IDs using the loaded tags. With `createMissing`,
+ * unknown names are created first; otherwise they are skipped.
+ */
+async function resolveTagIds(
+  get: () => NotesState,
+  names: string[],
+  createMissing: boolean
+): Promise<string[]> {
+  const ids: string[] = []
+  for (const name of names) {
+    const existing = get().tags.find((tag) => tag.name === name || tag.id === name)
+    if (existing) {
+      ids.push(existing.id)
+    } else if (createMissing) {
+      const created = await get().createTag({ name })
+      ids.push(created.id)
+    }
+  }
+  return ids
+}
+
 export const useNotesStore = create<NotesState>((set, get) => ({
   notes: [],
   folders: [],
@@ -649,13 +644,21 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
     set({ isLoading: true })
     try {
-      const [notesData, foldersData, tagsData] = await Promise.all([
+      const [notesData, foldersData, tagsData, metadata] = await Promise.all([
         contentService.getNotes(),
         contentService.getFolders(),
         organizationService.getTags(),
+        // GET /notes omits folder and tag membership; POST /search returns it.
+        searchService.searchNotes({ limit: 1000 }).catch(() => null),
       ])
 
-      set({ notes: notesData, folders: foldersData, tags: tagsData })
+      const membership = new Map((metadata?.notes ?? []).map((meta) => [meta.id, meta]))
+      const notes = notesData.map((note) => {
+        const meta = membership.get(note.id)
+        return meta ? { ...note, folderId: meta.folder_id ?? null, tags: meta.tags ?? [] } : note
+      })
+
+      set({ notes, folders: foldersData, tags: tagsData })
     } catch (error) {
       console.error('Failed to load data:', error)
     } finally {
@@ -692,16 +695,27 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       shouldEncrypt = false
     }
 
-    const createdNote = await contentService.createNote({
+    const created = await contentService.createNote({
       title: titlePayload,
       content: contentPayload,
-      folderId,
-      tags: note.tags ?? [],
       pinned: note.pinned ?? false,
       encrypted: shouldEncrypt,
       encryptionVersion: shouldEncrypt ? ENCRYPTION_VERSION : undefined,
       userId: user.id,
     })
+
+    // Folder and tag membership are set through their own endpoints.
+    const tags = note.tags ?? []
+    if (folderId) {
+      await contentService.moveNoteToFolder(created.id, folderId)
+    }
+    if (tags.length > 0) {
+      const tagIds = await resolveTagIds(get, tags, true)
+      await Promise.all(
+        tagIds.map((tagId) => organizationService.assignTagToNote(created.id, tagId))
+      )
+    }
+    const createdNote: Note = { ...created, folderId, tags }
 
     set((state) => ({
       notes: [createdNote, ...state.notes.filter((existing) => existing.id !== createdNote.id)],
@@ -737,17 +751,47 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     const encryptionVersion =
       updates.encryptionVersion ?? currentNote.encryptionVersion ?? ENCRYPTION_VERSION
 
-    const payload: Partial<Note> = {
-      title: titlePayload ?? currentNote.title,
-      content: contentPayload ?? currentNote.content,
-      tags: updates.tags ?? currentNote.tags,
-      folderId: updates.folderId ?? currentNote.folderId,
-      pinned: updates.pinned ?? currentNote.pinned,
-      encrypted: true,
-      encryptionVersion,
+    let updatedNote: Note = { ...currentNote }
+
+    // PUT /notes/:id takes only the encrypted title/content; it also records a version.
+    if (titlePayload !== undefined || contentPayload !== undefined) {
+      const saved = await contentService.updateNote(id, {
+        title: titlePayload ?? currentNote.title,
+        content: contentPayload ?? currentNote.content,
+        encryptionVersion,
+      })
+      updatedNote = {
+        ...updatedNote,
+        title: saved.title,
+        content: saved.content,
+        updatedAt: saved.updatedAt || currentNote.updatedAt,
+        encryptionVersion: saved.encryptionVersion ?? encryptionVersion,
+      }
     }
 
-    const updatedNote = await contentService.updateNote(id, payload)
+    if (updates.pinned !== undefined && updates.pinned !== currentNote.pinned) {
+      await socialService.togglePin(id, updates.pinned)
+      updatedNote.pinned = updates.pinned
+    }
+
+    if (updates.folderId !== undefined && updates.folderId !== currentNote.folderId) {
+      await contentService.moveNoteToFolder(id, updates.folderId)
+      updatedNote.folderId = updates.folderId
+    }
+
+    if (updates.tags !== undefined) {
+      const added = updates.tags.filter((tag) => !currentNote.tags.includes(tag))
+      const removed = currentNote.tags.filter((tag) => !updates.tags?.includes(tag))
+      const [addIds, removeIds] = await Promise.all([
+        resolveTagIds(get, added, true),
+        resolveTagIds(get, removed, false),
+      ])
+      await Promise.all([
+        ...addIds.map((tagId) => organizationService.assignTagToNote(id, tagId)),
+        ...removeIds.map((tagId) => organizationService.removeTagFromNote(id, tagId)),
+      ])
+      updatedNote.tags = updates.tags
+    }
 
     // Avoid redundant state updates when nothing meaningfully changed
     const shallowEqual = (a?: string[] | null, b?: string[] | null) => {
@@ -835,18 +879,6 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       return newFolder
     } catch (error) {
       console.error('Failed to create folder:', error)
-      throw error
-    }
-  },
-
-  updateFolder: async (id: string, updates: Partial<Folder>) => {
-    try {
-      const updatedFolder = await contentService.updateFolder(id, updates)
-      set((state) => ({
-        folders: state.folders.map((folder) => (folder.id === id ? updatedFolder : folder)),
-      }))
-    } catch (error) {
-      console.error('Failed to update folder:', error)
       throw error
     }
   },
@@ -1014,26 +1046,6 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     }
   },
 
-  createNoteVersion: async (noteId: string, changeDescription?: string) => {
-    try {
-      const { notes } = get()
-      const note = notes.find((n) => n.id === noteId)
-      if (!note) throw new Error('Note not found')
-
-      const version = await contentService.createNoteVersion({
-        noteId,
-        title: note.title,
-        content: note.content,
-        changeDescription,
-      })
-
-      return version
-    } catch (error) {
-      console.error('Failed to create note version:', error)
-      throw error
-    }
-  },
-
   getNoteVersions: async (noteId: string) => {
     try {
       return await contentService.getNoteVersions(noteId)
@@ -1043,14 +1055,32 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     }
   },
 
-  restoreNoteVersion: async (versionId: string) => {
+  restoreNoteVersion: async (noteId: string, versionNumber: number) => {
     try {
-      const restoredNote = await contentService.restoreNoteVersion(versionId)
+      // The server answers { message }; reload the note to pick up the restored content.
+      await contentService.restoreNoteVersion(noteId, versionNumber)
+      const restored = await contentService.getNote(noteId)
 
       set((state) => ({
-        notes: state.notes.map((note) => (note.id === restoredNote.id ? restoredNote : note)),
+        notes: state.notes.map((note) =>
+          note.id === noteId
+            ? {
+                ...note,
+                title: restored.title,
+                content: restored.content,
+                updatedAt: restored.updatedAt,
+              }
+            : note
+        ),
         selectedNote:
-          state.selectedNote?.id === restoredNote.id ? restoredNote : state.selectedNote,
+          state.selectedNote?.id === noteId
+            ? {
+                ...state.selectedNote,
+                title: restored.title,
+                content: restored.content,
+                updatedAt: restored.updatedAt,
+              }
+            : state.selectedNote,
       }))
     } catch (error) {
       console.error('Failed to restore note version:', error)
@@ -1058,9 +1088,9 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     }
   },
 
-  deleteNoteVersion: async (versionId: string) => {
+  deleteNoteVersion: async (noteId: string, versionId: string) => {
     try {
-      await contentService.deleteNoteVersion(versionId)
+      await contentService.deleteNoteVersion(noteId, versionId)
     } catch (error) {
       console.error('Failed to delete note version:', error)
       throw error
@@ -1129,7 +1159,8 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
   moveNotesToFolder: async (noteIds: string[], folderId: string) => {
     try {
-      await contentService.moveNotesToFolder(noteIds, folderId)
+      // No bulk endpoint: move each note with POST /notes/:id/folder
+      await Promise.all(noteIds.map((id) => contentService.moveNoteToFolder(id, folderId || null)))
 
       set((state) => ({
         notes: state.notes.map((note) =>
@@ -1144,7 +1175,12 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
   addTagsToNotes: async (noteIds: string[], tagNames: string[]) => {
     try {
-      await contentService.addTagsToNotes(noteIds, tagNames)
+      const tagIds = await resolveTagIds(get, tagNames, true)
+      await Promise.all(
+        noteIds.flatMap((noteId) =>
+          tagIds.map((tagId) => organizationService.assignTagToNote(noteId, tagId))
+        )
+      )
 
       set((state) => ({
         notes: state.notes.map((note) =>
@@ -1161,7 +1197,12 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
   removeTagsFromNotes: async (noteIds: string[], tagNames: string[]) => {
     try {
-      await contentService.removeTagsFromNotes(noteIds, tagNames)
+      const tagIds = await resolveTagIds(get, tagNames, false)
+      await Promise.all(
+        noteIds.flatMap((noteId) =>
+          tagIds.map((tagId) => organizationService.removeTagFromNote(noteId, tagId))
+        )
+      )
 
       set((state) => ({
         notes: state.notes.map((note) =>

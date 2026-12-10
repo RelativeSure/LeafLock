@@ -12,7 +12,7 @@
 // @securityDefinitions.apikey BearerAuth
 // @in header
 // @name Authorization
-// @description Type "Bearer" followed by a space and Clerk session token.
+// @description Type "Bearer" followed by a space and the session token returned by /auth/login.
 //
 // main.go - Complete secure backend with automatic PostgreSQL setup
 package main
@@ -25,7 +25,6 @@ import (
 	"strings"
 	"time"
 
-	"leaflock/auth"
 	appconfig "leaflock/config"
 	appcrypto "leaflock/crypto"
 	appdb "leaflock/database"
@@ -113,24 +112,10 @@ func main() {
 	}()
 	log.Printf("⏱️  Redis client initialized in %v", time.Since(redisStart))
 
-	// Crypto service removed - zero-knowledge architecture
-	// MFA and session encryption derived from Clerk secret internally in auth.NewService
-	// Handler crypto for templates and other server-managed encrypted data
-	handlerKey := sha256.Sum256(append([]byte(config.ClerkSecretKey), []byte("-handler-encryption")...))
+	// Handler crypto for templates and other server-managed encrypted data.
+	// Must match the key derived in setupRoutes.
+	handlerKey := sha256.Sum256(append([]byte(config.AuthSecret), []byte("-handler-encryption")...))
 	handlerCrypto := appcrypto.NewCryptoService(handlerKey[:])
-
-	// Initialize Clerk if configured
-	if config.ClerkSecretKey != "" {
-		clerkStart := time.Now()
-		if err := auth.InitializeClerk(config.ClerkSecretKey); err != nil {
-			log.Printf("⚠️  Clerk initialization failed: %v", err)
-			log.Printf("⚠️  Clerk authentication not available")
-		} else {
-			log.Printf("⏱️  Clerk SDK initialized in %v", time.Since(clerkStart))
-		}
-	} else {
-		log.Println("⚠️  CLERK_SECRET_KEY not configured - Clerk authentication disabled")
-	}
 
 	// Initialize readiness state
 	readyState := appserver.NewReadyState(db, config, rdb)
@@ -160,8 +145,6 @@ func main() {
 	// Begin async initialization of non-critical components
 	initStart := time.Now()
 
-	// Initialize auth service (no default admin needed with Clerk)
-
 	// Initialize templates
 	templateStart := time.Now()
 	if err := services.SeedDefaultTemplates(db, handlerCrypto); err != nil {
@@ -170,8 +153,6 @@ func main() {
 	log.Printf("⏱️  Template seeding completed in %v", time.Since(templateStart))
 	readyState.MarkTemplatesReady()
 
-	// Admin access is now managed exclusively through Clerk
-	// No allowlist functionality needed
 	readyState.MarkAllowlistReady()
 
 	// Pre-warm Redis connection pool in background

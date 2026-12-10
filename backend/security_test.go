@@ -74,9 +74,8 @@ func (suite *SecurityTestSuite) SetupTest() {
 	})
 
 	suite.app.Get("/test-protected", func(c *fiber.Ctx) error {
-		// Test route now uses Clerk authentication - simplified for testing
-		// In real implementation, this would use Clerk's middleware
-		return c.JSON(fiber.Map{"message": "Protected endpoint accessible with Clerk auth"})
+		// Simplified route without session middleware; only the security headers are under test
+		return c.JSON(fiber.Map{"message": "Protected endpoint accessible"})
 	})
 }
 
@@ -177,7 +176,7 @@ func (suite *SecurityTestSuite) TestXSSPrevention() {
 	}
 }
 
-// Security Tests - Updated for Clerk Authentication
+// Security header tests
 func (suite *SecurityTestSuite) TestSecurityHeaders() {
 	suite.Run("SecurityHeaders", func() {
 		req := httptest.NewRequest("GET", "/test-protected", nil)

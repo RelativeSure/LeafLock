@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import React from 'react'
 import { AppSidebar } from '../app-sidebar'
 import { useNotesStore } from '@/stores/notesStore'
-import { useClerkAuthStore } from '@/stores/clerkAuthStore'
+import { useAuthStore } from '@/stores/authStore'
 
 const mockNavigate = vi.fn()
 const createNoteMock = vi.fn()
@@ -11,31 +11,21 @@ const createFolderMock = vi.fn()
 const selectFolderMock = vi.fn()
 const selectTagMock = vi.fn()
 const selectNoteMock = vi.fn()
-const mockClerkSignOut = vi.fn().mockResolvedValue(undefined)
+const mockLogout = vi.fn().mockResolvedValue(undefined)
 
 vi.mock('@/stores/notesStore', () => ({
   useNotesStore: vi.fn(),
 }))
 
-vi.mock('@/stores/clerkAuthStore', () => ({
-  useClerkAuthStore: vi.fn(),
+vi.mock('@/stores/authStore', () => ({
+  useAuthStore: vi.fn(),
 }))
 
-// Mock Clerk
-vi.mock('@clerk/clerk-react', async () => {
-  const actual = await vi.importActual('@clerk/clerk-react')
-  return {
-    ...actual,
-    useClerk: () => ({
-      signOut: mockClerkSignOut,
-      user: {
-        id: 'user_1',
-        fullName: 'Test User',
-        email: 'test@example.com',
-      },
-    }),
-  }
-})
+vi.mock('@/services/api/authService', () => ({
+  authService: {
+    logout: () => mockLogout(),
+  },
+}))
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to, ...props }: any) => (
@@ -270,7 +260,7 @@ describe('AppSidebar', () => {
       isLoading: false,
     } as any)
 
-    vi.mocked(useClerkAuthStore).mockReturnValue({
+    vi.mocked(useAuthStore).mockReturnValue({
       user: mockUser,
       logout: vi.fn(),
       isAuthenticated: true,
@@ -337,7 +327,7 @@ describe('AppSidebar', () => {
     })
 
     it('should show Admin Console for admin users', () => {
-      vi.mocked(useClerkAuthStore).mockReturnValue({
+      vi.mocked(useAuthStore).mockReturnValue({
         user: mockAdminUser,
         logout: vi.fn(),
         isAuthenticated: true,
@@ -584,13 +574,13 @@ describe('AppSidebar', () => {
       expect(screen.getByText('Log out')).toBeInTheDocument()
     })
 
-    it('should call clerk signOut and navigate on logout click', async () => {
+    it('should log out and navigate to login on logout click', async () => {
       render(<AppSidebar />)
       const logoutButton = screen.getByText('Log out').closest('button')
       fireEvent.click(logoutButton!)
 
       await waitFor(() => {
-        expect(mockClerkSignOut).toHaveBeenCalled()
+        expect(mockLogout).toHaveBeenCalled()
       })
       expect(mockNavigate).toHaveBeenCalledWith({ to: '/login' })
     })
