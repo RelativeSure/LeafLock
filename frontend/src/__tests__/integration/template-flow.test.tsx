@@ -27,11 +27,15 @@ vi.mock('@/services/api', () => ({
   },
 }))
 
-vi.mock('@/lib/encryption-utils', () => ({
-  ENCRYPTION_VERSION: 'v1',
-  encryptTextWithStoredKey: vi.fn().mockResolvedValue('encrypted'),
-  getStoredKey: vi.fn().mockReturnValue(null),
-}))
+vi.mock('@/lib/encryption-utils', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/encryption-utils')>()
+  return {
+    ENCRYPTION_VERSION: 'v1',
+    EncryptionLockedError: actual.EncryptionLockedError,
+    encryptTextWithStoredKey: vi.fn().mockResolvedValue('encrypted'),
+    getStoredKey: vi.fn().mockReturnValue('mock-key'),
+  }
+})
 
 // Import mocked services after mocks are declared
 import { contentService, organizationService } from '@/services/api'

@@ -57,6 +57,8 @@ import { useAuthStore } from '@/stores/authStore'
 import { authService } from '@/services/api/authService'
 import { useNotesStore } from '@/stores/notesStore'
 import { TemplatesDialog } from '../dashboard/templates-dialog'
+import { EncryptionUnlockDialog } from '../dashboard/encryption-unlock-dialog'
+import { EncryptionLockedError } from '@/lib/encryption-utils'
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const navigate = useNavigate()
@@ -73,6 +75,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     isLoading,
   } = useNotesStore()
   const [isCreateFolderOpen, setIsCreateFolderOpen] = React.useState(false)
+  // Opened when a note can't be created because encryption is locked
+  const [isUnlockOpen, setIsUnlockOpen] = React.useState(false)
   const [newFolderName, setNewFolderName] = React.useState('')
   const [newFolderColor, setNewFolderColor] = React.useState('#3b82f6')
   const [isTemplatesDialogOpen, setIsTemplatesDialogOpen] = React.useState(false)
@@ -98,6 +102,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         navigate({ to: '/' })
       }
     } catch (error) {
+      if (error instanceof EncryptionLockedError) {
+        // Never save plaintext: ask for the password, then retry
+        setIsUnlockOpen(true)
+        return
+      }
       console.error('Failed to create note:', error)
     }
   }
@@ -397,6 +406,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
       {/* Templates Dialog for Quick Actions */}
       <TemplatesDialog open={isTemplatesDialogOpen} onOpenChange={setIsTemplatesDialogOpen} />
+      <EncryptionUnlockDialog
+        open={isUnlockOpen}
+        onOpenChange={setIsUnlockOpen}
+        onUnlock={() => {
+          setIsUnlockOpen(false)
+          void handleCreateNote()
+        }}
+      />
     </>
   )
 }

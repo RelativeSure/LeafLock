@@ -39,12 +39,17 @@ vi.mock('@/services/api/searchService', () => ({
   },
 }))
 
-vi.mock('@/lib/encryption-utils', () => ({
-  ENCRYPTION_VERSION: 'v1',
-  encryptTextWithStoredKey: vi.fn(),
-  decryptText: vi.fn(),
-  getStoredKey: vi.fn().mockReturnValue(null),
-}))
+vi.mock('@/lib/encryption-utils', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/encryption-utils')>()
+  return {
+    ENCRYPTION_VERSION: 'v1',
+    EncryptionLockedError: actual.EncryptionLockedError,
+    encryptTextWithStoredKey: vi.fn(),
+    decryptText: vi.fn(),
+    // A logged-in user has a key; tests that need the locked state override this
+    getStoredKey: vi.fn().mockReturnValue('mock-key'),
+  }
+})
 
 describe('Integration: Complete Note Lifecycle', () => {
   const mockUser = {
@@ -387,37 +392,28 @@ describe('Integration: Complete Note Lifecycle', () => {
       expect(useNotesStore.getState().notes).toHaveLength(0)
     })
 
+    // Regression (#806): an encryption failure used to fall back to saving the
+    // note in plaintext. It must reject and send nothing to the server.
     it('should handle encryption failure during save', async () => {
       vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockRejectedValue(
         new Error('Encryption failed')
       )
 
-      // When encryption fails, the note should still be created but stored as plaintext
-      const createdNote: Note = {
-        id: 'note-1',
-        title: 'Test',
-        content: 'Content',
-        userId: '123',
-        encrypted: false, // Should be false when encryption fails
-        encryptionVersion: undefined,
-        folderId: null,
-        tags: [],
-        pinned: false,
-        isTrashed: false,
-        sharedWith: [],
-        isTemplate: false,
-        createdAt: '2024-01-01',
-        updatedAt: '2024-01-01',
-      }
+      await expect(
+        useNotesStore.getState().createNote({ title: 'Test', content: 'Content' })
+      ).rejects.toThrow('Encryption failed')
 
-      vi.mocked(contentService.createNote).mockResolvedValue(createdNote)
+      expect(contentService.createNote).not.toHaveBeenCalled()
+      expect(useNotesStore.getState().notes).toHaveLength(0)
+    })
 
-      const note = await useNotesStore.getState().createNote({ title: 'Test', content: 'Content' })
+    it('should refuse to create a note while encryption is locked', async () => {
+      vi.mocked(encryptionUtils.getStoredKey).mockReturnValueOnce(null)
 
-      // Note should be created successfully even with encryption failure
-      expect(note.id).toBe('note-1')
-      expect(note.encrypted).toBe(false)
-      expect(useNotesStore.getState().notes).toHaveLength(1)
+      await expect(
+        useNotesStore.getState().createNote({ title: 'Test', content: 'Content' })
+      ).rejects.toBeInstanceOf(encryptionUtils.EncryptionLockedError)
+      expect(contentService.createNote).not.toHaveBeenCalled()
     })
 
     it('should handle update failure and rollback', async () => {
