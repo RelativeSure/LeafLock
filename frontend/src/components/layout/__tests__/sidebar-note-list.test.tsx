@@ -13,6 +13,11 @@ vi.mock('@/stores/notesStore', () => ({
   useNotesStore: vi.fn(),
 }))
 
+const moveToTrashWithUndoMock = vi.fn()
+vi.mock('@/stores/trashWithUndo', () => ({
+  moveToTrashWithUndo: (id: string) => moveToTrashWithUndoMock(id),
+}))
+
 vi.mock('@/hooks/use-decrypted-notes', () => ({
   useDecryptedNotes: vi.fn(),
 }))
@@ -460,32 +465,14 @@ describe('SidebarNoteList', () => {
       })
     })
 
-    it('should call moveToTrash when clicking Delete', async () => {
-      render(<SidebarNoteList />)
-      const deleteButtons = screen.getAllByText('Delete')
-      fireEvent.click(deleteButtons[0])
-
-      await waitFor(() => {
-        expect(moveToTrashMock).toHaveBeenCalled()
-      })
-    })
-
-    it('should clear selection when deleting selected note', async () => {
-      vi.mocked(useNotesStore).mockReturnValue({
-        notes: mockNotes,
-        selectedNote: { id: 'note-2' },
-        selectedFolder: null,
-        selectNote: selectNoteMock,
-        updateNote: updateNoteMock,
-        moveToTrash: moveToTrashMock,
-      } as any)
-
+    it('moves the note to trash with undo when clicking Delete', async () => {
+      moveToTrashWithUndoMock.mockResolvedValue(undefined)
       render(<SidebarNoteList />)
       const deleteButtons = screen.getAllByText('Delete')
       fireEvent.click(deleteButtons[1])
 
       await waitFor(() => {
-        expect(selectNoteMock).toHaveBeenCalledWith(null)
+        expect(moveToTrashWithUndoMock).toHaveBeenCalledWith(expect.any(String))
       })
     })
   })
@@ -504,7 +491,7 @@ describe('SidebarNoteList', () => {
     })
 
     it('should handle delete error', async () => {
-      moveToTrashMock.mockRejectedValue(new Error('Failed to delete'))
+      moveToTrashWithUndoMock.mockRejectedValue(new Error('Failed to delete'))
 
       render(<SidebarNoteList />)
       const deleteButtons = screen.getAllByText('Delete')

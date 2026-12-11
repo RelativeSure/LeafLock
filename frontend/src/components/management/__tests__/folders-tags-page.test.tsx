@@ -63,6 +63,22 @@ vi.mock('@/components/ui/dialog', () => ({
   },
 }))
 
+vi.mock('@/components/ui/alert-dialog', () => ({
+  AlertDialog: ({ children, open }: any) =>
+    open ? <div role="alertdialog">{children}</div> : null,
+  AlertDialogContent: ({ children }: any) => <div>{children}</div>,
+  AlertDialogHeader: ({ children }: any) => <div>{children}</div>,
+  AlertDialogTitle: ({ children }: any) => <h2>{children}</h2>,
+  AlertDialogDescription: ({ children }: any) => <p>{children}</p>,
+  AlertDialogFooter: ({ children }: any) => <div>{children}</div>,
+  AlertDialogCancel: ({ children }: any) => <button>{children}</button>,
+  AlertDialogAction: ({ children, onClick }: any) => (
+    <button data-testid="confirm-delete" onClick={onClick}>
+      {children}
+    </button>
+  ),
+}))
+
 vi.mock('@/components/ui/dropdown-menu', () => ({
   DropdownMenu: ({ children }: any) => <div>{children}</div>,
   DropdownMenuTrigger: ({ children, asChild }: any) => {
@@ -827,9 +843,11 @@ describe('FoldersTagsPage', () => {
 
     render(<FoldersTagsPage />)
 
-    const deleteButton = screen.getByText('Delete')
-    fireEvent.click(deleteButton)
+    fireEvent.click(screen.getByText('Delete'))
+    expect(deleteFolderMock).not.toHaveBeenCalled()
+    expect(screen.getByText('Delete folder "Work"?')).toBeInTheDocument()
 
+    fireEvent.click(screen.getByTestId('confirm-delete'))
     expect(deleteFolderMock).toHaveBeenCalledWith('folder-1')
   })
 
@@ -857,9 +875,11 @@ describe('FoldersTagsPage', () => {
 
     render(<FoldersTagsPage />)
 
-    const deleteButton = screen.getByText('Delete')
-    fireEvent.click(deleteButton)
+    fireEvent.click(screen.getByText('Delete'))
+    expect(deleteTagMock).not.toHaveBeenCalled()
+    expect(screen.getByText('Delete tag "important"?')).toBeInTheDocument()
 
+    fireEvent.click(screen.getByTestId('confirm-delete'))
     expect(deleteTagMock).toHaveBeenCalledWith('tag-1')
   })
 })

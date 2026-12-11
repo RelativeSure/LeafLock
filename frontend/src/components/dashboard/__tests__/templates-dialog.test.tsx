@@ -56,6 +56,22 @@ vi.mock('@/components/ui/badge', () => ({
   Badge: ({ children }: any) => <span>{children}</span>,
 }))
 
+vi.mock('@/components/ui/alert-dialog', () => ({
+  AlertDialog: ({ children, open }: any) =>
+    open ? <div role="alertdialog">{children}</div> : null,
+  AlertDialogContent: ({ children }: any) => <div>{children}</div>,
+  AlertDialogHeader: ({ children }: any) => <div>{children}</div>,
+  AlertDialogTitle: ({ children }: any) => <h2>{children}</h2>,
+  AlertDialogDescription: ({ children }: any) => <p>{children}</p>,
+  AlertDialogFooter: ({ children }: any) => <div>{children}</div>,
+  AlertDialogCancel: ({ children }: any) => <button>{children}</button>,
+  AlertDialogAction: ({ children, onClick }: any) => (
+    <button data-testid="confirm-delete" onClick={onClick}>
+      {children}
+    </button>
+  ),
+}))
+
 vi.mock('@/components/ui/dropdown-menu', () => ({
   DropdownMenu: ({ children }: any) => <div>{children}</div>,
   DropdownMenuTrigger: ({ children }: any) => <div>{children}</div>,
@@ -466,9 +482,11 @@ describe('TemplatesDialog', () => {
 
     render(<TemplatesDialog open onOpenChange={vi.fn()} />)
 
-    const deleteButton = screen.getByRole('menuitem', { name: /delete/i })
-    fireEvent.click(deleteButton)
+    fireEvent.click(screen.getByRole('menuitem', { name: /delete/i }))
+    expect(deleteTemplateMock).not.toHaveBeenCalled()
+    expect(screen.getByText('Delete template "Delete Me"?')).toBeInTheDocument()
 
+    fireEvent.click(screen.getByTestId('confirm-delete'))
     await waitFor(() => {
       expect(deleteTemplateMock).toHaveBeenCalledWith('tpl-delete')
     })
@@ -610,8 +628,8 @@ describe('TemplatesDialog', () => {
 
     render(<TemplatesDialog open onOpenChange={vi.fn()} />)
 
-    const deleteButton = screen.getByRole('menuitem', { name: /delete/i })
-    fireEvent.click(deleteButton)
+    fireEvent.click(screen.getByRole('menuitem', { name: /delete/i }))
+    fireEvent.click(screen.getByTestId('confirm-delete'))
 
     await waitFor(() => {
       expect(consoleErrorSpy).toHaveBeenCalledWith('Failed to delete template:', expect.any(Error))

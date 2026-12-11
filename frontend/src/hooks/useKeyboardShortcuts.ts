@@ -4,6 +4,7 @@ import { useNotesStore } from '@/stores/notesStore'
 import { toast } from 'sonner'
 import { EncryptionLockedError } from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
+import { moveToTrashWithUndo } from '@/stores/trashWithUndo'
 
 interface KeyboardShortcutsOptions {
   onSearch?: () => void
@@ -13,7 +14,7 @@ interface KeyboardShortcutsOptions {
 
 export function useKeyboardShortcuts(options: KeyboardShortcutsOptions = {}) {
   const navigate = useNavigate()
-  const { createNote, deleteNote, selectedNote, togglePin } = useNotesStore()
+  const { createNote, selectedNote, togglePin } = useNotesStore()
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -90,8 +91,7 @@ export function useKeyboardShortcuts(options: KeyboardShortcutsOptions = {}) {
       }
 
       try {
-        await deleteNote(selectedNote.id)
-        toast.success('Note moved to trash')
+        await moveToTrashWithUndo(selectedNote.id)
       } catch (error) {
         toast.error('Failed to delete note')
         logger.error(error)
@@ -116,13 +116,5 @@ export function useKeyboardShortcuts(options: KeyboardShortcutsOptions = {}) {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [
-    createNote,
-    deleteNote,
-    selectedNote,
-    togglePin,
-    navigate,
-    options.onSearch,
-    options.onToggleEncryption,
-  ])
+  }, [createNote, selectedNote, togglePin, navigate, options.onSearch, options.onToggleEncryption])
 }

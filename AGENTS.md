@@ -77,6 +77,7 @@ Health: `GET /api/v1/health/live` (process up) and `/api/v1/health/ready` (templ
 **Frontend**
 - All API calls go through the single Bearer-aware client in `services/api/apiClient.ts`; don't add a second fetch wrapper. A 401 clears the session and redirects to `/login`.
 - `libsodium-wrappers-sumo` and `libsodium-sumo` stay pinned to 0.7.15 (dependency plus `pnpm.overrides`): 0.7.16 ships without `libsodium-sumo.mjs` and breaks the build. Moving to 0.8 is a separate change to the encryption code.
+- Feedback goes through `toast` from `sonner`; the single `<Toaster />` is mounted in the root layout (`router.tsx`). Moving a note to the trash goes through `moveToTrashWithUndo()` (`stores/trashWithUndo.ts`); anything permanent (empty trash, delete a folder, tag or template) asks first with an `AlertDialog`.
 - Keep all `@tiptap/*` packages on one version. Since 3.30, a destroyed editor has a null schema, so guard `editor.isDestroyed` before calling `getHTML()`.
 - `logger.debug`/`info` print only in dev builds; `warn`/`error` always print. Never log note content, keys, salts, tokens or user details. Show user-facing failures with a toast.
 - Check `backend/routes.go` and the handler's request/response structs before calling an endpoint. Several list endpoints wrap results (`{notes}`, `{versions}`, `{collaborators}`).
@@ -118,4 +119,4 @@ Run checks for what you touched, and report real output:
 
 ## Known gaps
 
-Open issues worth knowing before you build on these areas: #810 (no MFA setup UI), #813-#816 (UI, accessibility and cleanup), #823-#826 (test coverage gaps).
+Open issues worth knowing before you build on these areas: #810 (no MFA setup UI), #814-#816 (UI, accessibility and cleanup), #823-#826 (test coverage gaps).

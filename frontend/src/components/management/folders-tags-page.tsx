@@ -22,11 +22,20 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import {
   FolderPlus,
   Plus,
   Folder,
   Tag,
-  Edit2,
   Trash2,
   MoreHorizontal,
   FolderOpen,
@@ -47,6 +56,13 @@ export function FoldersTagsPage() {
   const [isCreateTagOpen, setIsCreateTagOpen] = useState(false)
   const [newTagName, setNewTagName] = useState('')
   const [newTagColor, setNewTagColor] = useState('#3b82f6')
+
+  // Folder or tag waiting for delete confirmation
+  const [pendingDelete, setPendingDelete] = useState<{
+    kind: 'folder' | 'tag'
+    id: string
+    name: string
+  } | null>(null)
 
   const activeNotes = (notes || []).filter((note) => !note.isTrashed)
 
@@ -207,17 +223,15 @@ export function FoldersTagsPage() {
                     </div>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="sm">
+                        <Button variant="ghost" size="sm" aria-label="More actions">
                           <MoreHorizontal className="h-4 w-4" />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuItem>
-                          <Edit2 className="h-4 w-4 mr-2" />
-                          Edit
-                        </DropdownMenuItem>
                         <DropdownMenuItem
-                          onClick={() => handleDeleteFolder(folder.id, folder.name)}
+                          onClick={() =>
+                            setPendingDelete({ kind: 'folder', id: folder.id, name: folder.name })
+                          }
                           className="text-destructive"
                         >
                           <Trash2 className="h-4 w-4 mr-2" />
@@ -325,17 +339,15 @@ export function FoldersTagsPage() {
                     </div>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="sm">
+                        <Button variant="ghost" size="sm" aria-label="More actions">
                           <MoreHorizontal className="h-4 w-4" />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuItem>
-                          <Edit2 className="h-4 w-4 mr-2" />
-                          Edit
-                        </DropdownMenuItem>
                         <DropdownMenuItem
-                          onClick={() => handleDeleteTag(tag.id, tag.name)}
+                          onClick={() =>
+                            setPendingDelete({ kind: 'tag', id: tag.id, name: tag.name })
+                          }
                           className="text-destructive"
                         >
                           <Trash2 className="h-4 w-4 mr-2" />
@@ -358,6 +370,40 @@ export function FoldersTagsPage() {
           </CardContent>
         </Card>
       </div>
+
+      <AlertDialog
+        open={pendingDelete !== null}
+        onOpenChange={(open) => !open && setPendingDelete(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Delete {pendingDelete?.kind} "{pendingDelete?.name}"?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingDelete?.kind === 'folder'
+                ? 'Notes in this folder are kept and move to its parent folder. This cannot be undone.'
+                : 'Notes keep their content but lose this tag. This cannot be undone.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              onClick={() => {
+                if (!pendingDelete) return
+                if (pendingDelete.kind === 'folder') {
+                  void handleDeleteFolder(pendingDelete.id, pendingDelete.name)
+                } else {
+                  void handleDeleteTag(pendingDelete.id, pendingDelete.name)
+                }
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

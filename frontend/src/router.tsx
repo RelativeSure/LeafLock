@@ -29,7 +29,8 @@ import {
   useSearch,
 } from '@tanstack/react-router'
 
-import { ThemeProvider } from './context/ThemeContext'
+import { ThemeProvider, useTheme } from './context/ThemeContext'
+import { Toaster } from './components/ui/sonner'
 import { EncryptionProvider } from './lib/encryption-context'
 import { hasValidSession } from './stores/authStore'
 import { LoginForm } from './components/auth/login-form'
@@ -45,12 +46,18 @@ import { FoldersTagsPage } from './components/management/folders-tags-page'
 import { AccountPage } from './components/account/account-page'
 import { InteractiveGridPattern } from './components/ui/interactive-grid-pattern'
 
+const ThemedToaster: React.FC = () => {
+  const { resolvedTheme } = useTheme()
+  return <Toaster theme={resolvedTheme} position="bottom-right" closeButton />
+}
+
 const RootLayout: React.FC = () => (
   <ThemeProvider>
     <EncryptionProvider>
       <div className="min-h-screen transition-all duration-300 ease-in-out">
         <Outlet />
       </div>
+      <ThemedToaster />
     </EncryptionProvider>
   </ThemeProvider>
 )

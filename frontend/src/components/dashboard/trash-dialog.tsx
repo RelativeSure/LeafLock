@@ -34,21 +34,25 @@ interface DecryptedNote {
   trashedAt?: string
 }
 
-export function TrashDialog() {
+interface TrashDialogProps {
+  /** Control the dialog from outside; without these it renders its own trigger button. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+}
+
+export function TrashDialog({ open, onOpenChange }: TrashDialogProps = {}) {
+  const controlled = open !== undefined
   const { getTrashedNotes, restoreFromTrash, deleteNote, emptyTrash } = useNotesStore()
   const { decryptText, isUnlocked } = useEncryption()
   const { toast } = useToast()
   const [trashedNotes, setTrashedNotes] = useState<DecryptedNote[]>([])
   const [_isLoading, setIsLoading] = useState(false)
 
+  // Load on mount (for the trigger's count), on opening, and when the lock state changes
   useEffect(() => {
+    if (controlled && !open) return
     loadTrashedNotes()
-  }, [])
-
-  // Reload when encryption state changes
-  useEffect(() => {
-    loadTrashedNotes()
-  }, [isUnlocked])
+  }, [isUnlocked, open])
 
   const loadTrashedNotes = async () => {
     try {
@@ -149,13 +153,15 @@ export function TrashDialog() {
   }
 
   return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="outline" className="gap-2 bg-transparent">
-          <Trash2 className="h-4 w-4" />
-          Trash ({trashedNotes.length})
-        </Button>
-      </DialogTrigger>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {!controlled && (
+        <DialogTrigger asChild>
+          <Button variant="outline" className="gap-2 bg-transparent">
+            <Trash2 className="h-4 w-4" />
+            Trash ({trashedNotes.length})
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent className="max-w-2xl mx-auto">
         <DialogHeader>
           <DialogTitle>Trash</DialogTitle>
@@ -203,7 +209,12 @@ export function TrashDialog() {
                         </Button>
                         <AlertDialog>
                           <AlertDialogTrigger asChild>
-                            <Button variant="ghost" size="sm" className="text-destructive">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-destructive"
+                              aria-label={`Delete "${note.title}" permanently`}
+                            >
                               <X className="h-3 w-3" />
                             </Button>
                           </AlertDialogTrigger>

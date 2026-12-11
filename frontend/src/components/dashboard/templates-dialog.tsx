@@ -20,6 +20,17 @@ import {
 import type { Template } from '@/types'
 import { EncryptionLockedError } from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
+import { toast } from 'sonner'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 
 interface TemplatesDialogProps {
   open: boolean
@@ -97,11 +108,15 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
     }
   }
 
-  const handleDeleteTemplate = async (templateId: string) => {
+  const [pendingDelete, setPendingDelete] = useState<Template | null>(null)
+
+  const handleDeleteTemplate = async (template: Template) => {
     try {
-      await deleteTemplate(templateId)
+      await deleteTemplate(template.id)
+      toast.success(`Template "${template.name}" deleted`)
     } catch (error) {
       logger.error('Failed to delete template:', error)
+      toast.error('Failed to delete template')
     }
   }
 
@@ -175,7 +190,7 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
                   )}
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  onClick={() => handleDeleteTemplate(template.id)}
+                  onClick={() => setPendingDelete(template)}
                   className="text-danger"
                 >
                   <Trash2 className="h-4 w-4 mr-2" />
@@ -320,6 +335,29 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
           </TabsContent>
         </Tabs>
       </DialogContent>
+
+      <AlertDialog
+        open={pendingDelete !== null}
+        onOpenChange={(open) => !open && setPendingDelete(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete template "{pendingDelete?.name}"?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Notes created from it are not affected. This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              onClick={() => pendingDelete && void handleDeleteTemplate(pendingDelete)}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   )
 }
