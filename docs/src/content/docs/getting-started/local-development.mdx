@@ -83,11 +83,11 @@ pnpm run lint               # ESLint
 pnpm run type-check         # TypeScript check`} language="bash" />
 
 **Implementation**:
-- React 18 + TypeScript (100% `.tsx`, enforced by `scripts/check-no-jsx.sh`)
-- Vite 5 for build tooling
-- Zustand for state management
-- shadcn/ui components
-- Quill 2.0 + Lexical for rich text editing
+- React 19 + TypeScript (100% `.tsx`, enforced by `scripts/check-no-jsx.sh`)
+- Vite 7 for build tooling
+- Zustand 5 for state management
+- shadcn/ui components on Tailwind 4
+- TipTap 3 for rich text editing (`src/components/dashboard/rich-text-editor.tsx`)
 
 **⚠️ CRITICAL**: Never create `.jsx` files. All React files must use `.tsx` extension.
 

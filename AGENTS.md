@@ -6,7 +6,7 @@ Guide for coding agents (and humans) working on LeafLock, an end-to-end encrypte
 
 | Area | What |
 | --- | --- |
-| Backend | Go 1.24, Fiber v2, pgx (PostgreSQL 18), go-redis (Redis 8) |
+| Backend | Go 1.25, Fiber v2, pgx (PostgreSQL 18), go-redis (Redis 8) |
 | Frontend | React 19, TypeScript 5.9, Vite 7, TanStack Router, Zustand 5, TipTap 3 editor, shadcn/ui on Tailwind 4 |
 | Tooling | Node 26, pnpm 10.24.0 (`packageManager` in `frontend/package.json`), Vitest 4 |
 | Deploy | Docker Compose (`docker-compose.yml`), Helm (`helm/leaflock`); the frontend image serves with Caddy and proxies `/api/*` |
@@ -75,6 +75,8 @@ Health: `GET /api/v1/health/live` (process up) and `/api/v1/health/ready` (templ
 
 **Frontend**
 - All API calls go through the single Bearer-aware client in `services/api/apiClient.ts`; don't add a second fetch wrapper. A 401 clears the session and redirects to `/login`.
+- `libsodium-wrappers-sumo` and `libsodium-sumo` stay pinned to 0.7.15 (dependency plus `pnpm.overrides`): 0.7.16 ships without `libsodium-sumo.mjs` and breaks the build. Moving to 0.8 is a separate change to the encryption code.
+- Keep all `@tiptap/*` packages on one version. Since 3.30, a destroyed editor has a null schema, so guard `editor.isDestroyed` before calling `getHTML()`.
 - Check `backend/routes.go` and the handler's request/response structs before calling an endpoint. Several list endpoints wrap results (`{notes}`, `{versions}`, `{collaborators}`).
 
 ## Hard rules (enforced)
@@ -114,4 +116,4 @@ Run checks for what you touched, and report real output:
 
 ## Known gaps
 
-Open issues worth knowing before you build on these areas: #807-#809 (editor bugs), #810 (no MFA setup UI), #811 (unpinned Helm subchart images), #813-#816 (UI, accessibility and cleanup), #817-#821 (CI and linting), #823-#826 (test coverage gaps).
+Open issues worth knowing before you build on these areas: #810 (no MFA setup UI), #811 (unpinned Helm subchart images), #813-#816 (UI, accessibility and cleanup), #819 and #820 (Lighthouse CI, lint rules), #823-#826 (test coverage gaps), #830 (unlock prompt on other note-creation paths).
