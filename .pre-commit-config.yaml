@@ -111,14 +111,14 @@ repos:
 
       - id: pnpm-test
         name: pnpm-test
-        entry: bash -c 'cd frontend && pnpm test -- --run || true'
+        entry: bash -c 'cd frontend && pnpm test'
         language: system
         files: \.(js|jsx|ts|tsx)$
         pass_filenames: false
 
       - id: check-package-json
         name: check-package-json
-        entry: bash -c 'cd frontend && pnpm audit --audit-level=high || true'
+        entry: bash -c 'cd frontend && pnpm audit --audit-level=high'
         language: system
         files: package\.json$
         pass_filenames: false
@@ -128,7 +128,7 @@ repos:
     hooks:
       - id: dockerfile-lint
         name: dockerfile-lint
-        entry: bash -c 'if command -v hadolint >/dev/null; then hadolint backend/Dockerfile frontend/Dockerfile || true; else echo "hadolint not found, skipping Dockerfile lint"; fi'
+        entry: bash -c 'if command -v hadolint >/dev/null; then hadolint --failure-threshold warning --ignore DL3006 --ignore DL3018 --ignore DL3008 backend/Dockerfile frontend/Dockerfile; else echo "hadolint not found, skipping Dockerfile lint"; fi'
         language: system
         files: Dockerfile$
         pass_filenames: false
