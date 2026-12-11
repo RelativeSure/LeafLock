@@ -63,10 +63,12 @@ import {
   type Folder,
   type Tag,
   type NoteVersion,
+  type NoteLink,
 } from '@/services/api'
 import { searchService } from '@/services/api/searchService'
 import { ENCRYPTION_VERSION, encryptTextWithStoredKey } from '@/lib/encryption-utils'
 import { ensureUnlocked } from '@/stores/unlockStore'
+import { logger } from '@/lib/logger'
 
 interface NotesState {
   /**
@@ -566,7 +568,11 @@ interface NotesState {
    * - Supports backlink discovery
    * - Used for knowledge graph navigation
    */
-  createNoteLink: (sourceNoteId: string, targetNoteId: string, linkText?: string) => Promise<any>
+  createNoteLink: (
+    sourceNoteId: string,
+    targetNoteId: string,
+    linkText?: string
+  ) => Promise<NoteLink>
 
   /**
    * Fetch all outbound links from specified note
@@ -578,7 +584,7 @@ interface NotesState {
    * - Used for "related notes" displays
    * - Supports bidirectional relationship discovery
    */
-  getNoteLinks: (noteId: string) => Promise<any[]>
+  getNoteLinks: (noteId: string) => Promise<NoteLink[]>
 
   /**
    * Fetch all inbound links to specified note
@@ -590,7 +596,7 @@ interface NotesState {
    * - Used for "what links here" functionality
    * - Supports knowledge graph exploration
    */
-  getNoteBacklinks: (noteId: string) => Promise<any[]>
+  getNoteBacklinks: (noteId: string) => Promise<NoteLink[]>
 
   /**
    * Delete specific note link
@@ -701,7 +707,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
       set({ notes, folders: foldersData, tags: tagsData })
     } catch (error) {
-      console.error('Failed to load data:', error)
+      logger.error('Failed to load data:', error)
     } finally {
       set({ isLoading: false })
     }
@@ -926,7 +932,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         selectedNote: state.selectedNote?.id === id ? null : state.selectedNote,
       }))
     } catch (error) {
-      console.error('Failed to delete note:', error)
+      logger.error('Failed to delete note:', error)
       throw error
     }
   },
@@ -967,7 +973,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       set((state) => ({ folders: [...state.folders, newFolder] }))
       return newFolder
     } catch (error) {
-      console.error('Failed to create folder:', error)
+      logger.error('Failed to create folder:', error)
       throw error
     }
   },
@@ -985,7 +991,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         selectedFolder: state.selectedFolder === id ? null : state.selectedFolder,
       }))
     } catch (error) {
-      console.error('Failed to delete folder:', error)
+      logger.error('Failed to delete folder:', error)
       throw error
     }
   },
@@ -1000,7 +1006,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       set({ folders: folderTree })
       return folderTree
     } catch (error) {
-      console.error('Failed to fetch folder tree:', error)
+      logger.error('Failed to fetch folder tree:', error)
       throw error
     }
   },
@@ -1013,14 +1019,13 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       const folderTree = await contentService.getFolderTree()
       set({ folders: folderTree })
     } catch (error) {
-      console.error('Failed to move folder:', error)
+      logger.error('Failed to move folder:', error)
       throw error
     }
   },
 
-  selectTag: (tagName: string | null) => {
-    // For now, just log the selected tag - filtering logic can be added later
-    console.log('Selected tag:', tagName)
+  selectTag: (_tagName: string | null) => {
+    // Tag filtering isn't implemented yet.
   },
 
   createTag: async (tag: Partial<Tag>) => {
@@ -1038,7 +1043,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       set((state) => ({ tags: [...state.tags, newTag] }))
       return newTag
     } catch (error) {
-      console.error('Failed to create tag:', error)
+      logger.error('Failed to create tag:', error)
       throw error
     }
   },
@@ -1060,7 +1065,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         }))
       }
     } catch (error) {
-      console.error('Failed to delete tag:', error)
+      logger.error('Failed to delete tag:', error)
       throw error
     }
   },
@@ -1087,7 +1092,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         selectedNote: state.selectedNote?.id === id ? null : state.selectedNote,
       }))
     } catch (error) {
-      console.error('Failed to move note to trash:', error)
+      logger.error('Failed to move note to trash:', error)
       throw error
     }
   },
@@ -1108,7 +1113,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         ),
       }))
     } catch (error) {
-      console.error('Failed to restore note:', error)
+      logger.error('Failed to restore note:', error)
       throw error
     }
   },
@@ -1121,7 +1126,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
       set((state) => ({ notes: state.notes.filter((note) => !note.isTrashed) }))
     } catch (error) {
-      console.error('Failed to empty trash:', error)
+      logger.error('Failed to empty trash:', error)
       throw error
     }
   },
@@ -1130,7 +1135,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     try {
       return await contentService.getTrash()
     } catch (error) {
-      console.error('Failed to get trashed notes:', error)
+      logger.error('Failed to get trashed notes:', error)
       return []
     }
   },
@@ -1139,7 +1144,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     try {
       return await contentService.getNoteVersions(noteId)
     } catch (error) {
-      console.error('Failed to get note versions:', error)
+      logger.error('Failed to get note versions:', error)
       return []
     }
   },
@@ -1172,7 +1177,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
             : state.selectedNote,
       }))
     } catch (error) {
-      console.error('Failed to restore note version:', error)
+      logger.error('Failed to restore note version:', error)
       throw error
     }
   },
@@ -1181,7 +1186,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     try {
       await contentService.deleteNoteVersion(noteId, versionId)
     } catch (error) {
-      console.error('Failed to delete note version:', error)
+      logger.error('Failed to delete note version:', error)
       throw error
     }
   },
@@ -1190,7 +1195,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     try {
       return await contentService.compareNoteVersions(noteId, v1, v2)
     } catch (error) {
-      console.error('Failed to compare note versions:', error)
+      logger.error('Failed to compare note versions:', error)
       throw error
     }
   },
@@ -1205,7 +1210,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         ),
       }))
     } catch (error) {
-      console.error('Failed to update retention policy:', error)
+      logger.error('Failed to update retention policy:', error)
       throw error
     }
   },
@@ -1217,7 +1222,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       await get().loadData()
       return result
     } catch (error) {
-      console.error('Failed to bulk delete notes:', error)
+      logger.error('Failed to bulk delete notes:', error)
       throw error
     }
   },
@@ -1229,7 +1234,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       await get().loadData()
       return result
     } catch (error) {
-      console.error('Failed to bulk restore notes:', error)
+      logger.error('Failed to bulk restore notes:', error)
       throw error
     }
   },
@@ -1241,7 +1246,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       await get().loadData()
       return result
     } catch (error) {
-      console.error('Failed to bulk permanently delete notes:', error)
+      logger.error('Failed to bulk permanently delete notes:', error)
       throw error
     }
   },
@@ -1257,7 +1262,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         ),
       }))
     } catch (error) {
-      console.error('Failed to move notes to folder:', error)
+      logger.error('Failed to move notes to folder:', error)
       throw error
     }
   },
@@ -1279,7 +1284,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         ),
       }))
     } catch (error) {
-      console.error('Failed to add tags to notes:', error)
+      logger.error('Failed to add tags to notes:', error)
       throw error
     }
   },
@@ -1301,7 +1306,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         ),
       }))
     } catch (error) {
-      console.error('Failed to remove tags from notes:', error)
+      logger.error('Failed to remove tags from notes:', error)
       throw error
     }
   },
@@ -1347,7 +1352,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         get().openDraftNote()
       }
     } catch (error) {
-      console.error('Failed to initialize default note:', error)
+      logger.error('Failed to initialize default note:', error)
       // Fallback: select the most recent note
       const activeNotes = notes.filter((note) => !note.isTrashed)
       if (activeNotes.length > 0) {
@@ -1365,7 +1370,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     try {
       return await socialService.createNoteLink(sourceNoteId, targetNoteId, linkText)
     } catch (error) {
-      console.error('Failed to create note link:', error)
+      logger.error('Failed to create note link:', error)
       throw error
     }
   },
@@ -1375,7 +1380,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       const response = await socialService.getNoteLinks(noteId)
       return response.links ?? []
     } catch (error) {
-      console.error('Failed to get note links:', error)
+      logger.error('Failed to get note links:', error)
       throw error
     }
   },
@@ -1385,7 +1390,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       const response = await socialService.getNoteBacklinks(noteId)
       return response.backlinks ?? []
     } catch (error) {
-      console.error('Failed to get note backlinks:', error)
+      logger.error('Failed to get note backlinks:', error)
       throw error
     }
   },
@@ -1394,7 +1399,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     try {
       await socialService.deleteNoteLink(noteId, linkId)
     } catch (error) {
-      console.error('Failed to delete note link:', error)
+      logger.error('Failed to delete note link:', error)
       throw error
     }
   },
@@ -1410,7 +1415,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         ),
       }))
     } catch (error) {
-      console.error('Failed to toggle pin:', error)
+      logger.error('Failed to toggle pin:', error)
       throw error
     }
   },
@@ -1426,13 +1431,8 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         ),
       }))
     } catch (error) {
-      console.error('Failed to toggle lock:', error)
+      logger.error('Failed to toggle lock:', error)
       throw error
     }
   },
 }))
-
-// Expose store globally for debugging
-if (typeof window !== 'undefined') {
-  ;(window as any).__NOTES_STORE__ = useNotesStore
-}

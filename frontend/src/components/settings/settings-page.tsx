@@ -116,9 +116,6 @@ export function SettingsPage() {
     URL.revokeObjectURL(url)
 
     toast.success('Your data has been exported successfully.')
-
-    // Log the export activity
-    console.log('Export activity:', { userId: user?.id, action: 'export_data' })
   }
 
   const handleImportNotes = async (file: File) => {
@@ -174,9 +171,6 @@ export function SettingsPage() {
       }
 
       toast.success('Your data has been imported successfully.')
-
-      // Log the import activity
-      console.log('Import activity:', { userId: user?.id, action: 'import_data' })
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to import data')
     }

@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useNotesStore } from '@/stores/notesStore'
 import { toast } from 'sonner'
 import { EncryptionLockedError } from '@/lib/encryption-utils'
+import { logger } from '@/lib/logger'
 
 interface KeyboardShortcutsOptions {
   onSearch?: () => void
@@ -78,7 +79,7 @@ export function useKeyboardShortcuts(options: KeyboardShortcutsOptions = {}) {
       } catch (error) {
         if (error instanceof EncryptionLockedError) return
         toast.error('Failed to create note')
-        console.error(error)
+        logger.error(error)
       }
     }
 
@@ -93,7 +94,7 @@ export function useKeyboardShortcuts(options: KeyboardShortcutsOptions = {}) {
         toast.success('Note moved to trash')
       } catch (error) {
         toast.error('Failed to delete note')
-        console.error(error)
+        logger.error(error)
       }
     }
 
@@ -104,12 +105,12 @@ export function useKeyboardShortcuts(options: KeyboardShortcutsOptions = {}) {
       }
 
       try {
-        const isPinned = !(selectedNote as any).pinned
+        const isPinned = !selectedNote.pinned
         await togglePin(selectedNote.id, isPinned)
         toast.success(isPinned ? 'Note pinned' : 'Note unpinned')
       } catch (error) {
         toast.error('Failed to toggle pin')
-        console.error(error)
+        logger.error(error)
       }
     }
 

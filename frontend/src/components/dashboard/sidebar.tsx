@@ -18,6 +18,7 @@ import { TemplatesDialog } from './templates-dialog'
 import { NoteList } from './note-list'
 import { TrashDialog } from './trash-dialog'
 import { EncryptionLockedError } from '@/lib/encryption-utils'
+import { logger } from '@/lib/logger'
 
 export function Sidebar() {
   const {
@@ -83,7 +84,7 @@ export function Sidebar() {
       }
     } catch (error) {
       if (error instanceof EncryptionLockedError) return
-      console.error('Failed to create note:', error)
+      logger.error('Failed to create note:', error)
     }
   }
 

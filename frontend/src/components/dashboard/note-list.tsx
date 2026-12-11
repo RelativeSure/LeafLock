@@ -67,6 +67,7 @@ import {
 } from '@/components/ui/context-menu'
 import { useDecryptedNotes } from '@/hooks/use-decrypted-notes'
 import { EncryptionLockedError } from '@/lib/encryption-utils'
+import { logger } from '@/lib/logger'
 
 type SortOption = 'updated' | 'created' | 'title' | 'pinned'
 
@@ -94,7 +95,7 @@ export function NoteList() {
     try {
       await updateNote(noteId, { pinned: !currentlyPinned })
     } catch (error) {
-      console.error('Failed to toggle pin:', error)
+      logger.error('Failed to toggle pin:', error)
     }
   }
 
@@ -113,7 +114,7 @@ export function NoteList() {
         selectNote(null)
       }
     } catch (error) {
-      console.error('Failed to delete note:', error)
+      logger.error('Failed to delete note:', error)
     }
   }
 
@@ -125,7 +126,7 @@ export function NoteList() {
       }
     } catch (error) {
       if (error instanceof EncryptionLockedError) return
-      console.error('Failed to create note:', error)
+      logger.error('Failed to create note:', error)
     }
   }
 

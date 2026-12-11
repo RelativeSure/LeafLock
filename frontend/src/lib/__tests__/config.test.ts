@@ -51,24 +51,18 @@ describe('config utilities', () => {
     process.env.RAILWAY_INTERNAL_HOST = 'backend.internal'
     process.env.VITE_API_URL = 'https://preview-api.leaflock.test'
     process.env.NODE_ENV = 'production'
-    const consoleSpy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const consoleSpy = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
 
     const configModule = await loadConfigModule()
     configModule.logConfig()
 
     expect(consoleSpy).toHaveBeenCalledWith(
-      'LeafLock Configuration:',
+      'LeafLock configuration:',
       expect.objectContaining({
         apiUrl: 'https://preview-api.leaflock.test',
         environment: 'preview',
         isRailway: true,
         serviceName: 'leaflock-preview',
-        envVars: expect.objectContaining({
-          VITE_API_URL: 'https://preview-api.leaflock.test',
-          RAILWAY_ENVIRONMENT: 'preview',
-          RAILWAY_SERVICE_NAME: 'leaflock-preview',
-          RAILWAY_INTERNAL_HOST: 'backend.internal',
-        }),
       })
     )
 

@@ -1,5 +1,12 @@
 import { ApiClient } from './apiClient'
-import { Note, normalizeNoteResponse } from './types'
+import {
+  CreateShareLinkOptions,
+  Note,
+  NoteLink,
+  ShareLink,
+  UpdateShareLinkOptions,
+  normalizeNoteResponse,
+} from './types'
 
 /** One entry of `GET /notes/:id/collaborators` (`{ collaborators: [...] }`). */
 export interface Collaborator {
@@ -83,19 +90,19 @@ class SocialService extends ApiClient {
     sourceNoteId: string,
     targetNoteId: string,
     linkText?: string
-  ): Promise<any> {
-    return this.request(`/notes/${sourceNoteId}/links`, {
+  ): Promise<NoteLink> {
+    return this.request<NoteLink>(`/notes/${sourceNoteId}/links`, {
       method: 'POST',
       body: JSON.stringify({ target_note_id: targetNoteId, link_text: linkText }),
     })
   }
 
-  async getNoteLinks(noteId: string): Promise<{ links: any[] }> {
-    return this.request(`/notes/${noteId}/links`)
+  async getNoteLinks(noteId: string): Promise<{ links: NoteLink[] }> {
+    return this.request<{ links: NoteLink[] }>(`/notes/${noteId}/links`)
   }
 
-  async getNoteBacklinks(noteId: string): Promise<{ backlinks: any[] }> {
-    return this.request(`/notes/${noteId}/backlinks`)
+  async getNoteBacklinks(noteId: string): Promise<{ backlinks: NoteLink[] }> {
+    return this.request<{ backlinks: NoteLink[] }>(`/notes/${noteId}/backlinks`)
   }
 
   async deleteNoteLink(noteId: string, linkId: string): Promise<void> {
@@ -105,8 +112,8 @@ class SocialService extends ApiClient {
   }
 
   // Share links methods
-  async createShareLink(noteId: string, options: any): Promise<any> {
-    return this.request(`/notes/${noteId}/share-links`, {
+  async createShareLink(noteId: string, options: CreateShareLinkOptions): Promise<ShareLink> {
+    return this.request<ShareLink>(`/notes/${noteId}/share-links`, {
       method: 'POST',
       body: JSON.stringify(options),
     })
@@ -128,15 +135,22 @@ class SocialService extends ApiClient {
     })
   }
 
-  async updateShareLink(token: string, options: any): Promise<any> {
-    return this.request(`/share-links/${token}`, {
+  async updateShareLink(
+    token: string,
+    options: UpdateShareLinkOptions
+  ): Promise<{ message: string }> {
+    return this.request<{ message: string }>(`/share-links/${token}`, {
       method: 'PUT',
       body: JSON.stringify(options),
     })
   }
 
   // Pin/Lock methods
-  async togglePin(noteId: string, isPinned: boolean, pinnedOrder?: number): Promise<any> {
+  async togglePin(
+    noteId: string,
+    isPinned: boolean,
+    pinnedOrder?: number
+  ): Promise<{ message: string; is_pinned: boolean; pinned_order: number | null }> {
     return this.request(`/notes/${noteId}/pin`, {
       method: 'POST',
       body: JSON.stringify({
@@ -146,7 +160,10 @@ class SocialService extends ApiClient {
     })
   }
 
-  async toggleLock(noteId: string, isLocked: boolean): Promise<any> {
+  async toggleLock(
+    noteId: string,
+    isLocked: boolean
+  ): Promise<{ message: string; is_locked: boolean }> {
     return this.request(`/notes/${noteId}/lock`, {
       method: 'POST',
       body: JSON.stringify({

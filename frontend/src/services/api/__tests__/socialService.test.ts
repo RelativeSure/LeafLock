@@ -195,13 +195,16 @@ describe('socialService', () => {
       const { socialService, requestSpy } = await setupSocialService()
       requestSpy.mockResolvedValue({ token: 'share-token' })
 
-      const link = await socialService.createShareLink('note-1', { expiresAt: '2025-01-01' })
+      const link = await socialService.createShareLink('note-1', {
+        permission: 'read',
+        expires_in: '7d',
+      })
 
       expect(requestSpy).toHaveBeenCalledWith(
         '/notes/note-1/share-links',
         expect.objectContaining({
           method: 'POST',
-          body: JSON.stringify({ expiresAt: '2025-01-01' }),
+          body: JSON.stringify({ permission: 'read', expires_in: '7d' }),
         })
       )
       expect(link).toEqual({ token: 'share-token' })
@@ -251,18 +254,18 @@ describe('socialService', () => {
 
     it('updates a share link', async () => {
       const { socialService, requestSpy } = await setupSocialService()
-      requestSpy.mockResolvedValue({ token: 'share-token', expiresAt: '2025-12-31' })
+      requestSpy.mockResolvedValue({ message: 'Share link updated successfully' })
 
-      const result = await socialService.updateShareLink('share-token', { expiresAt: '2025-12-31' })
+      const result = await socialService.updateShareLink('share-token', { expires_in: '30d' })
 
       expect(requestSpy).toHaveBeenCalledWith(
         '/share-links/share-token',
         expect.objectContaining({
           method: 'PUT',
-          body: JSON.stringify({ expiresAt: '2025-12-31' }),
+          body: JSON.stringify({ expires_in: '30d' }),
         })
       )
-      expect(result).toEqual({ token: 'share-token', expiresAt: '2025-12-31' })
+      expect(result).toEqual({ message: 'Share link updated successfully' })
     })
   })
 })

@@ -25,6 +25,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
+import { logger } from '@/lib/logger'
 
 interface DecryptedNote {
   id: string
@@ -71,7 +72,7 @@ export function TrashDialog() {
                 trashedAt: note.trashedAt,
               }
             } catch (error) {
-              console.error('Failed to decrypt note:', error)
+              logger.error('Failed to decrypt note:', error)
               return {
                 id: note.id,
                 title: 'Untitled',
@@ -94,7 +95,7 @@ export function TrashDialog() {
         )
       }
     } catch (error) {
-      console.error('Failed to load trashed notes:', error)
+      logger.error('Failed to load trashed notes:', error)
       setTrashedNotes([])
     }
   }
@@ -107,7 +108,7 @@ export function TrashDialog() {
         description: `"${noteTitle}" has been restored.`,
       })
     } catch (error) {
-      console.error('Failed to restore note:', error)
+      logger.error('Failed to restore note:', error)
       toast('Error', {
         description: 'Failed to restore note.',
       })
@@ -122,7 +123,7 @@ export function TrashDialog() {
         description: `"${noteTitle}" has been permanently deleted.`,
       })
     } catch (error) {
-      console.error('Failed to delete note:', error)
+      logger.error('Failed to delete note:', error)
       toast('Error', {
         description: 'Failed to delete note.',
       })
@@ -138,7 +139,7 @@ export function TrashDialog() {
         description: 'All notes in trash have been permanently deleted.',
       })
     } catch (error) {
-      console.error('Failed to empty trash:', error)
+      logger.error('Failed to empty trash:', error)
       toast('Error', {
         description: 'Failed to empty trash.',
       })

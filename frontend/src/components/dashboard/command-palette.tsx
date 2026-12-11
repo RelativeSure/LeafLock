@@ -101,7 +101,7 @@ export function CommandPalette() {
                 onSelect={() =>
                   handleCommand(async () => {
                     try {
-                      const isPinned = !(selectedNote as any).pinned
+                      const isPinned = !selectedNote.pinned
                       await togglePin(selectedNote.id, isPinned)
                       toast.success(isPinned ? 'Note pinned' : 'Note unpinned')
                     } catch (error) {
@@ -111,7 +111,7 @@ export function CommandPalette() {
                 }
               >
                 <Pin className="mr-2 h-4 w-4" />
-                {(selectedNote as any).pinned ? 'Unpin' : 'Pin'} Current Note
+                {selectedNote.pinned ? 'Unpin' : 'Pin'} Current Note
               </CommandItem>
 
               <CommandItem

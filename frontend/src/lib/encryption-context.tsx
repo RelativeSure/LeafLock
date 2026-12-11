@@ -10,6 +10,7 @@ import {
   getStoredSalt,
   ENCRYPTION_VERSION,
 } from '@/lib/encryption-utils'
+import { logger } from '@/lib/logger'
 
 interface EncryptionContextType {
   isUnlocked: boolean
@@ -40,7 +41,7 @@ export function EncryptionProvider({ children }: { children: React.ReactNode }) 
           setIsUnlocked(true)
         }
       } catch (error) {
-        console.error('Failed to initialize encryption:', error)
+        logger.error('Failed to initialize encryption:', error)
       }
     }
 

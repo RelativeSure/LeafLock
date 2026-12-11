@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { logger } from '@/lib/logger'
 
 const STORAGE_KEY = 'sidebar-width'
 const MIN_WIDTH_PX = 200
@@ -42,7 +43,7 @@ export function useSidebarResize(): SidebarResizeState {
         }
       }
     } catch (error) {
-      console.error('Failed to load sidebar width from localStorage:', error)
+      logger.error('Failed to load sidebar width from localStorage:', error)
     }
     return DEFAULT_WIDTH_PX
   }, [])
@@ -85,7 +86,7 @@ export function useSidebarResize(): SidebarResizeState {
     try {
       localStorage.setItem(STORAGE_KEY, clampedWidth.toString())
     } catch (error) {
-      console.error('Failed to save sidebar width to localStorage:', error)
+      logger.error('Failed to save sidebar width to localStorage:', error)
     }
   }, [])
 
@@ -95,7 +96,7 @@ export function useSidebarResize(): SidebarResizeState {
     try {
       localStorage.removeItem(STORAGE_KEY)
     } catch (error) {
-      console.error('Failed to remove sidebar width from localStorage:', error)
+      logger.error('Failed to remove sidebar width from localStorage:', error)
     }
   }, [])
 

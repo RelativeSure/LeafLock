@@ -54,14 +54,14 @@ export default [
           caughtErrors: 'none',
         },
       ],
-      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/explicit-function-return-type': 'off',
       '@typescript-eslint/explicit-module-boundary-types': 'off',
       '@typescript-eslint/no-empty-function': 'warn',
       '@typescript-eslint/no-var-requires': 'off',
 
       // General JS/React (style rules relaxed to match current code)
-      'no-console': 'off',
+      'no-console': 'error',
       'no-debugger': 'error',
       'no-alert': 'off',
       'no-unused-vars': 'off',

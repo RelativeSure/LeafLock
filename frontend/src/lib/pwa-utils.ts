@@ -1,3 +1,4 @@
+import { logger } from '@/lib/logger'
 /**
  * PWA utilities for service worker registration and management
  */
@@ -10,7 +11,7 @@ export function registerServiceWorker(): void {
           scope: '/',
         })
 
-        console.log('[PWA] Service Worker registered:', registration.scope)
+        logger.debug('[PWA] Service Worker registered:', registration.scope)
 
         // Check for updates
         registration.addEventListener('updatefound', () => {
@@ -20,7 +21,7 @@ export function registerServiceWorker(): void {
           newWorker.addEventListener('statechange', () => {
             if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
               // New service worker available
-              console.log('[PWA] New version available')
+              logger.debug('[PWA] New version available')
 
               // Notify user about update
               if (window.confirm('A new version is available. Reload to update?')) {
@@ -39,7 +40,7 @@ export function registerServiceWorker(): void {
           60 * 60 * 1000
         )
       } catch (error) {
-        console.error('[PWA] Service Worker registration failed:', error)
+        logger.error('[PWA] Service Worker registration failed:', error)
       }
     })
 
@@ -59,10 +60,10 @@ export function unregisterServiceWorker(): void {
     navigator.serviceWorker.ready
       .then((registration) => {
         registration.unregister()
-        console.log('[PWA] Service Worker unregistered')
+        logger.debug('[PWA] Service Worker unregistered')
       })
       .catch((error) => {
-        console.error('[PWA] Service Worker unregistration failed:', error)
+        logger.error('[PWA] Service Worker unregistration failed:', error)
       })
   }
 }
@@ -73,7 +74,7 @@ export function unregisterServiceWorker(): void {
 export function isPWA(): boolean {
   return (
     window.matchMedia('(display-mode: standalone)').matches ||
-    (window.navigator as any).standalone === true ||
+    (window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
     document.referrer.includes('android-app://')
   )
 }
@@ -81,22 +82,28 @@ export function isPWA(): boolean {
 /**
  * Check if app can be installed (install prompt available)
  */
-let deferredPrompt: any = null
+/** Chromium's install prompt event; not in the DOM typings yet. */
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
+}
+
+let deferredPrompt: BeforeInstallPromptEvent | null = null
 
 export function setupInstallPrompt(): void {
   window.addEventListener('beforeinstallprompt', (e) => {
     // Prevent the mini-infobar from appearing on mobile
     e.preventDefault()
     // Stash the event so it can be triggered later
-    deferredPrompt = e
-    console.log('[PWA] Install prompt ready')
+    deferredPrompt = e as BeforeInstallPromptEvent
+    logger.debug('[PWA] Install prompt ready')
 
     // Dispatch custom event for UI to show install button
     window.dispatchEvent(new CustomEvent('pwa-installable'))
   })
 
   window.addEventListener('appinstalled', () => {
-    console.log('[PWA] App installed')
+    logger.debug('[PWA] App installed')
     deferredPrompt = null
     // Dispatch custom event for analytics/UI update
     window.dispatchEvent(new CustomEvent('pwa-installed'))
@@ -108,7 +115,7 @@ export function setupInstallPrompt(): void {
  */
 export async function showInstallPrompt(): Promise<boolean> {
   if (!deferredPrompt) {
-    console.warn('[PWA] Install prompt not available')
+    logger.warn('[PWA] Install prompt not available')
     return false
   }
 
@@ -118,7 +125,7 @@ export async function showInstallPrompt(): Promise<boolean> {
   // Wait for the user to respond to the prompt
   const { outcome } = await deferredPrompt.userChoice
 
-  console.log(`[PWA] User ${outcome === 'accepted' ? 'accepted' : 'dismissed'} the install prompt`)
+  logger.debug(`[PWA] User ${outcome === 'accepted' ? 'accepted' : 'dismissed'} the install prompt`)
 
   // Clear the deferredPrompt
   deferredPrompt = null
@@ -131,7 +138,7 @@ export async function showInstallPrompt(): Promise<boolean> {
  */
 export async function requestNotificationPermission(): Promise<NotificationPermission> {
   if (!('Notification' in window)) {
-    console.warn('[PWA] Notifications not supported')
+    logger.warn('[PWA] Notifications not supported')
     return 'denied'
   }
 
@@ -141,7 +148,7 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
 
   if (Notification.permission !== 'denied') {
     const permission = await Notification.requestPermission()
-    console.log('[PWA] Notification permission:', permission)
+    logger.debug('[PWA] Notification permission:', permission)
     return permission
   }
 
@@ -153,7 +160,7 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
  */
 export async function subscribeToPushNotifications(): Promise<PushSubscription | null> {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    console.warn('[PWA] Push notifications not supported')
+    logger.warn('[PWA] Push notifications not supported')
     return null
   }
 
@@ -162,16 +169,16 @@ export async function subscribeToPushNotifications(): Promise<PushSubscription |
     const permission = await requestNotificationPermission()
 
     if (permission !== 'granted') {
-      console.warn('[PWA] Notification permission not granted')
+      logger.warn('[PWA] Notification permission not granted')
       return null
     }
 
     // Note: You'll need to generate VAPID keys and configure this
     // For now, this is a placeholder
-    console.log('[PWA] Push notification subscription ready')
+    logger.debug('[PWA] Push notification subscription ready')
     return null
   } catch (error) {
-    console.error('[PWA] Push subscription failed:', error)
+    logger.error('[PWA] Push subscription failed:', error)
     return null
   }
 }
@@ -188,12 +195,12 @@ export function isOnline(): boolean {
  */
 export function setupNetworkListeners(onOnline?: () => void, onOffline?: () => void): () => void {
   const handleOnline = () => {
-    console.log('[PWA] Network: ONLINE')
+    logger.debug('[PWA] Network: ONLINE')
     onOnline?.()
   }
 
   const handleOffline = () => {
-    console.log('[PWA] Network: OFFLINE')
+    logger.debug('[PWA] Network: OFFLINE')
     onOffline?.()
   }
 
@@ -219,7 +226,7 @@ export async function getCacheSize(): Promise<number> {
     const estimate = await navigator.storage.estimate()
     return estimate.usage || 0
   } catch (error) {
-    console.error('[PWA] Failed to get cache size:', error)
+    logger.error('[PWA] Failed to get cache size:', error)
     return 0
   }
 }
@@ -231,6 +238,6 @@ export async function clearAllCaches(): Promise<void> {
   if ('caches' in window) {
     const cacheNames = await caches.keys()
     await Promise.all(cacheNames.map((name) => caches.delete(name)))
-    console.log('[PWA] All caches cleared')
+    logger.debug('[PWA] All caches cleared')
   }
 }

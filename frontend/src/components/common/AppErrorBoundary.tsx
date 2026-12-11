@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { logger } from '@/lib/logger'
 
 interface Props {
   children: ReactNode
@@ -20,11 +21,7 @@ export class AppErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('Uncaught error:', error, errorInfo)
-    // Also log to window for debugging
-    if (typeof window !== 'undefined') {
-      window.console.error('Error Boundary caught error:', error.message, error.stack)
-    }
+    logger.error('Uncaught error:', error, errorInfo)
   }
 
   public render() {
