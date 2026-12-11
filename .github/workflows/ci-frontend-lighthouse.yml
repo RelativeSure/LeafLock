@@ -64,4 +64,6 @@ jobs:
         with:
           name: lighthouse-report
           path: frontend/.lighthouseci
+          # .lighthouseci is a dot-directory, which upload-artifact skips by default
+          include-hidden-files: true
           retention-days: 7
