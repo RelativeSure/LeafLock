@@ -28,7 +28,7 @@
     "clean": "rm -rf dist node_modules/.vite coverage",
     "analyze": "vite build --mode analyze",
     "serve": "vite preview",
-    "lhci": "sh scripts/lighthouse-check.sh",
+    "lhci": "lhci autorun",
     "check-all": "sh scripts/check-all.sh",
     "check-all:quick": "pnpm run type-check && pnpm run lint && pnpm run format:check && pnpm run test:quick",
     "validate": "pnpm run type-check && pnpm run lint && pnpm run format:check"
