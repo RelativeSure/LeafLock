@@ -10,7 +10,7 @@ import {
   CommandSeparator,
 } from '@/components/ui/command'
 import { useNotesStore } from '@/stores/notesStore'
-import { decryptTextWithStoredKey } from '@/lib/encryption-utils'
+import { decryptTextWithStoredKey, EncryptionLockedError } from '@/lib/encryption-utils'
 import { FileText, Plus, Trash2, Pin, Search, FolderOpen, Tag, Settings } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -85,6 +85,7 @@ export function CommandPalette() {
                   selectNote(newNote.id)
                   toast.success('Note created')
                 } catch (error) {
+                  if (error instanceof EncryptionLockedError) return
                   toast.error('Failed to create note')
                 }
               })

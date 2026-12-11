@@ -184,15 +184,6 @@ vi.mock('./account-sidebar', () => ({
   ),
 }))
 
-vi.mock('../../dashboard/encryption-unlock-dialog', () => ({
-  EncryptionUnlockDialog: ({ open, onUnlock }: { open: boolean; onUnlock: () => void }) =>
-    open ? (
-      <div data-testid="unlock-dialog">
-        <button onClick={onUnlock}>Unlock</button>
-      </div>
-    ) : null,
-}))
-
 vi.mock('../sidebar-note-list', () => ({
   SidebarNoteList: () => <div data-testid="sidebar-note-list">Note List</div>,
 }))
@@ -332,21 +323,20 @@ describe('AppSidebar', () => {
   // Regression (#806): a locked key must lead to the unlock dialog, never a
   // plaintext save, and unlocking retries the create.
   describe('New Note while encryption is locked', () => {
-    it('opens the unlock dialog and retries after unlock', async () => {
+    // createNote itself opens the shared unlock prompt (stores/unlockStore);
+    // if the user closes it, the sidebar stays put without an error.
+    it('does nothing when the unlock prompt is cancelled', async () => {
       const { EncryptionLockedError } = await import('@/lib/encryption-utils')
-      createNoteMock
-        .mockRejectedValueOnce(new EncryptionLockedError())
-        .mockResolvedValueOnce({ id: 'new-note-id' })
+      createNoteMock.mockRejectedValueOnce(new EncryptionLockedError())
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
       render(<AppSidebar />)
       fireEvent.click(screen.getByText('New Note'))
 
-      expect(await screen.findByTestId('unlock-dialog')).toBeInTheDocument()
-      expect(createNoteMock).toHaveBeenCalledTimes(1)
-
-      fireEvent.click(screen.getByText('Unlock'))
-      await waitFor(() => expect(createNoteMock).toHaveBeenCalledTimes(2))
-      expect(screen.queryByTestId('unlock-dialog')).not.toBeInTheDocument()
+      await waitFor(() => expect(createNoteMock).toHaveBeenCalledTimes(1))
+      expect(mockNavigate).not.toHaveBeenCalled()
+      expect(consoleError).not.toHaveBeenCalled()
+      consoleError.mockRestore()
     })
   })
 

@@ -66,6 +66,7 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 import { useDecryptedNotes } from '@/hooks/use-decrypted-notes'
+import { EncryptionLockedError } from '@/lib/encryption-utils'
 
 type SortOption = 'updated' | 'created' | 'title' | 'pinned'
 
@@ -123,6 +124,7 @@ export function NoteList() {
         selectNote(note.id)
       }
     } catch (error) {
+      if (error instanceof EncryptionLockedError) return
       console.error('Failed to create note:', error)
     }
   }

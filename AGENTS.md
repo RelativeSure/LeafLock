@@ -61,7 +61,7 @@ Health: `GET /api/v1/health/live` (process up) and `/api/v1/health/ready` (templ
 **Encryption**
 - Notes are encrypted in the browser with a key derived from the user's password and the `encryption_salt` returned by `/auth/login` (`frontend/src/lib/encryption-utils.ts`). The server must never receive plaintext note content.
 - The derived key lives only in `sessionStorage` (cleared when the tab closes, on logout and on a 401); never write it to `localStorage`, IndexedDB or logs, and never log the salt.
-- Never fall back to plaintext. Without a key, encryption helpers throw `EncryptionLockedError`; callers show the unlock dialog (see `app-sidebar.tsx`) instead of saving.
+- Never fall back to plaintext. Without a key, encryption helpers throw `EncryptionLockedError`. Code that creates encrypted data calls `ensureUnlocked()` (`stores/unlockStore.ts`) first: it opens the single `UnlockPrompt` mounted in `protected-layout.tsx` and rejects with `EncryptionLockedError` if the user cancels. Treat that rejection as a quiet cancel, not an error.
 - `AUTH_SECRET` keys sessions, MFA secrets and server-side encryption of share links, attachments and templates. It's required (≥32 chars) when `APP_ENV=production`. Changing it logs everyone out and makes those unreadable.
 
 **Database**
@@ -117,4 +117,4 @@ Run checks for what you touched, and report real output:
 
 ## Known gaps
 
-Open issues worth knowing before you build on these areas: #810 (no MFA setup UI), #813-#816 (UI, accessibility and cleanup), #819 and #820 (Lighthouse CI, lint rules), #823-#826 (test coverage gaps), #830 (unlock prompt on other note-creation paths).
+Open issues worth knowing before you build on these areas: #810 (no MFA setup UI), #813-#816 (UI, accessibility and cleanup), #819 and #820 (Lighthouse CI, lint rules), #823-#826 (test coverage gaps).

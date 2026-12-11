@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useNotesStore } from '@/stores/notesStore'
 import { toast } from 'sonner'
+import { EncryptionLockedError } from '@/lib/encryption-utils'
 
 interface KeyboardShortcutsOptions {
   onSearch?: () => void
@@ -75,6 +76,7 @@ export function useKeyboardShortcuts(options: KeyboardShortcutsOptions = {}) {
         toast.success('Note created')
         navigate({ to: `/` })
       } catch (error) {
+        if (error instanceof EncryptionLockedError) return
         toast.error('Failed to create note')
         console.error(error)
       }

@@ -65,12 +65,8 @@ import {
   type NoteVersion,
 } from '@/services/api'
 import { searchService } from '@/services/api/searchService'
-import {
-  ENCRYPTION_VERSION,
-  EncryptionLockedError,
-  encryptTextWithStoredKey,
-  getStoredKey,
-} from '@/lib/encryption-utils'
+import { ENCRYPTION_VERSION, encryptTextWithStoredKey } from '@/lib/encryption-utils'
+import { ensureUnlocked } from '@/stores/unlockStore'
 
 interface NotesState {
   /**
@@ -719,12 +715,10 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     const { selectedFolder } = get()
     const folderId = note.folderId ?? selectedFolder ?? null
 
-    // Notes are end-to-end encrypted: never send plaintext. Without a key (or
-    // if encryption fails) this throws before any request is made, and the
-    // UI asks the user to unlock.
-    if (getStoredKey() === null) {
-      throw new EncryptionLockedError()
-    }
+    // Notes are end-to-end encrypted: never send plaintext. Without a key this
+    // opens the shared unlock prompt and waits; if the user cancels it throws
+    // EncryptionLockedError before any request is made.
+    await ensureUnlocked()
     const { replacesDraftId } = options
     // Saving a draft must not lock the editor the user is typing in.
     if (!replacesDraftId) set({ isCreatingNote: true })
