@@ -11,6 +11,7 @@ import {
   FileText,
   MoreHorizontal,
   User,
+  SunMoon,
 } from 'lucide-react'
 import { Link, useNavigate, useLocation } from '@tanstack/react-router'
 
@@ -38,6 +39,11 @@ import {
   DropdownMenuTrigger,
   DropdownMenuSeparator,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
   Dialog,
@@ -57,6 +63,8 @@ import { useAuthStore } from '@/stores/authStore'
 import { authService } from '@/services/api/authService'
 import { useNotesStore } from '@/stores/notesStore'
 import { TemplatesDialog } from '../dashboard/templates-dialog'
+import { TrashDialog } from '../dashboard/trash-dialog'
+import { useTheme } from '@/context/ThemeContext'
 import { EncryptionLockedError } from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
 
@@ -79,6 +87,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const [newFolderName, setNewFolderName] = React.useState('')
   const [newFolderColor, setNewFolderColor] = React.useState('#3b82f6')
   const [isTemplatesDialogOpen, setIsTemplatesDialogOpen] = React.useState(false)
+  const [isTrashOpen, setIsTrashOpen] = React.useState(false)
+  const { theme, setTheme } = useTheme()
 
   const handleCreateFolder = async () => {
     if (newFolderName.trim()) {
@@ -175,7 +185,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                         Tags
                       </Link>
                     </DropdownMenuItem>
-                    <DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setIsTrashOpen(true)}>
                       <Trash2 className="mr-2 h-4 w-4" />
                       Trash
                     </DropdownMenuItem>
@@ -387,6 +397,22 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                     <Settings className="mr-2 h-4 w-4" />
                     Settings
                   </DropdownMenuItem>
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      <SunMoon className="mr-2 h-4 w-4" />
+                      Theme
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      <DropdownMenuRadioGroup
+                        value={theme}
+                        onValueChange={(value) => setTheme(value as typeof theme)}
+                      >
+                        <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
+                        <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
+                        <DropdownMenuRadioItem value="system">System</DropdownMenuRadioItem>
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={handleLogout}>
                     <LogOut className="mr-2 h-4 w-4" />
@@ -402,6 +428,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
       {/* Templates Dialog for Quick Actions */}
       <TemplatesDialog open={isTemplatesDialogOpen} onOpenChange={setIsTemplatesDialogOpen} />
+      <TrashDialog open={isTrashOpen} onOpenChange={setIsTrashOpen} />
     </>
   )
 }

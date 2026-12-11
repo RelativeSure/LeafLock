@@ -67,7 +67,7 @@ vi.mock('@tiptap/react', () => {
 })
 
 vi.mock('@tiptap/starter-kit', () => ({
-  default: {},
+  default: { configure: () => ({}) },
 }))
 
 vi.mock('@/components/ui/button', () => ({

@@ -926,7 +926,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
   deleteNote: async (id: string) => {
     try {
-      await contentService.deleteNote(id)
+      await contentService.permanentlyDeleteNote(id)
       set((state) => ({
         notes: state.notes.filter((note) => note.id !== id),
         selectedNote: state.selectedNote?.id === id ? null : state.selectedNote,
@@ -1120,8 +1120,8 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
   emptyTrash: async () => {
     try {
-      const { notes } = get()
-      const trashedNotes = notes.filter((note) => note.isTrashed)
+      // The store only holds notes loaded this session; ask the server what is in the trash.
+      const trashedNotes = await contentService.getTrash()
       await Promise.all(trashedNotes.map((note) => contentService.permanentlyDeleteNote(note.id)))
 
       set((state) => ({ notes: state.notes.filter((note) => !note.isTrashed) }))

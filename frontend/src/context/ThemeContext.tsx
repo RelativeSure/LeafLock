@@ -10,10 +10,14 @@ interface ThemeProviderProps {
 
 interface ThemeContextType {
   theme: Theme
+  /** The theme actually shown: `system` resolved against the OS setting. */
+  resolvedTheme: 'dark' | 'light'
   setTheme: (theme: Theme) => void
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined)
+
+const darkQuery = () => window.matchMedia('(prefers-color-scheme: dark)')
 
 export function ThemeProvider({
   children,
@@ -24,25 +28,27 @@ export function ThemeProvider({
   const [theme, setTheme] = useState<Theme>(
     () => (localStorage.getItem(storageKey) as Theme) || defaultTheme
   )
+  const [systemDark, setSystemDark] = useState(() => darkQuery().matches)
+
+  // Follow OS changes while the theme is `system`.
+  useEffect(() => {
+    const query = darkQuery()
+    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+
+  const resolvedTheme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme
 
   useEffect(() => {
     const root = window.document.documentElement
-
     root.classList.remove('light', 'dark')
-
-    if (theme === 'system') {
-      const systemTheme = window.matchMedia('(prefers-color-scheme: dark)').matches
-        ? 'dark'
-        : 'light'
-      root.classList.add(systemTheme)
-      return
-    }
-
-    root.classList.add(theme)
-  }, [theme])
+    root.classList.add(resolvedTheme)
+  }, [resolvedTheme])
 
   const value = {
     theme,
+    resolvedTheme,
     setTheme: (theme: Theme) => {
       localStorage.setItem(storageKey, theme)
       setTheme(theme)

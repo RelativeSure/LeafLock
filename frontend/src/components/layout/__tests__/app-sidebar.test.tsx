@@ -12,6 +12,16 @@ const selectFolderMock = vi.fn()
 const selectTagMock = vi.fn()
 const selectNoteMock = vi.fn()
 const mockLogout = vi.fn().mockResolvedValue(undefined)
+const setThemeMock = vi.fn()
+
+vi.mock('@/context/ThemeContext', () => ({
+  useTheme: () => ({ theme: 'system', resolvedTheme: 'light', setTheme: setThemeMock }),
+}))
+
+vi.mock('../../dashboard/trash-dialog', () => ({
+  TrashDialog: ({ open }: { open?: boolean }) =>
+    open ? <div data-testid="trash-dialog">Trash dialog</div> : null,
+}))
 
 vi.mock('@/stores/notesStore', () => ({
   useNotesStore: vi.fn(),
@@ -124,6 +134,22 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
   },
   DropdownMenuLabel: ({ children }: any) => <div data-testid="dropdown-menu-label">{children}</div>,
   DropdownMenuSeparator: () => <hr data-testid="dropdown-menu-separator" />,
+  DropdownMenuSub: ({ children }: any) => <div>{children}</div>,
+  DropdownMenuSubTrigger: ({ children }: any) => <div>{children}</div>,
+  DropdownMenuSubContent: ({ children }: any) => <div>{children}</div>,
+  DropdownMenuRadioGroup: ({ children, onValueChange }: any) => (
+    <div
+      onClick={(e: any) => {
+        const value = e.target.closest('[data-value]')?.getAttribute('data-value')
+        if (value) onValueChange(value)
+      }}
+    >
+      {children}
+    </div>
+  ),
+  DropdownMenuRadioItem: ({ children, value }: any) => (
+    <button data-value={value}>{children}</button>
+  ),
 }))
 
 vi.mock('@/components/ui/dialog', () => ({
@@ -207,6 +233,7 @@ vi.mock('lucide-react', () => ({
   Lock: () => <span data-testid="icon-lock">lock</span>,
   Bell: () => <span data-testid="icon-bell">bell</span>,
   ArrowLeft: () => <span data-testid="icon-arrow-left">arrow-left</span>,
+  SunMoon: () => <span data-testid="icon-sun-moon">sun-moon</span>,
 }))
 
 const mockUser = {
@@ -623,12 +650,23 @@ describe('AppSidebar', () => {
   })
 
   describe('Trash button', () => {
-    it('should allow clicking Trash button without errors', () => {
+    it('opens the trash dialog', () => {
       render(<AppSidebar />)
-      const trashButton = screen.getByText('Trash').closest('button')
+      expect(screen.queryByTestId('trash-dialog')).not.toBeInTheDocument()
 
-      // Should not throw error when clicked (currently a placeholder/no-op)
-      expect(() => fireEvent.click(trashButton!)).not.toThrow()
+      fireEvent.click(screen.getByText('Trash').closest('button')!)
+
+      expect(screen.getByTestId('trash-dialog')).toBeInTheDocument()
+    })
+  })
+
+  describe('Theme menu', () => {
+    it('sets the chosen theme', () => {
+      render(<AppSidebar />)
+
+      fireEvent.click(screen.getByText('Dark'))
+
+      expect(setThemeMock).toHaveBeenCalledWith('dark')
     })
   })
 

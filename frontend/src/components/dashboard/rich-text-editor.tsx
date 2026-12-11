@@ -40,7 +40,8 @@ interface RichTextEditorProps {
 export function RichTextEditor({ content, onChange, placeholder, disabled }: RichTextEditorProps) {
   const editor = useEditor({
     extensions: [
-      StarterKit,
+      // StarterKit 3 bundles Link; it's configured below instead.
+      StarterKit.configure({ link: false }),
       Placeholder.configure({
         placeholder: placeholder || 'Start writing...',
       }),

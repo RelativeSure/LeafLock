@@ -26,12 +26,13 @@ import {
 import { FileText, Lock, Pin, ArrowUpDown, Trash2, Search, X } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { logger } from '@/lib/logger'
+import { toast } from 'sonner'
+import { moveToTrashWithUndo } from '@/stores/trashWithUndo'
 
 type SortOption = 'updated' | 'created' | 'title'
 
 export function SidebarNoteList() {
-  const { notes, selectedNote, selectedFolder, selectNote, updateNote, moveToTrash } =
-    useNotesStore()
+  const { notes, selectedNote, selectedFolder, selectNote, updateNote } = useNotesStore()
 
   const [sortBy, setSortBy] = useState<SortOption>('updated')
   const [searchQuery, setSearchQuery] = useState('')
@@ -49,12 +50,10 @@ export function SidebarNoteList() {
 
   const handleDelete = async (noteId: string) => {
     try {
-      await moveToTrash(noteId)
-      if (selectedNote?.id === noteId) {
-        selectNote(null)
-      }
+      await moveToTrashWithUndo(noteId)
     } catch (error) {
       logger.error('Failed to delete note:', error)
+      toast.error('Failed to move note to trash')
     }
   }
 

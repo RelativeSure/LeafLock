@@ -43,6 +43,7 @@ import { useEffect, useRef, useState } from 'react'
 import { isDraftNoteId, useNotesStore } from '../../stores/notesStore'
 import { useEncryption } from '@/lib/encryption-context'
 import { toast } from 'sonner'
+import { moveToTrashWithUndo } from '@/stores/trashWithUndo'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -95,7 +96,6 @@ export function NoteEditor() {
   const {
     selectedNote,
     updateNote,
-    moveToTrash,
     selectNote,
     tags,
     createTag,
@@ -171,9 +171,10 @@ export function NoteEditor() {
       return
     }
     if (selectedNote) {
-      moveToTrash(selectedNote.id)
-      selectNote(null)
-      toast.success('Note moved to trash', { duration: 2000 })
+      moveToTrashWithUndo(selectedNote.id).catch((error) => {
+        logger.error('Failed to move note to trash:', error)
+        toast.error('Failed to move note to trash')
+      })
     }
   }
 

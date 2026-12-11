@@ -38,6 +38,7 @@ import {
 } from '@/components/ui/select'
 import { EncryptionLockedError } from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
+import { useEncryption } from '@/lib/encryption-context'
 
 interface AccountSearchParams {
   tab?: string
@@ -46,6 +47,7 @@ interface AccountSearchParams {
 export function AccountPage() {
   const navigate = useNavigate()
   const { user } = useAuthStore()
+  const { isUnlocked } = useEncryption()
   const { settings, updateSettings } = useSettingsStore()
   const { notes, folders, tags, createNote, createFolder, createTag } = useNotesStore()
   const { templates, createTemplate } = useTemplatesStore()
@@ -285,28 +287,22 @@ export function AccountPage() {
         </CardHeader>
         <CardContent className="space-y-6">
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-4">
               <div className="space-y-0.5">
-                <Label>Encryption Status</Label>
-                <p className="text-sm text-muted-foreground">Your data is encrypted at rest</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="h-2 w-2 rounded-full bg-green-500" />
-                <span className="text-sm font-medium">Enabled</span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <Label>Auto-save</Label>
+                <Label>End-to-end encryption</Label>
                 <p className="text-sm text-muted-foreground">
-                  Automatically save your notes while editing
+                  Notes are encrypted in your browser before they are sent. The key stays in this
+                  tab until you close it or sign out.
                 </p>
               </div>
-              <Switch
-                checked={settings.autoSave}
-                onCheckedChange={(checked) => updateSettings({ autoSave: checked })}
-              />
+              <div className="flex shrink-0 items-center gap-2">
+                <div
+                  className={`h-2 w-2 rounded-full ${isUnlocked ? 'bg-green-500' : 'bg-muted-foreground'}`}
+                />
+                <span className="text-sm font-medium">
+                  {isUnlocked ? 'Unlocked in this tab' : 'Locked'}
+                </span>
+              </div>
             </div>
           </div>
         </CardContent>

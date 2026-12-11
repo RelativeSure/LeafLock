@@ -4,6 +4,11 @@ import userEvent from '@testing-library/user-event'
 import { AccountPage } from '../account-page'
 
 // Mock ALL dependencies before imports
+const encryptionState = { isUnlocked: true }
+vi.mock('@/lib/encryption-context', () => ({
+  useEncryption: () => encryptionState,
+}))
+
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: vi.fn(() => vi.fn()),
   useSearch: vi.fn(() => ({ tab: 'profile' })),
@@ -238,21 +243,14 @@ vi.mock('@/components/ui/select', () => ({
       </select>
     </div>
   ),
-  SelectTrigger: ({ children, ...props }: any) => (
-    <div data-testid="select-trigger" {...props}>
-      {children}
-    </div>
-  ),
+  SelectTrigger: () => null,
   SelectValue: ({ placeholder, ...props }: any) => (
     <span data-testid="select-value" {...props}>
       {placeholder}
     </span>
   ),
-  SelectContent: ({ children, ...props }: any) => (
-    <div data-testid="select-content" {...props}>
-      {children}
-    </div>
-  ),
+  // Options must sit directly in the <select>, or the DOM drops them
+  SelectContent: ({ children }: any) => <>{children}</>,
   SelectItem: ({ children, value, ...props }: any) => (
     <option data-testid={`select-item-${value}`} value={value} {...props}>
       {children}
@@ -361,6 +359,7 @@ describe('AccountPage', () => {
       createTemplate: mockCreateTemplate,
     })
     vi.mocked(useToast).mockReturnValue({ toast: mockToast } as any)
+    encryptionState.isUnlocked = true
   })
 
   afterEach(() => {
@@ -649,7 +648,7 @@ describe('AccountPage', () => {
       const mockFile = new File(['invalid json content'], 'invalid.json', {
         type: 'application/json',
       })
-      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
       render(<AccountPage />)
 
@@ -749,74 +748,27 @@ describe('AccountPage', () => {
       expect(screen.getByText('Security Settings')).toBeInTheDocument()
     })
 
-    it('should display encryption status', () => {
+    it('shows that notes are unlocked in this tab', () => {
       render(<AccountPage />)
+      fireEvent.click(screen.getByTestId('security-tab'))
 
-      const securityTab = screen.getByTestId('security-tab')
-      fireEvent.click(securityTab)
-
-      expect(screen.getByText('Encryption Status')).toBeInTheDocument()
-      expect(screen.getByText('Your data is encrypted at rest')).toBeInTheDocument()
-      expect(screen.getByText('Enabled')).toBeInTheDocument()
+      expect(screen.getByText('End-to-end encryption')).toBeInTheDocument()
+      expect(screen.getByText('Unlocked in this tab')).toBeInTheDocument()
     })
 
-    it('should display auto-save toggle', () => {
+    it('shows Locked when there is no key in this tab', () => {
+      encryptionState.isUnlocked = false
       render(<AccountPage />)
+      fireEvent.click(screen.getByTestId('security-tab'))
 
-      const securityTab = screen.getByTestId('security-tab')
-      fireEvent.click(securityTab)
-
-      expect(screen.getByText('Auto-save')).toBeInTheDocument()
-      expect(screen.getByText('Automatically save your notes while editing')).toBeInTheDocument()
-
-      const switches = screen.getAllByTestId('switch')
-      const autoSaveSwitch = switches[0] // First switch in security tab
-      expect(autoSaveSwitch).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByText('Locked')).toBeInTheDocument()
     })
 
-    it('should handle auto-save toggle off', () => {
+    it('has no auto-save switch, since autosave cannot be turned off', () => {
       render(<AccountPage />)
+      fireEvent.click(screen.getByTestId('security-tab'))
 
-      const securityTab = screen.getByTestId('security-tab')
-      fireEvent.click(securityTab)
-
-      const switches = screen.getAllByTestId('switch')
-      const autoSaveSwitch = switches[0]
-      fireEvent.click(autoSaveSwitch)
-
-      expect(mockUpdateSettings).toHaveBeenCalledWith({ autoSave: false })
-    })
-
-    it('should handle auto-save toggle on', () => {
-      // Mock settings with autoSave disabled
-      vi.mocked(useSettingsStore).mockReturnValue({
-        settings: {
-          theme: 'system',
-          autoSave: false,
-          autoSaveInterval: 30,
-          defaultView: 'list',
-          notificationsEnabled: true,
-          emailNotifications: false,
-          encryptionEnabled: true,
-          language: 'en',
-          defaultNoteBehavior: 'last-seen',
-          profilePicture: { type: 'gravatar' },
-        },
-        updateSettings: mockUpdateSettings,
-      })
-
-      render(<AccountPage />)
-
-      const securityTab = screen.getByTestId('security-tab')
-      fireEvent.click(securityTab)
-
-      const switches = screen.getAllByTestId('switch')
-      const autoSaveSwitch = switches[0]
-      expect(autoSaveSwitch).toHaveAttribute('aria-checked', 'false')
-
-      fireEvent.click(autoSaveSwitch)
-
-      expect(mockUpdateSettings).toHaveBeenCalledWith({ autoSave: true })
+      expect(screen.queryByText('Auto-save')).not.toBeInTheDocument()
     })
   })
 
@@ -845,7 +797,7 @@ describe('AccountPage', () => {
       ).toBeInTheDocument()
 
       const switches = screen.getAllByTestId('switch')
-      const emailSwitch = switches[1] // Second switch (first is auto-save in security tab)
+      const emailSwitch = switches[0]
       expect(emailSwitch).toHaveAttribute('aria-checked', 'false')
     })
 
@@ -856,7 +808,7 @@ describe('AccountPage', () => {
       fireEvent.click(preferencesTab)
 
       const switches = screen.getAllByTestId('switch')
-      const emailSwitch = switches[1]
+      const emailSwitch = switches[0]
       fireEvent.click(emailSwitch)
 
       expect(mockUpdateSettings).toHaveBeenCalledWith({ emailNotifications: true })
@@ -875,7 +827,7 @@ describe('AccountPage', () => {
       expect(screen.getByTestId('select')).toBeInTheDocument()
     })
 
-    it('should handle default note behavior change', () => {
+    it('should handle default note behavior change', async () => {
       render(<AccountPage />)
 
       const preferencesTab = screen.getByTestId('preferences-tab')
@@ -888,7 +840,7 @@ describe('AccountPage', () => {
       fireEvent.change(select, { target: { value: 'new-note' } })
 
       // Wait for the async operation to complete
-      waitFor(() => {
+      await waitFor(() => {
         expect(mockUpdateSettings).toHaveBeenCalledWith({ defaultNoteBehavior: 'new-note' })
       })
     })
@@ -926,21 +878,18 @@ describe('AccountPage', () => {
     })
 
     it('should handle settings update failures', async () => {
-      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
       mockUpdateSettings.mockRejectedValueOnce(new Error('Update failed'))
 
       render(<AccountPage />)
 
-      const securityTab = screen.getByTestId('security-tab')
-      fireEvent.click(securityTab)
+      fireEvent.click(screen.getByTestId('preferences-tab'))
 
-      const switches = screen.getAllByTestId('switch')
-      const autoSaveSwitch = switches[0]
-      fireEvent.click(autoSaveSwitch)
+      const emailSwitch = screen.getAllByTestId('switch')[0]
+      fireEvent.click(emailSwitch)
 
-      // Wait for the async operation to complete
       await waitFor(() => {
-        expect(mockUpdateSettings).toHaveBeenCalledWith({ autoSave: false })
+        expect(mockUpdateSettings).toHaveBeenCalledWith({ emailNotifications: true })
       })
 
       // The error should be logged to console (but it might be caught and handled silently)

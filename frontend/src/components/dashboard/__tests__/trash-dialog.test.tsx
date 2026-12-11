@@ -123,7 +123,7 @@ describe('TrashDialog', () => {
 
     render(<TrashDialog />)
 
-    const restoreButton = await screen.findByRole('button', { name: /restore/i })
+    const restoreButton = await screen.findByRole('button', { name: /restore$/i })
     fireEvent.click(restoreButton)
 
     await waitFor(() => {
@@ -196,7 +196,7 @@ describe('TrashDialog', () => {
 
     render(<TrashDialog />)
 
-    const restoreButton = await screen.findByRole('button', { name: /restore/i })
+    const restoreButton = await screen.findByRole('button', { name: /restore$/i })
     fireEvent.click(restoreButton)
 
     await waitFor(() => {
@@ -280,7 +280,7 @@ describe('TrashDialog', () => {
 
     render(<TrashDialog />)
 
-    const restoreButton = await screen.findByRole('button', { name: /restore/i })
+    const restoreButton = await screen.findByRole('button', { name: /restore$/i })
     fireEvent.click(restoreButton)
 
     await waitFor(() => {
@@ -361,7 +361,7 @@ describe('TrashDialog', () => {
 
     render(<TrashDialog />)
 
-    const restoreButton = await screen.findByRole('button', { name: /restore/i })
+    const restoreButton = await screen.findByRole('button', { name: /restore$/i })
 
     getTrashedNotesMock.mockClear()
     fireEvent.click(restoreButton)
