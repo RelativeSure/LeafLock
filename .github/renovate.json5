@@ -3,7 +3,9 @@
   prConcurrentLimit: 5,
   prHourlyLimit: 10,
   rebaseWhen: 'conflicted',
-  dependencyDashboard: true,
+  dependencyDashboard: {
+    enabled: true,
+  },
   ignoreTests: true,
   pinDigests: false,
   gomod: {
