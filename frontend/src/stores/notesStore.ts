@@ -568,7 +568,11 @@ interface NotesState {
    * - Supports backlink discovery
    * - Used for knowledge graph navigation
    */
-  createNoteLink: (sourceNoteId: string, targetNoteId: string, linkText?: string) => Promise<NoteLink>
+  createNoteLink: (
+    sourceNoteId: string,
+    targetNoteId: string,
+    linkText?: string
+  ) => Promise<NoteLink>
 
   /**
    * Fetch all outbound links from specified note

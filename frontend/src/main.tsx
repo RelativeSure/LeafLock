@@ -30,7 +30,8 @@ const queryClient = new QueryClient({
 
 function showStartupError(error: unknown): void {
   const container = document.createElement('div')
-  container.style.cssText = 'font-family: system-ui; padding: 2rem; max-width: 600px; margin: 0 auto;'
+  container.style.cssText =
+    'font-family: system-ui; padding: 2rem; max-width: 600px; margin: 0 auto;'
   const heading = document.createElement('h1')
   heading.style.color = '#dc2626'
   heading.textContent = 'LeafLock failed to start'
