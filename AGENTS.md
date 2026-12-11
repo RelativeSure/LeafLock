@@ -6,7 +6,7 @@ Guide for coding agents (and humans) working on LeafLock, an end-to-end encrypte
 
 | Area | What |
 | --- | --- |
-| Backend | Go 1.25, Fiber v2, pgx (PostgreSQL 18), go-redis (Redis 8) |
+| Backend | Go 1.25, Fiber v2, pgx (PostgreSQL 19), go-redis (Redis 8) |
 | Frontend | React 19, TypeScript 5.9, Vite 7, TanStack Router, Zustand 5, TipTap 3 editor, shadcn/ui on Tailwind 4 |
 | Tooling | Node 26, pnpm 10.24.0 (`packageManager` in `frontend/package.json`), Vitest 4 |
 | Deploy | Docker Compose (`docker-compose.yml`), Helm (`helm/leaflock`, bundles PostgreSQL and Redis as StatefulSets on the official images); the frontend image serves with Caddy and proxies `/api/*` |

@@ -10,7 +10,7 @@ import { Aside, Card, CardGrid, Code } from '@astrojs/starlight/components';
 ## Schema Source
 
 - Canonical definition lives in `backend/database/schema.go` as a multi-line SQL string (`DatabaseSchema`).
-- Startup migrations execute this script against PostgreSQL 15+; incremental changes append to the same constant.
+- Startup migrations execute this script against PostgreSQL 19; incremental changes append to the same constant.
 - Every deployment must enable extensions: `uuid-ossp`, `pgcrypto`, and `pg_trgm`.
 
 <Aside type="tip">
