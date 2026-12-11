@@ -117,4 +117,4 @@ Run checks for what you touched, and report real output:
 
 ## Known gaps
 
-Open issues worth knowing before you build on these areas: #810 (no MFA setup UI), #813-#816 (UI, accessibility and cleanup), #819 and #820 (Lighthouse CI, lint rules), #823-#826 (test coverage gaps).
+Open issues worth knowing before you build on these areas: #810 (no MFA setup UI), #813-#816 (UI, accessibility and cleanup), #820 (lint rules), #823-#826 (test coverage gaps).

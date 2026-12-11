@@ -131,14 +131,14 @@ For single reference in HTML:
 
 Located at `.github/workflows/ci-frontend-lighthouse.yml`
 
-**What it does:**
-- Boots the stack with Docker Compose for realistic network and asset timing
-- Runs the production frontend build
-- Executes Lighthouse CI audits against the preview server
-- Uploads reports as workflow artifacts for manual inspection
+Runs on pull requests and pushes that touch `frontend/`:
 
-**Admin panel in Lighthouse runs:**
-- Sets `VITE_ENABLE_ADMIN_PANEL=true` so the UI contains the Admin section
+- Builds the frontend from the same commit and serves it with `pnpm preview` (no backend, so pages are audited signed out)
+- Audits `/login` and `/register` three times each with `pnpm run lhci` (`lhci autorun`, configured in `frontend/lighthouserc.json`)
+- Fails when a category's median score is below its threshold: performance 0.8, accessibility, best practices and SEO 0.9
+- Uploads the reports as the `lighthouse-report` artifact
+
+Run it locally after `pnpm run build` with Chrome installed: `pnpm run lhci`. Set `CHROME_PATH` if Chrome isn't on the `PATH`.
 
 ## Performance Optimization
 

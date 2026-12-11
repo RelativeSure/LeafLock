@@ -1,13 +1,26 @@
 name: CI - Frontend Lighthouse
 
-# Lighthouse audits a deployed frontend. The Railway deployment it used is
-# disabled, so automatic runs are commented out until a deployment URL exists.
+# Audits a production build of this commit, served by `vite preview`, against
+# the thresholds in frontend/lighthouserc.json. No backend runs, so pages are
+# audited as a signed-out visitor sees them.
 on:
-  # push:
-  #   branches: [main, master]
-  # pull_request:
-  #   branches: [main, master]
+  pull_request:
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/ci-frontend-lighthouse.yml'
+  push:
+    branches: [main, master]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/ci-frontend-lighthouse.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lighthouse:
@@ -18,14 +31,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      # Requires Railway (disabled).
-      # - name: Wait for Railway to deploy
-      #   run: |
-      #     echo "⏳ Waiting for Railway to auto-deploy commit ${{ github.sha }}..."
-      #     echo "Railway deploys on every push automatically."
-      #     echo "Sleeping 3 minutes to allow deployment to complete..."
-      #     sleep 180
 
       - name: Setup pnpm
         uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
@@ -43,29 +48,22 @@ jobs:
         working-directory: frontend
         run: pnpm install --frozen-lockfile
 
-      - name: Verify Chrome
-        run: |
-          CHROME_BIN="$(command -v google-chrome-stable || command -v google-chrome || command -v chromium-browser || true)"
-          if [ -z "$CHROME_BIN" ]; then
-            echo "❌ Chrome not found"
-            exit 1
-          fi
-          echo "✅ Using Chrome: $CHROME_BIN"
-          "$CHROME_BIN" --version
+      - name: Build
+        working-directory: frontend
+        run: pnpm run build
 
-      # Requires Railway (disabled): audits the Railway deployment URL.
-      # - name: Run Lighthouse CI on Railway deployment
-      #   working-directory: frontend
-      #   env:
-      #     DEPLOYMENT_URL: ${{ secrets.RAILWAY_FRONTEND_URL }}
-      #   run: |
-      #     echo "🔍 Running Lighthouse on Railway URL: $DEPLOYMENT_URL"
-      #     pnpm run lhci -- --config=lighthouserc.json --url="$DEPLOYMENT_URL"
+      # Starts `pnpm preview`, audits /login and /register three times each and
+      # fails when a category's median score is under its threshold.
+      - name: Run Lighthouse CI
+        working-directory: frontend
+        run: pnpm run lhci
 
-      # - name: Upload Lighthouse report
-      #   if: always()
-      #   uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
-      #   with:
-      #     name: lighthouse-report
-      #     path: frontend/.lighthouseci
-      #     retention-days: 7
+      - name: Upload Lighthouse report
+        if: always()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: lighthouse-report
+          path: frontend/.lighthouseci
+          # .lighthouseci is a dot-directory, which upload-artifact skips by default
+          include-hidden-files: true
+          retention-days: 7
