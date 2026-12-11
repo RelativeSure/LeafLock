@@ -6,33 +6,16 @@ const NoteEditor = React.lazy(() =>
 )
 
 export function DashboardView() {
-  const { selectedNote, createNote, notes } = useNotesStore()
+  const openDraftNote = useNotesStore((state) => state.openDraftNote)
 
   useEffect(() => {
-    // Create a new note when dashboard loads if no note is selected
-    const initializeNewNote = async () => {
-      // Only create a new note if no note is currently selected and we don't have a last seen note
-      if (!selectedNote) {
-        const lastSeenNoteId = localStorage.getItem('lastSeenNoteId')
-        const hasLastSeenNote = lastSeenNoteId && notes.some((note) => note.id === lastSeenNoteId)
-
-        if (!hasLastSeenNote) {
-          try {
-            // Create a new empty note - it won't be saved until user writes something
-            const newNote = await createNote({
-              title: '',
-              content: '',
-            })
-            console.log('Created new note on dashboard load:', newNote.id)
-          } catch (error) {
-            console.error('Failed to create new note:', error)
-          }
-        }
-      }
+    // ProtectedLayout has already loaded the notes and selected the last-seen
+    // one. With nothing to show (e.g. a new account), open an unsaved draft
+    // instead of storing an empty note on every visit (#807).
+    if (!useNotesStore.getState().selectedNote) {
+      openDraftNote()
     }
-
-    initializeNewNote()
-  }, []) // Only run on mount
+  }, [openDraftNote])
 
   return (
     <div className="h-full w-full flex flex-col bg-background">
