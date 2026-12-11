@@ -40,7 +40,7 @@ describe('UserAvatar', () => {
       settings: defaultSettings,
     } as any)
     vi.mocked(gravatarUtils.getUserInitials).mockReturnValue('TU')
-    vi.mocked(gravatarUtils.getGravatarUrl).mockReturnValue('https://gravatar.com/test')
+    vi.mocked(gravatarUtils.getGravatarUrl).mockResolvedValue('https://gravatar.com/test')
   })
 
   describe('Rendering', () => {
@@ -48,6 +48,7 @@ describe('UserAvatar', () => {
       render(<UserAvatar user={null} />)
 
       expect(screen.getByText('?')).toBeInTheDocument()
+      expect(gravatarUtils.getGravatarUrl).not.toHaveBeenCalled()
     })
 
     it('should render with gravatar by default', () => {

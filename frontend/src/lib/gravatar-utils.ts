@@ -1,21 +1,27 @@
-import CryptoJS from 'crypto-js'
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+}
 
 /**
- * Generate Gravatar URL from email address
+ * Generate Gravatar URL from email address.
+ * Uses the SHA-256 hash of the trimmed, lowercased email, like the backend
+ * (generateGravatarURL in backend/handlers/profile.go).
+ * Returns '' when Web Crypto is unavailable (non-HTTPS origin other than
+ * localhost), so callers fall back to initials.
  * @param email - User's email address
  * @param size - Size of the avatar (default: 200)
  * @param defaultImage - Default image type if Gravatar not found
  * @returns Gravatar URL
  */
-export function getGravatarUrl(
+export async function getGravatarUrl(
   email: string,
   size: number = 200,
   defaultImage: 'identicon' | 'monsterid' | 'wavatar' | 'retro' | 'robohash' | 'blank' = 'identicon'
-): string {
-  if (!email) return ''
+): Promise<string> {
+  if (!email || !globalThis.crypto?.subtle) return ''
 
-  // Create MD5 hash of email (lowercase, trimmed)
-  const hash = CryptoJS.MD5(email.toLowerCase().trim()).toString()
+  const hash = await sha256Hex(email.toLowerCase().trim())
 
   // Build Gravatar URL
   const baseUrl = 'https://www.gravatar.com/avatar'
@@ -37,7 +43,8 @@ export async function checkGravatarExists(email: string): Promise<boolean> {
   if (!email) return false
 
   try {
-    const url = getGravatarUrl(email, 1, 'blank')
+    const url = await getGravatarUrl(email, 1, 'blank')
+    if (!url) return false
     const response = await fetch(url, { method: 'HEAD' })
     return response.ok
   } catch {

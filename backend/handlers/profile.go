@@ -2,7 +2,7 @@ package handlers
 
 import (
 	"context"
-	"crypto/md5"
+	"crypto/sha256"
 	"encoding/hex"
 	"strings"
 	"time"
@@ -238,8 +238,8 @@ func generateGravatarURL(email string) string {
 	// Trim whitespace and convert to lowercase
 	email = strings.TrimSpace(strings.ToLower(email))
 
-	// Generate MD5 hash
-	hash := md5.Sum([]byte(email))
+	// Gravatar accepts SHA-256; the frontend (gravatar-utils.ts) uses the same hash
+	hash := sha256.Sum256([]byte(email))
 	hashStr := hex.EncodeToString(hash[:])
 
 	// Return Gravatar URL with default identicon and size 200

@@ -15,6 +15,29 @@ interface UserAvatarProps {
 export const UserAvatar = React.forwardRef<HTMLDivElement, UserAvatarProps>(
   ({ user, size = 32, className }, ref) => {
     const { settings } = useSettingsStore()
+    const pictureType = settings.profilePicture.type
+    // Only the default branch below shows a Gravatar.
+    const gravatarEmail =
+      user?.email && pictureType !== 'initials' && pictureType !== 'custom' ? user.email : ''
+    const [gravatarUrl, setGravatarUrl] = React.useState('')
+
+    React.useEffect(() => {
+      if (!gravatarEmail) {
+        setGravatarUrl('')
+        return
+      }
+      let cancelled = false
+      getGravatarUrl(gravatarEmail, size)
+        .then((url) => {
+          if (!cancelled) setGravatarUrl(url)
+        })
+        .catch(() => {
+          if (!cancelled) setGravatarUrl('')
+        })
+      return () => {
+        cancelled = true
+      }
+    }, [gravatarEmail, size])
 
     if (!user) {
       return (
@@ -57,10 +80,9 @@ export const UserAvatar = React.forwardRef<HTMLDivElement, UserAvatarProps>(
 
         case 'gravatar':
         default: {
-          const gravatarUrl = getGravatarUrl(user.email, size)
           return (
             <>
-              <AvatarImage src={gravatarUrl} alt={user.name || user.email} />
+              {gravatarUrl && <AvatarImage src={gravatarUrl} alt={user.name || user.email} />}
               <AvatarFallback>
                 {getUserInitials(user.name || user.email.split('@')[0])}
               </AvatarFallback>
