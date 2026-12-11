@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tag, Plus, Search, Edit2, Trash2 } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
+import type { Tag as TagModel } from '@/services/api'
 
 export function TagsPage() {
   const { tags, notes, createTag, deleteTag } = useNotesStore()
@@ -17,7 +18,7 @@ export function TagsPage() {
 
   const activeNotes = (notes || []).filter((note) => !note.isTrashed)
 
-  const filterTags = (tagList: any[]) => {
+  const filterTags = (tagList: TagModel[]) => {
     if (!searchQuery) return tagList
     return tagList.filter((tag) => tag.name.toLowerCase().includes(searchQuery.toLowerCase()))
   }

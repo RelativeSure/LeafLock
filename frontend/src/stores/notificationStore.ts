@@ -47,6 +47,7 @@
  */
 import { create } from 'zustand'
 import { notificationService, type Notification } from '@/services/api/notificationService'
+import { logger } from '@/lib/logger'
 
 interface NotificationState {
   /**
@@ -220,7 +221,7 @@ export const useNotificationStore = create<NotificationState>((set, _get) => ({
       const count = await notificationService.getUnreadCount()
       set({ unreadCount: count })
     } catch (error) {
-      console.error('Failed to fetch unread count:', error)
+      logger.error('Failed to fetch unread count:', error)
     }
   },
 

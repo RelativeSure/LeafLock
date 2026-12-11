@@ -129,9 +129,6 @@ export default defineConfig({
     // Increase chunk size warning threshold to account for the sodium WASM wrapper
     chunkSizeWarningLimit: 1600,
   },
-  define: {
-    'process.env.NODE_ENV': JSON.stringify('development'),
-  },
   server: {
     host: devServerHost,
     port: devServerPort,

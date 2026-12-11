@@ -22,6 +22,7 @@ import { exportNote, exportNotes, type ExportOptions } from '@/lib/export-utils'
 import { Note } from '@/services/api'
 import { toast } from 'sonner'
 import { Download, FileText, FileCode, FileType } from 'lucide-react'
+import { logger } from '@/lib/logger'
 
 interface ExportDialogProps {
   open: boolean
@@ -58,7 +59,7 @@ export function ExportDialog({ open, onOpenChange, notes, selectedNote, mode }: 
       onOpenChange(false)
       setFilename('')
     } catch (error) {
-      console.error('Export failed:', error)
+      logger.error('Export failed:', error)
       toast.error('Failed to export notes')
     } finally {
       setIsExporting(false)
@@ -96,7 +97,7 @@ export function ExportDialog({ open, onOpenChange, notes, selectedNote, mode }: 
           {/* Format Selection */}
           <div className="grid gap-2">
             <Label htmlFor="format">Export Format</Label>
-            <Select value={format} onValueChange={(value: any) => setFormat(value)}>
+            <Select value={format} onValueChange={(value) => setFormat(value as typeof format)}>
               <SelectTrigger id="format">
                 <SelectValue placeholder="Select format" />
               </SelectTrigger>

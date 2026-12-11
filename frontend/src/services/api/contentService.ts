@@ -1,5 +1,6 @@
 import { ApiClient } from './apiClient'
 import {
+  ApiNote,
   Note,
   Folder,
   Template,
@@ -22,10 +23,30 @@ function buildNotePayload(note: Partial<Note>) {
   }
 }
 
+/** A template as the API sends it; some older payloads used camelCase names. */
+interface ApiTemplate {
+  id: string
+  name?: string
+  description?: string
+  content?: string
+  tags?: string[]
+  icon?: string | null
+  is_public?: boolean
+  isPublic?: boolean
+  user_id?: string | null
+  userId?: string | null
+  created_at?: string
+  createdAt?: string
+  updated_at?: string
+  updatedAt?: string
+  usage_count?: number
+  usageCount?: number
+}
+
 class ContentService extends ApiClient {
   // Notes methods
   async getNotes(): Promise<Note[]> {
-    const response = await this.request<{ notes: any[] }>('/notes')
+    const response = await this.request<{ notes: ApiNote[] }>('/notes')
     const notes = response?.notes
     if (!Array.isArray(notes)) {
       return []
@@ -34,7 +55,7 @@ class ContentService extends ApiClient {
   }
 
   async getNote(id: string): Promise<Note> {
-    const response = await this.request<any>(`/notes/${id}`)
+    const response = await this.request<ApiNote | { note: ApiNote }>(`/notes/${id}`)
     if (response && typeof response === 'object' && 'note' in response) {
       return normalizeNoteResponse(response.note)
     }
@@ -44,7 +65,7 @@ class ContentService extends ApiClient {
   async createNote(note: Partial<Note>): Promise<Note> {
     const noteData = buildNotePayload(note)
 
-    const response = await this.request<any>('/notes', {
+    const response = await this.request<ApiNote | { note: ApiNote }>('/notes', {
       method: 'POST',
       body: JSON.stringify(noteData),
     })
@@ -59,7 +80,7 @@ class ContentService extends ApiClient {
   async updateNote(id: string, note: Partial<Note>): Promise<Note> {
     const noteData = buildNotePayload(note)
 
-    const response = await this.request<any>(`/notes/${id}`, {
+    const response = await this.request<ApiNote | { note: ApiNote }>(`/notes/${id}`, {
       method: 'PUT',
       body: JSON.stringify(noteData),
     })
@@ -78,7 +99,7 @@ class ContentService extends ApiClient {
   }
 
   async getTrash(): Promise<Note[]> {
-    const response = await this.request<{ notes: any[] }>('/notes/trash')
+    const response = await this.request<{ notes: ApiNote[] }>('/notes/trash')
     return (response.notes || []).map(normalizeNoteResponse)
   }
 
@@ -135,19 +156,19 @@ class ContentService extends ApiClient {
 
   // Templates methods
   async getTemplates(): Promise<Template[]> {
-    const response = await this.request<{ templates: any[] }>('/templates')
+    const response = await this.request<{ templates: ApiTemplate[] }>('/templates')
     const templates = Array.isArray(response.templates) ? response.templates : []
     return templates.map((template) => this.transformTemplateResponse(template))
   }
 
   async getTemplate(id: string): Promise<Template> {
-    const response = await this.request<any>(`/templates/${id}`)
+    const response = await this.request<ApiTemplate>(`/templates/${id}`)
     return this.transformTemplateResponse(response)
   }
 
   async createTemplate(template: Partial<Template>): Promise<Template> {
     const payload = this.buildTemplatePayload(template)
-    const response = await this.request<any>('/templates', {
+    const response = await this.request<ApiTemplate>('/templates', {
       method: 'POST',
       body: JSON.stringify(payload),
     })
@@ -156,7 +177,7 @@ class ContentService extends ApiClient {
 
   async updateTemplate(id: string, template: Partial<Template>): Promise<Template> {
     const payload = this.buildTemplatePayload(template)
-    const response = await this.request<any>(`/templates/${id}`, {
+    const response = await this.request<ApiTemplate>(`/templates/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     })
@@ -195,7 +216,7 @@ class ContentService extends ApiClient {
     }
   }
 
-  private transformTemplateResponse(data: any): Template {
+  private transformTemplateResponse(data: ApiTemplate): Template {
     if (!data) {
       throw new Error('Invalid template payload received from API')
     }
@@ -221,7 +242,7 @@ class ContentService extends ApiClient {
     }
   }
 
-  private normalizeIsoString(value: any): string {
+  private normalizeIsoString(value: unknown): string {
     if (!value) {
       return new Date().toISOString()
     }
@@ -238,9 +259,11 @@ class ContentService extends ApiClient {
       return value.toISOString()
     }
 
-    const parsed = new Date(value)
-    if (!Number.isNaN(parsed.getTime())) {
-      return parsed.toISOString()
+    if (typeof value === 'number') {
+      const parsed = new Date(value)
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toISOString()
+      }
     }
 
     return new Date().toISOString()

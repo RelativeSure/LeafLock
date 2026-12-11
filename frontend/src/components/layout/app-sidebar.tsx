@@ -58,6 +58,7 @@ import { authService } from '@/services/api/authService'
 import { useNotesStore } from '@/stores/notesStore'
 import { TemplatesDialog } from '../dashboard/templates-dialog'
 import { EncryptionLockedError } from '@/lib/encryption-utils'
+import { logger } from '@/lib/logger'
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const navigate = useNavigate()
@@ -102,7 +103,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     } catch (error) {
       // The user closed the unlock prompt; nothing was saved
       if (error instanceof EncryptionLockedError) return
-      console.error('Failed to create note:', error)
+      logger.error('Failed to create note:', error)
     }
   }
 
@@ -174,7 +175,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                         Tags
                       </Link>
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => console.log('Trash clicked')}>
+                    <DropdownMenuItem>
                       <Trash2 className="mr-2 h-4 w-4" />
                       Trash
                     </DropdownMenuItem>

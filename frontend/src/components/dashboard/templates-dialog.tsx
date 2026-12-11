@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import type { Template } from '@/types'
 import { EncryptionLockedError } from '@/lib/encryption-utils'
+import { logger } from '@/lib/logger'
 
 interface TemplatesDialogProps {
   open: boolean
@@ -84,7 +85,7 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
       onOpenChange(false)
     } catch (error) {
       if (error instanceof EncryptionLockedError) return
-      console.error('Failed to use template:', error)
+      logger.error('Failed to use template:', error)
     }
   }
 
@@ -92,7 +93,7 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
     try {
       await shareTemplate(templateId, !currentIsPublic)
     } catch (error) {
-      console.error('Failed to toggle share:', error)
+      logger.error('Failed to toggle share:', error)
     }
   }
 
@@ -100,7 +101,7 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
     try {
       await deleteTemplate(templateId)
     } catch (error) {
-      console.error('Failed to delete template:', error)
+      logger.error('Failed to delete template:', error)
     }
   }
 

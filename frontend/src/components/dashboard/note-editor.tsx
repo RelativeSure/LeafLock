@@ -80,6 +80,7 @@ import { EncryptionUnlockDialog } from './encryption-unlock-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 // Temporarily disable version history dialog to isolate post-login crash
 import { RichTextEditor } from './rich-text-editor'
+import { logger } from '@/lib/logger'
 
 interface SaveSnapshot {
   noteId: string
@@ -187,7 +188,7 @@ export function NoteEditor() {
         folderId: selectedNote.folderId,
       })
     } catch (error) {
-      console.error('Failed to duplicate note:', error)
+      logger.error('Failed to duplicate note:', error)
       toast.error('Failed to duplicate note', { duration: 3000 })
     }
   }
@@ -197,7 +198,7 @@ export function NoteEditor() {
       try {
         await updateNote(selectedNote.id, { pinned: !selectedNote.pinned })
       } catch (error) {
-        console.error('Failed to toggle pin:', error)
+        logger.error('Failed to toggle pin:', error)
       }
     }
   }
@@ -211,8 +212,7 @@ export function NoteEditor() {
 
       if (modifier && e.key === 's') {
         e.preventDefault()
-        // Auto-save is handled by the store, just show feedback
-        console.log('Note saved')
+        // Autosave already handles it; just keep the browser's save dialog away.
       } else if (modifier && e.key === 'p') {
         e.preventDefault()
         handleTogglePin()
@@ -276,7 +276,6 @@ export function NoteEditor() {
     }
     setSaveStatus('idle')
     if (selectedNote) {
-      console.log('[Editor] selection changed to note', selectedNote.id)
       setNoteTags(selectedNote.tags || [])
 
       // Always decrypt title and content since all notes are encrypted
@@ -287,7 +286,6 @@ export function NoteEditor() {
         const decryptData = async () => {
           try {
             isSyncingRef.current.syncing = true
-            console.log('[Editor] decrypt start', selectedNote.id)
             // Decrypt title
             const decryptedTitle = selectedNote.title ? await decryptText(selectedNote.title) : ''
             if (decryptedTitle !== title) {
@@ -323,15 +321,13 @@ export function NoteEditor() {
 
             setIsDecrypting(false)
             isSyncingRef.current.syncing = false
-            console.log('[Editor] decrypt done', selectedNote.id)
           } catch (err) {
-            console.error('[v0] Decryption failed:', err)
+            logger.error('Decryption failed:', err)
             setDecryptError('Failed to decrypt note. The password may be incorrect.')
             if (title !== '') setTitle('')
             if (displayContent !== '') setDisplayContent('')
             setIsDecrypting(false)
             isSyncingRef.current.syncing = false
-            console.log('[Editor] decrypt failed', selectedNote.id)
           }
         }
 
@@ -442,7 +438,7 @@ export function NoteEditor() {
       }
       if (isShown(savedId) || isShown(snap.noteId)) setSaveStatus('saved')
     } catch (err) {
-      console.error('[Editor] Failed to save note:', err)
+      logger.error('[Editor] Failed to save note:', err)
       if (isShown(snap.noteId)) setSaveStatus('error')
       toast.error('Failed to save note', { duration: 3000 })
     } finally {

@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react'
 import { socialService } from '@/services/api'
+import { logger } from '@/lib/logger'
 
 interface User {
   id: string
@@ -17,7 +18,7 @@ export function useCollaboration() {
   const loadSharedUsers = useCallback(async (noteId: string) => {
     try {
       const collaborators = await socialService.getCollaborators(noteId)
-      const users = collaborators.map((c: any, index: number) => ({
+      const users = collaborators.map((c, index) => ({
         id: c.userId || `user-${index}`,
         name: c.email?.split('@')[0] || 'User',
         email: c.email || '',
@@ -25,7 +26,7 @@ export function useCollaboration() {
       }))
       setSharedUsers((prev) => ({ ...prev, [noteId]: users }))
     } catch (error) {
-      console.error('Failed to load collaborators:', error)
+      logger.error('Failed to load collaborators:', error)
     }
   }, [])
 

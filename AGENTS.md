@@ -78,6 +78,7 @@ Health: `GET /api/v1/health/live` (process up) and `/api/v1/health/ready` (templ
 - All API calls go through the single Bearer-aware client in `services/api/apiClient.ts`; don't add a second fetch wrapper. A 401 clears the session and redirects to `/login`.
 - `libsodium-wrappers-sumo` and `libsodium-sumo` stay pinned to 0.7.15 (dependency plus `pnpm.overrides`): 0.7.16 ships without `libsodium-sumo.mjs` and breaks the build. Moving to 0.8 is a separate change to the encryption code.
 - Keep all `@tiptap/*` packages on one version. Since 3.30, a destroyed editor has a null schema, so guard `editor.isDestroyed` before calling `getHTML()`.
+- `logger.debug`/`info` print only in dev builds; `warn`/`error` always print. Never log note content, keys, salts, tokens or user details. Show user-facing failures with a toast.
 - Check `backend/routes.go` and the handler's request/response structs before calling an endpoint. Several list endpoints wrap results (`{notes}`, `{versions}`, `{collaborators}`).
 
 ## Hard rules (enforced)
@@ -87,6 +88,7 @@ Health: `GET /api/v1/health/live` (process up) and `/api/v1/health/ready` (templ
 | React files are `.tsx`; no `.jsx` anywhere in `frontend/` | `frontend/scripts/check-no-jsx.sh` (runs in `lint` and `build`) |
 | UI uses the shadcn components in `src/components/ui/`; no raw `<button>`, `<input>`, `<select>`, `<textarea>`, no pass-through wrappers | `frontend/scripts/check-shadcn-compliance.sh` |
 | No `.md` files in `frontend/src` | `frontend/scripts/check-frontend-docs.sh` |
+| No `any` and no `console.*` in `frontend/src` (tests excepted); log through `logger` in `src/lib/logger.ts` | ESLint (`no-explicit-any`, `no-console`) |
 | Go passes golangci-lint (errcheck, govet, ineffassign, staticcheck, unused) | CI (`ci-backend-lint.yml`); gofmt runs only in the pre-commit hook |
 | Shell, YAML, JSON, Dockerfile, Markdown, secrets | MegaLinter (`.github/.mega-linter.yml`) |
 | No secrets in commits | gitleaks and secretlint |
@@ -95,7 +97,6 @@ Add new shadcn components with `pnpm dlx shadcn@latest add <component>`; check <
 
 ## Conventions (not enforced by tooling)
 
-- Avoid `any` and `console.log` in new frontend code (ESLint currently allows both; don't add more).
 - Prettier: 2 spaces, single quotes, no semicolons. Go: CamelCase exports, `SomethingService` interfaces.
 - UI: keyboard reachable, accessible names on icon-only buttons, 4.5:1 text contrast, touch targets ≥44px, works in dark mode.
 - Conventional commits scoped by directory, e.g. `fix(backend): ...`, `feat(frontend): ...`.
@@ -117,4 +118,4 @@ Run checks for what you touched, and report real output:
 
 ## Known gaps
 
-Open issues worth knowing before you build on these areas: #810 (no MFA setup UI), #813-#816 (UI, accessibility and cleanup), #820 (lint rules), #823-#826 (test coverage gaps).
+Open issues worth knowing before you build on these areas: #810 (no MFA setup UI), #813-#816 (UI, accessibility and cleanup), #823-#826 (test coverage gaps).

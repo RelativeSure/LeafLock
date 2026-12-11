@@ -4,8 +4,16 @@ import { Tag, UserSettings, Note, normalizeNoteResponse } from './types'
 class OrganizationService extends ApiClient {
   // Tags methods
   async getTags(): Promise<Tag[]> {
-    const response = await this.request<{ tags: Tag[] }>('/tags')
-    return response.tags || []
+    const response = await this.request<{
+      tags: Array<Partial<Tag> & { id: string; created_at?: string; user_id?: string }>
+    }>('/tags')
+    return (response.tags || []).map((tag) => ({
+      id: tag.id,
+      name: tag.name ?? '',
+      color: tag.color ?? '',
+      userId: tag.user_id ?? tag.userId ?? '',
+      createdAt: tag.created_at ?? tag.createdAt,
+    }))
   }
 
   /** `POST /tags` answers `{ id, message }`; the tag is rebuilt from the request. */

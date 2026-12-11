@@ -79,6 +79,7 @@ export interface Tag {
   name: string
   color: string
   userId: string
+  createdAt?: string
 }
 
 export interface NoteVersion {
@@ -108,10 +109,81 @@ export interface UserSettings {
   }
 }
 
-export function normalizeNoteResponse(note: any): Note {
-  if (!note) {
+/** A note as the API sends it. Some older payloads used camelCase names. */
+export interface ApiNote {
+  id: string
+  title_encrypted?: string
+  title?: string
+  content_encrypted?: string
+  content?: string
+  folder_id?: string | null
+  folderId?: string | null
+  tags?: string[]
+  created_at?: string
+  createdAt?: string
+  updated_at?: string
+  updatedAt?: string
+  deleted_at?: string | null
+  trashed_at?: string | null
+  shared_with?: string[]
+  sharedWith?: string[]
+  is_pinned?: boolean
+  pinned?: boolean
+  pinned_order?: number
+  pinnedOrder?: number
+  is_locked?: boolean
+  locked?: boolean
+  encryption_version?: number
+  encryptionVersion?: number
+  user_id?: string
+  userId?: string
+  is_template?: boolean
+  isTemplate?: boolean
+}
+
+/** `POST /notes/:id/links` returns one; `GET .../links` and `.../backlinks` return lists. */
+export interface NoteLink {
+  id: string
+  source_note_id: string
+  target_note_id: string
+  link_text?: string
+  created_at: string
+  source_note_title_encrypted?: string
+}
+
+export interface CreateShareLinkOptions {
+  permission: 'read' | 'write'
+  /** "1h", "24h", "7d", "30d"; omit for no expiry */
+  expires_in?: string
+  max_uses?: number
+  password?: string
+}
+
+export interface UpdateShareLinkOptions {
+  permission?: 'read' | 'write'
+  expires_in?: string
+}
+
+export interface ShareLink {
+  id: string
+  token: string
+  note_id: string
+  permission: string
+  expires_at?: string
+  max_uses?: number
+  use_count: number
+  is_active: boolean
+  has_password: boolean
+  created_at: string
+  last_accessed_at?: string
+  share_url: string
+}
+
+export function normalizeNoteResponse(raw: unknown): Note {
+  if (!raw || typeof raw !== 'object') {
     throw new Error('Invalid note payload received from API')
   }
+  const note = raw as ApiNote
 
   const createdAt = note.created_at || note.createdAt || new Date().toISOString()
   const updatedAt = note.updated_at || note.updatedAt || createdAt

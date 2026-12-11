@@ -24,6 +24,7 @@ import {
 import { Search, X, Filter, Calendar, Folder, Tag, Clock, Pin, Lock, FileText } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { useDecryptedNotes } from '@/hooks/use-decrypted-notes'
+import type { Note } from '@/services/api'
 
 interface SearchFilters {
   query: string
@@ -39,7 +40,7 @@ interface SearchFilters {
 export function AdvancedSearchBar() {
   const { notes, folders, tags, selectNote } = useNotesStore()
   const [isOpen, setIsOpen] = useState(false)
-  const [results, setResults] = useState<any[]>([])
+  const [results, setResults] = useState<Note[]>([])
   const [filters, setFilters] = useState<SearchFilters>({
     query: '',
     folderId: null,
@@ -355,8 +356,11 @@ export function AdvancedSearchBar() {
                         </label>
                         <Select
                           value={filters.dateRange}
-                          onValueChange={(value: any) =>
-                            setFilters((prev) => ({ ...prev, dateRange: value }))
+                          onValueChange={(value) =>
+                            setFilters((prev) => ({
+                              ...prev,
+                              dateRange: value as SearchFilters['dateRange'],
+                            }))
                           }
                         >
                           <SelectTrigger>
@@ -425,8 +429,11 @@ export function AdvancedSearchBar() {
                         </label>
                         <Select
                           value={filters.sortBy}
-                          onValueChange={(value: any) =>
-                            setFilters((prev) => ({ ...prev, sortBy: value }))
+                          onValueChange={(value) =>
+                            setFilters((prev) => ({
+                              ...prev,
+                              sortBy: value as SearchFilters['sortBy'],
+                            }))
                           }
                         >
                           <SelectTrigger>

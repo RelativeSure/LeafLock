@@ -45,6 +45,7 @@
  */
 import { create } from 'zustand'
 import { contentService, type Template } from '@/services/api'
+import { logger } from '@/lib/logger'
 
 interface TemplatesState {
   /**
@@ -226,7 +227,7 @@ export const useTemplatesStore = create<TemplatesState>((set, get) => ({
   loadTemplates: async () => {
     const storedUser = localStorage.getItem('user')
     if (!storedUser) {
-      console.log('📋 Templates: No user found in localStorage')
+      logger.debug('📋 Templates: No user found in localStorage')
       return
     }
 
@@ -235,7 +236,7 @@ export const useTemplatesStore = create<TemplatesState>((set, get) => ({
     set({ isLoading: true })
     try {
       const templatesData = await contentService.getTemplates()
-      console.log('📋 Templates: Loaded', templatesData.length, 'templates from API')
+      logger.debug('📋 Templates: Loaded', templatesData.length, 'templates from API')
 
       const isStarterTemplate = (template: Template) =>
         (template.tags || []).map((tag) => tag.toLowerCase()).includes('system')
@@ -246,7 +247,7 @@ export const useTemplatesStore = create<TemplatesState>((set, get) => ({
         (t) => t.isPublic && !isStarterTemplate(t) && t.userId !== user.id
       )
 
-      console.log('📋 Templates: Categorized -', {
+      logger.debug('📋 Templates: Categorized -', {
         user: userTemplates.length,
         starter: starterTemplates.length,
         community: communityTemplates.length,
@@ -258,7 +259,7 @@ export const useTemplatesStore = create<TemplatesState>((set, get) => ({
         communityTemplates,
       })
     } catch (error) {
-      console.error('❌ Templates: Failed to load templates:', error)
+      logger.error('❌ Templates: Failed to load templates:', error)
     } finally {
       set({ isLoading: false })
     }
@@ -274,7 +275,7 @@ export const useTemplatesStore = create<TemplatesState>((set, get) => ({
           userId = parsed.id
         }
       } catch (error) {
-        console.warn('Failed to parse stored user while creating template:', error)
+        logger.warn('Failed to parse stored user while creating template:', error)
       }
     }
 
@@ -299,7 +300,7 @@ export const useTemplatesStore = create<TemplatesState>((set, get) => ({
       await get().loadTemplates()
       return newTemplate
     } catch (error) {
-      console.error('Failed to create template:', error)
+      logger.error('Failed to create template:', error)
       throw error
     }
   },
@@ -318,7 +319,7 @@ export const useTemplatesStore = create<TemplatesState>((set, get) => ({
         try {
           baseTemplate = await contentService.getTemplate(id)
         } catch (error) {
-          console.error('Failed to fetch template before update:', error)
+          logger.error('Failed to fetch template before update:', error)
         }
       }
 
@@ -351,7 +352,7 @@ export const useTemplatesStore = create<TemplatesState>((set, get) => ({
       await contentService.updateTemplate(id, payload)
       await get().loadTemplates()
     } catch (error) {
-      console.error('Failed to update template:', error)
+      logger.error('Failed to update template:', error)
       throw error
     }
   },
@@ -365,7 +366,7 @@ export const useTemplatesStore = create<TemplatesState>((set, get) => ({
         communityTemplates: state.communityTemplates.filter((template) => template.id !== id),
       }))
     } catch (error) {
-      console.error('Failed to delete template:', error)
+      logger.error('Failed to delete template:', error)
       throw error
     }
   },
@@ -378,7 +379,7 @@ export const useTemplatesStore = create<TemplatesState>((set, get) => ({
         tags: note.tags,
       }
     } catch (error) {
-      console.error('Failed to apply template:', error)
+      logger.error('Failed to apply template:', error)
       throw error
     }
   },
@@ -387,7 +388,7 @@ export const useTemplatesStore = create<TemplatesState>((set, get) => ({
     try {
       await get().updateTemplate(id, { isPublic })
     } catch (error) {
-      console.error('Failed to share template:', error)
+      logger.error('Failed to share template:', error)
       throw error
     }
   },

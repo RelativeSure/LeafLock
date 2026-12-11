@@ -24,6 +24,7 @@ import {
 import { Checkbox } from '@/components/ui/checkbox'
 import { Move, Tag, Trash2, X, Folder, FileText } from 'lucide-react'
 import type { Note as _Note, Folder as _FolderType } from '@/types'
+import { logger } from '@/lib/logger'
 
 interface BulkOperationsBarProps {
   selectedNotes: string[]
@@ -118,7 +119,7 @@ export function BulkOperationsBar({ selectedNotes, onClose }: BulkOperationsBarP
       }
 
       if (result.errors.length > 0) {
-        console.error('Bulk delete errors:', result.errors)
+        logger.error('Bulk delete errors:', result.errors)
       }
 
       setShowDeleteDialog(false)

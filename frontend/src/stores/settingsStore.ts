@@ -54,6 +54,7 @@
  */
 import { create } from 'zustand'
 import { organizationService, type UserSettings } from '@/services/api'
+import { logger } from '@/lib/logger'
 
 interface SettingsState {
   /**
@@ -144,7 +145,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
       const userSettings = await organizationService.getSettings()
       set({ settings: userSettings })
     } catch (error) {
-      console.error('Failed to load settings:', error)
+      logger.error('Failed to load settings:', error)
       // Use default settings if loading fails
       set({ settings: defaultSettings })
     } finally {
@@ -160,7 +161,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
       const updatedSettings = await organizationService.updateSettings(newSettings)
       set({ settings: updatedSettings })
     } catch (error) {
-      console.error('Failed to update settings:', error)
+      logger.error('Failed to update settings:', error)
       throw error
     }
   },

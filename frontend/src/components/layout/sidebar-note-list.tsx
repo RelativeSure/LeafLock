@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/context-menu'
 import { FileText, Lock, Pin, ArrowUpDown, Trash2, Search, X } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
+import { logger } from '@/lib/logger'
 
 type SortOption = 'updated' | 'created' | 'title'
 
@@ -42,7 +43,7 @@ export function SidebarNoteList() {
     try {
       await updateNote(noteId, { pinned: !currentlyPinned })
     } catch (error) {
-      console.error('Failed to toggle pin:', error)
+      logger.error('Failed to toggle pin:', error)
     }
   }
 
@@ -53,7 +54,7 @@ export function SidebarNoteList() {
         selectNote(null)
       }
     } catch (error) {
-      console.error('Failed to delete note:', error)
+      logger.error('Failed to delete note:', error)
     }
   }
 

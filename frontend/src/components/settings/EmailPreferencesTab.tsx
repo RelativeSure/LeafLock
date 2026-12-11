@@ -39,7 +39,7 @@ export function EmailPreferencesTab() {
   const fetchPreferences = async () => {
     try {
       setIsLoading(true)
-      const data = await apiClient.get<any>('/settings')
+      const data = await apiClient.get<Partial<EmailPreferences>>('/settings')
 
       setPreferences({
         email_notifications: data.email_notifications || false,

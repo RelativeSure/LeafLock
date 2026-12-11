@@ -1,3 +1,5 @@
+import { logger } from './logger'
+
 /**
  * Dynamic configuration utility for Railway deployments
  * Automatically detects service URLs based on environment
@@ -79,7 +81,6 @@ function resolveApiUrl(): string {
     !getEnvVar('VITEST')
   ) {
     if (typeof window !== 'undefined') {
-      console.log('🔧 Railway preview detected: using same-origin API URL')
       return `${window.location.origin}/api/v1`
     }
   }
@@ -200,26 +201,15 @@ export function getConfig(overrides?: Partial<Config>): Config {
 }
 
 /**
- * Log configuration for debugging
+ * Print the resolved configuration in dev builds.
  */
 export function logConfig(): void {
-  const isDev = getEnvVar('DEV') === 'true' || getEnvVar('NODE_ENV') === 'development'
-  // Always log in test environment or when explicitly requested
-  const shouldLog = isDev || getEnvVar('VITE_API_URL') || getEnvVar('RAILWAY_ENVIRONMENT')
-  if (shouldLog) {
-    console.log('LeafLock Configuration:', {
-      apiUrl: config.apiUrl,
-      environment: config.environment,
-      isRailway: config.isRailway,
-      serviceName: config.serviceName,
-      envVars: {
-        VITE_API_URL: getEnvVar('VITE_API_URL'),
-        RAILWAY_ENVIRONMENT: getEnvVar('RAILWAY_ENVIRONMENT'),
-        RAILWAY_SERVICE_NAME: getEnvVar('RAILWAY_SERVICE_NAME'),
-        RAILWAY_INTERNAL_HOST: getEnvVar('RAILWAY_INTERNAL_HOST'),
-      },
-    })
-  }
+  logger.debug('LeafLock configuration:', {
+    apiUrl: config.apiUrl,
+    environment: config.environment,
+    isRailway: config.isRailway,
+    serviceName: config.serviceName,
+  })
 }
 
 export default config

@@ -222,7 +222,7 @@ describe('encryption-utils', () => {
       const key = await deriveKey(password, salt)
 
       expect(key).toBe('derived-key-base64')
-      expect(mockSodium.crypto_generichash).toHaveBeenCalledWith(16, expect.any(Uint8Array))
+      expect(mockSodium.crypto_generichash).toHaveBeenCalledWith(16, expect.any(Uint8Array), null)
     })
   })
 
@@ -496,7 +496,7 @@ describe('encryption-utils', () => {
 
       await (await import('../encryption-utils')).setStoredSalt('test-salt')
 
-      expect(mockSodium.crypto_generichash).toHaveBeenCalledWith(16, expect.any(Uint8Array))
+      expect(mockSodium.crypto_generichash).toHaveBeenCalledWith(16, expect.any(Uint8Array), null)
       expect(mockSetItem).toHaveBeenCalledWith(
         ENCRYPTION_SALT_STORAGE_KEY,
         'normalized-salt-base64'

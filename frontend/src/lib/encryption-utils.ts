@@ -29,7 +29,7 @@ export async function deriveKey(password: string, saltInput: string): Promise<st
     const raw = sanitize(raw0)
     const candidates: Array<[string, number]> = [
       [raw, s.base64_variants.ORIGINAL],
-      [raw, s.base64_variants.NO_PADDING],
+      [raw, s.base64_variants.ORIGINAL_NO_PADDING],
       [raw, s.base64_variants.URLSAFE],
       [raw, s.base64_variants.URLSAFE_NO_PADDING],
     ]
@@ -95,19 +95,12 @@ export async function deriveKey(password: string, saltInput: string): Promise<st
     if (decoded.length === s.crypto_pwhash_SALTBYTES) return decoded
     // Normalize any other length (e.g., 32-byte salt) to required 16 bytes using a hash
     try {
-      return s.crypto_generichash(s.crypto_pwhash_SALTBYTES, decoded)
+      return s.crypto_generichash(s.crypto_pwhash_SALTBYTES, decoded, null)
     } catch {
       return null
     }
   })()
   if (!salt) {
-    if (process.env.NODE_ENV !== 'production') {
-      const raw = sanitize(saltInput)
-      console.error('[Encryption] Invalid salt format', {
-        inputLen: raw ? raw.length : 0,
-        prefix: raw ? raw.slice(0, 12) : '',
-      })
-    }
     throw new Error('Invalid encryption salt format. Please log in again to refresh the session.')
   }
 
@@ -222,7 +215,7 @@ export async function setStoredSalt(saltInput: string) {
     })()
     const candidates: Array<[string, number]> = [
       [raw, s.base64_variants.ORIGINAL],
-      [raw, s.base64_variants.NO_PADDING],
+      [raw, s.base64_variants.ORIGINAL_NO_PADDING],
       [raw, s.base64_variants.URLSAFE],
       [raw, s.base64_variants.URLSAFE_NO_PADDING],
     ]
@@ -281,7 +274,7 @@ export async function setStoredSalt(saltInput: string) {
         ? decoded
         : (() => {
             try {
-              return s.crypto_generichash(s.crypto_pwhash_SALTBYTES, decoded)
+              return s.crypto_generichash(s.crypto_pwhash_SALTBYTES, decoded, null)
             } catch {
               return null
             }

@@ -33,6 +33,17 @@ describe('organizationService', () => {
       expect(tags).toEqual(mockTags)
     })
 
+    it('reads created_at as createdAt', async () => {
+      const { organizationService, requestSpy } = await setupOrganizationService()
+      requestSpy.mockResolvedValue({
+        tags: [{ id: 'tag-1', name: 'work', color: 'blue', created_at: '2026-01-02T03:04:05Z' }],
+      })
+
+      const [tag] = await organizationService.getTags()
+
+      expect(tag.createdAt).toBe('2026-01-02T03:04:05Z')
+    })
+
     it('creates a tag', async () => {
       const { organizationService, requestSpy } = await setupOrganizationService()
       requestSpy.mockResolvedValue({ id: 'tag-1', message: 'Tag created successfully' })
