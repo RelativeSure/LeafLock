@@ -5,7 +5,8 @@ import { useNotesStore } from '@/stores/notesStore'
 import { useEncryption } from '@/lib/encryption-context'
 import type { Note } from '@/types'
 
-vi.mock('@/stores/notesStore', () => ({
+vi.mock('@/stores/notesStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/stores/notesStore')>()),
   useNotesStore: vi.fn(),
 }))
 
@@ -34,9 +35,9 @@ vi.mock('@/components/ui/textarea', () => ({
 }))
 
 vi.mock('../rich-text-editor', () => ({
-  RichTextEditor: ({ value, onChange }: any) => (
+  RichTextEditor: ({ value, onChange, disabled }: any) => (
     <div data-testid="rich-text-editor">
-      <textarea value={value} onChange={(e) => onChange(e.target.value)} />
+      <textarea value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
     </div>
   ),
 }))
@@ -297,5 +298,231 @@ describe('NoteEditor', () => {
 
     await renderEditor()
     expect(document.body).toBeTruthy()
+  })
+
+  // Issue #808: while createNote waits for the API the editor still shows the
+  // previous note, so typing there was lost when the new note got selected.
+  it('disables title and body while a new note is being created', async () => {
+    vi.mocked(useNotesStore).mockReturnValue({
+      selectedNote: mockNote,
+      updateNote: mockUpdateNote,
+      createNote: mockCreateNote,
+      notes: [mockNote],
+      selectNote: vi.fn(),
+      isCreatingNote: true,
+    } as any)
+
+    await renderEditor()
+
+    expect(screen.getByPlaceholderText('Add Title')).toBeDisabled()
+    expect(screen.getByTestId('rich-text-editor').querySelector('textarea')).toBeDisabled()
+  })
+
+  it('autosaves a title-only edit', async () => {
+    await renderEditor()
+    await waitFor(() => expect(screen.getByDisplayValue('Test Note')).toBeEnabled())
+    vi.useFakeTimers()
+
+    fireEvent.change(screen.getByDisplayValue('Test Note'), { target: { value: 'Renamed' } })
+    await vi.advanceTimersByTimeAsync(600)
+    await Promise.resolve()
+
+    expect(mockEncryptText).toHaveBeenCalledWith('Renamed')
+    expect(mockUpdateNote).toHaveBeenCalledWith(
+      'note-1',
+      expect.objectContaining({ title: 'Renamed' })
+    )
+  })
+
+  describe('drafts (#807)', () => {
+    const draft: Note = { ...mockNote, id: 'draft-abc', title: '', content: '' }
+    const mockSaveDraftNote = vi.fn()
+    const mockSelectNote = vi.fn()
+    const mockMoveToTrash = vi.fn()
+    const storeWith = (selectedNote: Note) =>
+      ({
+        selectedNote,
+        updateNote: mockUpdateNote,
+        createNote: mockCreateNote,
+        saveDraftNote: mockSaveDraftNote,
+        selectNote: mockSelectNote,
+        moveToTrash: mockMoveToTrash,
+        notes: [],
+      }) as any
+
+    beforeEach(() => {
+      vi.mocked(useNotesStore).mockReturnValue(storeWith(draft))
+    })
+
+    it('disables Pin and Share for a draft', async () => {
+      await renderEditor({ expectDecrypt: false })
+      expect(screen.getByRole('button', { name: /pin/i })).toBeDisabled()
+      expect(screen.getByRole('button', { name: /share/i })).toBeDisabled()
+    })
+
+    it('saves a draft through saveDraftNote, not updateNote', async () => {
+      await renderEditor({ expectDecrypt: false })
+      vi.useFakeTimers()
+
+      fireEvent.change(screen.getByPlaceholderText('Add Title'), { target: { value: 'Draft' } })
+      await vi.advanceTimersByTimeAsync(600)
+
+      expect(mockSaveDraftNote).toHaveBeenCalledWith(
+        'draft-abc',
+        expect.objectContaining({ title: 'Draft' })
+      )
+      expect(mockUpdateNote).not.toHaveBeenCalled()
+    })
+
+    it('keeps what the user typed when the draft becomes a stored note', async () => {
+      const { rerender } = await renderEditor({ expectDecrypt: false })
+      vi.useFakeTimers()
+      fireEvent.change(screen.getByPlaceholderText('Add Title'), { target: { value: 'Typed' } })
+      await vi.advanceTimersByTimeAsync(600)
+      expect(mockSaveDraftNote).toHaveBeenCalled()
+
+      // The store now selects the created note; its stored title is older
+      fireEvent.change(screen.getByPlaceholderText('Add Title'), {
+        target: { value: 'Typed more' },
+      })
+      mockDecryptText.mockClear()
+      vi.mocked(useNotesStore).mockReturnValue(
+        storeWith({ ...mockNote, id: 'note-new', title: 'Typed' })
+      )
+      rerender(<NoteEditor />)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(screen.getByPlaceholderText('Add Title')).toHaveValue('Typed more')
+      expect(mockDecryptText).not.toHaveBeenCalled()
+    })
+
+    it('discards a draft on delete without calling the API', async () => {
+      await renderEditor({ expectDecrypt: false })
+
+      fireEvent.keyDown(window, { key: 'd', ctrlKey: true, metaKey: true })
+
+      expect(mockSelectNote).toHaveBeenCalledWith(null)
+      expect(mockMoveToTrash).not.toHaveBeenCalled()
+    })
+  })
+
+  // Issue #809: an edit made less than 500ms before leaving the note was lost.
+  describe('pending save on leave (#809)', () => {
+    const otherNote: Note = { ...mockNote, id: 'note-2', title: 'Other', content: 'Other body' }
+    const typeInBody = (value: string) =>
+      fireEvent.change(screen.getByTestId('rich-text-editor').querySelector('textarea')!, {
+        target: { value },
+      })
+
+    it('saves the previous note right away when switching notes', async () => {
+      const { rerender } = await renderEditor()
+      typeInBody('Last words')
+
+      vi.mocked(useNotesStore).mockReturnValue({
+        selectedNote: otherNote,
+        updateNote: mockUpdateNote,
+        createNote: mockCreateNote,
+        notes: [mockNote, otherNote],
+        selectNote: vi.fn(),
+      } as any)
+      rerender(<NoteEditor />)
+
+      await waitFor(() =>
+        expect(mockUpdateNote).toHaveBeenCalledWith(
+          'note-1',
+          expect.objectContaining({ content: 'Last words' })
+        )
+      )
+      expect(mockUpdateNote).not.toHaveBeenCalledWith('note-2', expect.anything())
+    })
+
+    it('saves the pending edit when the editor unmounts', async () => {
+      const { unmount } = await renderEditor()
+      typeInBody('Before leaving')
+
+      unmount()
+
+      await waitFor(() =>
+        expect(mockUpdateNote).toHaveBeenCalledWith(
+          'note-1',
+          expect.objectContaining({ content: 'Before leaving' })
+        )
+      )
+    })
+
+    it('warns on unload while a save is still running', async () => {
+      let finishSave: (() => void) | undefined
+      mockUpdateNote.mockImplementation(
+        () => new Promise<void>((resolve) => (finishSave = resolve))
+      )
+      await renderEditor()
+      typeInBody('Unsaved')
+
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+
+      expect(event.defaultPrevented).toBe(true)
+      await waitFor(() => expect(mockUpdateNote).toHaveBeenCalled())
+      finishSave?.()
+    })
+
+    it('does not warn on unload when nothing is pending', async () => {
+      await renderEditor()
+
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+
+      expect(event.defaultPrevented).toBe(false)
+    })
+  })
+
+  describe('save status and duplicate', () => {
+    const typeInBody = (value: string) =>
+      fireEvent.change(screen.getByTestId('rich-text-editor').querySelector('textarea')!, {
+        target: { value },
+      })
+
+    it('shows Saving… while a save runs, then Saved', async () => {
+      let finishSave: (() => void) | undefined
+      mockUpdateNote.mockImplementation(
+        () => new Promise<void>((resolve) => (finishSave = resolve))
+      )
+      await renderEditor()
+      typeInBody('Status check')
+
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Saving…'))
+      finishSave?.()
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Saved'))
+    })
+
+    it('shows Save failed when the save errors', async () => {
+      mockUpdateNote.mockRejectedValue(new Error('offline'))
+      await renderEditor()
+      typeInBody('Will fail')
+
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Save failed'))
+    })
+
+    it('duplicates the note through createNote', async () => {
+      const mockCreate = vi.fn().mockResolvedValue({ ...mockNote, id: 'note-copy' })
+      vi.mocked(useNotesStore).mockReturnValue({
+        selectedNote: mockNote,
+        updateNote: mockUpdateNote,
+        createNote: mockCreate,
+        notes: [mockNote],
+        selectNote: vi.fn(),
+      } as any)
+      await renderEditor()
+      await waitFor(() => expect(screen.getByDisplayValue('Test Note')).toBeEnabled())
+
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'Note actions' }), { button: 0 })
+      fireEvent.click(await screen.findByText('Duplicate'))
+
+      await waitFor(() =>
+        expect(mockCreate).toHaveBeenCalledWith(
+          expect.objectContaining({ title: 'Test Note (copy)', content: 'Test content' })
+        )
+      )
+    })
   })
 })

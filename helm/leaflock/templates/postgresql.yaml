@@ -1,0 +1,231 @@
+{{- if .Values.postgresql.enabled }}
+{{- $fullname := include "leaflock.postgresql.fullname" . }}
+{{- $pg := .Values.postgresql }}
+{{- if not $pg.auth.existingSecret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "leaflock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: database
+  annotations:
+    # The password is baked into the data volume at first start
+    "helm.sh/resource-policy": keep
+type: Opaque
+data:
+  password: {{ $pg.auth.password | default (include "leaflock.secretValue" (dict "namespace" .Release.Namespace "name" $fullname "key" "password")) | b64enc | quote }}
+---
+{{- end }}
+{{- if and $pg.tls.enabled (not $pg.tls.existingSecret) }}
+{{- $tlsName := include "leaflock.postgresql.tlsSecretName" . }}
+{{- $existingTLS := lookup "v1" "Secret" .Release.Namespace $tlsName }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $tlsName }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "leaflock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: database
+type: kubernetes.io/tls
+data:
+  {{- if and $existingTLS $existingTLS.data }}
+  tls.crt: {{ index $existingTLS.data "tls.crt" }}
+  tls.key: {{ index $existingTLS.data "tls.key" }}
+  {{- else }}
+  {{- $cert := genSelfSignedCert $fullname nil (list $fullname (printf "%s.%s.svc" $fullname .Release.Namespace)) 3650 }}
+  tls.crt: {{ $cert.Cert | b64enc | quote }}
+  tls.key: {{ $cert.Key | b64enc | quote }}
+  {{- end }}
+---
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "leaflock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: database
+data:
+  postgresql.conf: |
+    listen_addresses = '*'
+    port = {{ include "leaflock.postgresql.port" . }}
+    {{- if $pg.tls.enabled }}
+    ssl = on
+    ssl_cert_file = '/etc/postgresql/tls/tls.crt'
+    ssl_key_file = '/etc/postgresql/tls/tls.key'
+    {{- end }}
+    {{- with $pg.configuration }}
+    {{- . | nindent 4 }}
+    {{- end }}
+  {{- range $file, $content := $pg.initdbScripts }}
+  {{ $file }}: |
+    {{- $content | nindent 4 }}
+  {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "leaflock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: database
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgresql
+      port: {{ include "leaflock.postgresql.port" . }}
+      targetPort: postgresql
+      protocol: TCP
+  selector:
+    {{- include "leaflock.postgresql.selectorLabels" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "leaflock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: database
+spec:
+  serviceName: {{ $fullname }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "leaflock.postgresql.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "leaflock.postgresql.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ toYaml $pg.configuration | sha256sum }}
+    spec:
+      {{- include "leaflock.imagePullSecrets" . | nindent 6 }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml $pg.podSecurityContext | nindent 8 }}
+      {{- with $pg.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pg.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pg.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: postgresql
+          image: {{ include "leaflock.postgresql.image" . }}
+          imagePullPolicy: {{ $pg.image.pullPolicy }}
+          args:
+            - -c
+            - config_file=/etc/postgresql/postgresql.conf
+          env:
+            - name: POSTGRES_USER
+              value: {{ $pg.auth.username | quote }}
+            - name: POSTGRES_DB
+              value: {{ $pg.auth.database | quote }}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "leaflock.postgresql.secretName" . }}
+                  key: {{ include "leaflock.postgresql.secretKey" . }}
+          ports:
+            - name: postgresql
+              containerPort: {{ include "leaflock.postgresql.port" . }}
+              protocol: TCP
+          startupProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -h 127.0.0.1 -p {{ include "leaflock.postgresql.port" . }} -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -h 127.0.0.1 -p {{ include "leaflock.postgresql.port" . }} -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -h 127.0.0.1 -p {{ include "leaflock.postgresql.port" . }} -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml $pg.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml $pg.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: config
+              mountPath: /etc/postgresql/postgresql.conf
+              subPath: postgresql.conf
+            {{- if $pg.initdbScripts }}
+            - name: initdb
+              mountPath: /docker-entrypoint-initdb.d
+            {{- end }}
+            {{- if $pg.tls.enabled }}
+            - name: tls
+              mountPath: /etc/postgresql/tls
+            {{- end }}
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $fullname }}
+            items:
+              - key: postgresql.conf
+                path: postgresql.conf
+        {{- if $pg.initdbScripts }}
+        - name: initdb
+          configMap:
+            name: {{ $fullname }}
+            items:
+              {{- range $file, $_ := $pg.initdbScripts }}
+              - key: {{ $file }}
+                path: {{ $file }}
+              {{- end }}
+        {{- end }}
+        {{- if $pg.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ include "leaflock.postgresql.tlsSecretName" . }}
+            # PostgreSQL refuses a key readable by anyone but its owner and group
+            defaultMode: 0640
+        {{- end }}
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        {{- if not $pg.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
+  {{- if $pg.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "leaflock.postgresql.selectorLabels" . | nindent 10 }}
+      spec:
+        accessModes:
+          {{- toYaml $pg.persistence.accessModes | nindent 10 }}
+        {{- with ($pg.persistence.storageClass | default .Values.global.storageClass) }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $pg.persistence.size }}
+  {{- end }}
+{{- end }}

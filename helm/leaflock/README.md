@@ -6,7 +6,7 @@ A production-ready Helm chart for deploying the LeafLock application with end-to
 
 - **Zero-Knowledge Architecture**: Server never sees plaintext data
 - **End-to-End Encryption**: XChaCha20-Poly1305 client-side encryption
-- **Bitnami PostgreSQL & Redis**: Reliable, hardened database and cache components
+- **PostgreSQL 18 & Redis 8**: Bundled as StatefulSets using the official `postgres` and `redis` images, pinned by digest
 - **Production-Ready**: Auto-scaling, pod disruption budgets, network policies
 - **Security First**: RBAC, security contexts, network isolation
 - **GitOps Ready**: Environment-specific configurations and monitoring integration
@@ -33,38 +33,30 @@ A production-ready Helm chart for deploying the LeafLock application with end-to
 │                             │                   ▼              │
 │                             │          ┌─────────────┐        │
 │                             │          │ PostgreSQL  │        │
-│                             │          │  (Bitnami)  │        │
+│                             │          │ (official)  │        │
 │                             │          └─────────────┘        │
 │                             │                   │              │
 │                             ▼                   ▼              │
 │                    ┌─────────────┐    ┌─────────────┐        │
 │                    │    Redis    │    │   Secrets   │        │
-│                    │  (Bitnami)  │    │   Manager   │        │
+│                    │ (official)  │    │   Manager   │        │
 │                    └─────────────┘    └─────────────┘        │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
 ## Quick Start
 
-### 1. Add Bitnami Repository
-
-```bash
-helm repo add bitnami https://charts.bitnami.com/bitnami
-helm repo update
-```
-
-### 2. Create Namespace
+### 1. Create Namespace
 
 ```bash
 kubectl create namespace leaflock
 ```
 
-### 3. Install the Chart
+### 2. Install the Chart
 
 #### Development Installation
 
 ```bash
-helm dependency build ./helm/leaflock
 helm install leaflock ./helm/leaflock \
   --namespace leaflock \
   --values ./helm/leaflock/values-dev.yaml
@@ -81,7 +73,6 @@ kubectl create secret generic leaflock-auth \
   --namespace leaflock
 
 kubectl create secret generic leaflock-postgresql-prod \
-  --from-literal=postgres-password="$(openssl rand -base64 32)" \
   --from-literal=password="$(openssl rand -base64 32)" \
   --namespace leaflock
 
@@ -174,9 +165,9 @@ secrets:
 | `logLevel` | `LOG_LEVEL` | `info` |
 
 `config.smtp.*` maps to `SMTP_*`; the password comes from `config.smtp.existingSecret`.
-Database and Redis settings come from the subcharts (`POSTGRESQL_*`, `REDIS_URL`,
-`REDIS_PASSWORD`), or from `externalDatabase` / `externalRedis` when the subcharts
-are disabled.
+Database and Redis settings come from the bundled `postgresql` and `redis`
+(`POSTGRESQL_*`, `REDIS_URL`, `REDIS_PASSWORD`), or from `externalDatabase` /
+`externalRedis` when they are disabled.
 
 #### Frontend
 
@@ -207,12 +198,21 @@ postgresql:
     username: "notes"
     # Use existing secret in production
     existingSecret: "leaflock-postgresql-prod"
-  
-  primary:
-    persistence:
-      size: 20Gi
-      storageClass: "fast-ssd"  # Production recommendation
+  persistence:
+    size: 20Gi
+    storageClass: "fast-ssd"  # Production recommendation
+  # Appended to postgresql.conf
+  configuration: |
+    max_connections = 100
 ```
+
+`postgresql.image.tag` and `redis.image.tag` carry a digest
+(`18-alpine@sha256:...`), and Renovate updates them. Keep the PostgreSQL major
+version in step with `docker-compose.yml`: a new major needs a dump and restore.
+Without `auth.existingSecret` the chart generates the passwords and keeps them
+on upgrade. With `tls.enabled` and no `tls.existingSecret` it generates a
+self-signed certificate (the backend uses `sslmode=require`, which encrypts
+but does not verify).
 
 #### Redis Configuration
 
@@ -223,10 +223,10 @@ redis:
     enabled: true
     # Use existing secret in production
     existingSecret: "leaflock-redis-prod"
-  
-  master:
-    persistence:
-      size: 8Gi
+  persistence:
+    size: 8Gi
+  # Renamed to "" in redis.conf
+  disableCommands: [FLUSHDB, FLUSHALL]
 ```
 
 #### Ingress and TLS
@@ -387,8 +387,8 @@ kubectl logs -l app.kubernetes.io/component=frontend -n leaflock
 #### 1. Backend Won't Start
 ```bash
 # Check database connectivity
-kubectl exec -it deployment/leaflock-backend -n leaflock -- \
-  wget -q --spider http://leaflock-postgresql:5432 && echo "DB reachable"
+kubectl exec -it leaflock-postgresql-0 -n leaflock -- pg_isready
+kubectl logs statefulset/leaflock-postgresql -n leaflock
 ```
 
 #### 2. Frontend 502 Errors
@@ -415,9 +415,8 @@ config:
     logLevel: debug  # debug | info | warn | error | fatal (default info)
 
 postgresql:
-  primary:
-    extendedConfiguration: |
-      log_statement = 'all'
+  configuration: |
+    log_statement = 'all'
 ```
 
 ## Upgrade Guide

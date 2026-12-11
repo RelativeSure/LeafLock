@@ -39,9 +39,8 @@
  * - Context providers for cross-cutting concerns (encryption, collaboration)
  */
 
-/* eslint-disable react-hooks/set-state-in-effect */
 import { useEffect, useRef, useState } from 'react'
-import { useNotesStore } from '../../stores/notesStore'
+import { isDraftNoteId, useNotesStore } from '../../stores/notesStore'
 import { useCollaboration } from '@/lib/collaboration-context'
 import { useEncryption } from '@/lib/encryption-context'
 import { toast } from 'sonner'
@@ -85,15 +84,34 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 // Temporarily disable version history dialog to isolate post-login crash
 import { RichTextEditor } from './rich-text-editor'
 
+interface SaveSnapshot {
+  noteId: string
+  folderId: string | null
+  title: string
+  content: string
+  tags: string[]
+}
+
 export function NoteEditor() {
   // Store and context integration
-  const { selectedNote, updateNote, moveToTrash, selectNote, tags, createTag } = useNotesStore()
+  const {
+    selectedNote,
+    updateNote,
+    moveToTrash,
+    selectNote,
+    tags,
+    createTag,
+    isCreatingNote,
+    saveDraftNote,
+    createNote,
+  } = useNotesStore()
+  // A draft exists only in memory until its first autosave (#807).
+  const isDraft = isDraftNoteId(selectedNote?.id)
   const { joinSession, leaveSession } = useCollaboration()
   const { isUnlocked, encryptText, decryptText, encryptionVersion } = useEncryption()
 
   // Component state management
   const [title, setTitle] = useState('')
-  const [_content, setContent] = useState('')
   const [displayContent, setDisplayContent] = useState('')
   const [noteTags, setNoteTags] = useState<string[]>([])
   const [isAddingTag, setIsAddingTag] = useState(false)
@@ -103,6 +121,8 @@ export function NoteEditor() {
   const [isUnlockDialogOpen, setIsUnlockDialogOpen] = useState(false)
   const [isDecrypting, setIsDecrypting] = useState(false)
   const [decryptError, setDecryptError] = useState('')
+  // Save state shown in the toolbar for the note on screen
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
 
   /**
    * Ref-based State Management
@@ -125,13 +145,35 @@ export function NoteEditor() {
   const userEditedRef = useRef<boolean>(false)
   const saveTimeoutRef = useRef<number | null>(null)
   const mountedRef = useRef<boolean>(false)
+  // Draft id whose first save is in flight, and the previously selected id.
+  // When the draft becomes a real note the selection changes, but the editor
+  // must keep what the user typed instead of reloading the note.
+  const promotingDraftRef = useRef<string | null>(null)
+  const prevNoteIdRef = useRef<string | null>(null)
+  // Autosave state (#809): the snapshot waiting for the debounce, how many
+  // saves are running, and the latest runSave (for effects with stale closures).
+  const pendingSaveRef = useRef<SaveSnapshot | null>(null)
+  const savesInFlightRef = useRef(0)
+  const runSaveRef = useRef<((snap: SaveSnapshot, flush: boolean) => Promise<void>) | null>(null)
   const lastSavedRef = useRef<{ title: string; content: string; tagsKey: string }>({
     title: '',
     content: '',
     tagsKey: '',
   })
 
+  const flushPendingSave = () => {
+    const pending = pendingSaveRef.current
+    if (!pending) return
+    pendingSaveRef.current = null
+    void runSaveRef.current?.(pending, true)
+  }
+
   const handleDelete = () => {
+    if (selectedNote && isDraftNoteId(selectedNote.id)) {
+      // Nothing stored yet: just discard the draft
+      selectNote(null)
+      return
+    }
     if (selectedNote) {
       moveToTrash(selectedNote.id)
       selectNote(null)
@@ -139,8 +181,24 @@ export function NoteEditor() {
     }
   }
 
+  const handleDuplicate = async () => {
+    if (!selectedNote || isDraftNoteId(selectedNote.id)) return
+    try {
+      // createNote encrypts the copy and selects it
+      await createNote({
+        title: `${title.trim() || 'Untitled'} (copy)`,
+        content: displayContent,
+        tags: noteTags,
+        folderId: selectedNote.folderId,
+      })
+    } catch (error) {
+      console.error('Failed to duplicate note:', error)
+      toast.error('Failed to duplicate note', { duration: 3000 })
+    }
+  }
+
   const handleTogglePin = async () => {
-    if (selectedNote) {
+    if (selectedNote && !isDraftNoteId(selectedNote.id)) {
       try {
         await updateNote(selectedNote.id, { pinned: !selectedNote.pinned })
       } catch (error) {
@@ -181,10 +239,47 @@ export function NoteEditor() {
         clearTimeout(saveTimeoutRef.current)
         saveTimeoutRef.current = null
       }
+      // Leaving the editor (e.g. to settings): save what is still pending
+      flushPendingSave()
     }
   }, [])
 
+  // Switching notes: save the previous note's pending edit now. This runs
+  // before the selection effect below, while the refs still describe the
+  // previous note.
   useEffect(() => {
+    if (pendingSaveRef.current && pendingSaveRef.current.noteId !== selectedNote?.id) {
+      flushPendingSave()
+    }
+  }, [selectedNote?.id])
+
+  // Reload or tab close: start the save and ask the browser to warn while it runs
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      flushPendingSave()
+      if (savesInFlightRef.current > 0) {
+        e.preventDefault()
+        e.returnValue = ''
+      }
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [])
+
+  useEffect(() => {
+    const prevId = prevNoteIdRef.current
+    prevNoteIdRef.current = selectedNote?.id ?? null
+    if (
+      selectedNote &&
+      prevId !== null &&
+      prevId === promotingDraftRef.current &&
+      !isDraftNoteId(selectedNote.id)
+    ) {
+      // Same note, now saved on the server: keep the editor state as typed.
+      promotingDraftRef.current = null
+      return
+    }
+    setSaveStatus('idle')
     if (selectedNote) {
       console.log('[Editor] selection changed to note', selectedNote.id)
       setNoteTags(selectedNote.tags || [])
@@ -208,14 +303,10 @@ export function NoteEditor() {
             // Decrypt content if it exists
             if (selectedNote.content) {
               const decryptedContent = await decryptText(selectedNote.content)
-              if (decryptedContent !== _content) {
-                setContent(decryptedContent)
-              }
               if (decryptedContent !== displayContent) {
                 setDisplayContent(decryptedContent)
               }
             } else {
-              if (_content !== '') setContent('')
               if (displayContent !== '') setDisplayContent('')
             }
 
@@ -243,7 +334,6 @@ export function NoteEditor() {
             console.error('[v0] Decryption failed:', err)
             setDecryptError('Failed to decrypt note. The password may be incorrect.')
             if (title !== '') setTitle('')
-            if (_content !== '') setContent('')
             if (displayContent !== '') setDisplayContent('')
             setIsDecrypting(false)
             isSyncingRef.current.syncing = false
@@ -255,7 +345,6 @@ export function NoteEditor() {
       } else {
         setIsUnlockDialogOpen(true)
         if (title !== '') setTitle('')
-        if (_content !== '') setContent('')
         if (displayContent !== '') setDisplayContent('')
         decryptedBaselineRef.current = { title: '', content: '' }
         userEditedRef.current = false
@@ -283,112 +372,114 @@ export function NoteEditor() {
     }
   }, [displayContent, selectedNote, title])
 
+  // Save one snapshot of the editor. With flush=true the user has already left
+  // the note (#809): another note may be on screen, so don't touch the title
+  // input or the last-saved snapshot, which now belong to that note. All ref
+  // checks happen before the first await, while they still describe snap.
+  const runSave = async (snap: SaveSnapshot, flush: boolean) => {
+    if (!flush) {
+      if (!mountedRef.current) return
+      // Don't save while decrypting to avoid race conditions
+      if (isDecrypting || isSyncingRef.current.syncing) return
+    }
+    // Only save after the user has actually edited content vs decrypted baseline
+    if (!userEditedRef.current || !isUnlocked) return
+
+    const trimmedTitle = snap.title.trim()
+    const trimmedContent = snap.content.trim()
+    // Don't save empty notes
+    if (!trimmedTitle && !trimmedContent) return
+
+    // Auto-generate title from timestamp if title is empty but content exists
+    let finalTitle = trimmedTitle
+    if (!finalTitle) {
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+      finalTitle = new Date().toLocaleString('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+      if (!flush) setTitle(finalTitle)
+    }
+
+    // Skip if unchanged vs last saved snapshot (by plaintext)
+    const tagsKey = snap.tags.slice().sort().join('|')
+    if (
+      lastSavedRef.current.title === finalTitle &&
+      lastSavedRef.current.content === trimmedContent &&
+      lastSavedRef.current.tagsKey === tagsKey
+    ) {
+      return
+    }
+
+    // Only report on saves for the note that is on screen
+    const isShown = (id: string) => !flush && prevNoteIdRef.current === id
+    savesInFlightRef.current += 1
+    if (isShown(snap.noteId)) setSaveStatus('saving')
+    try {
+      let savedId = snap.noteId
+      if (isDraftNoteId(snap.noteId)) {
+        // First save of a draft creates the note (later ones update it)
+        if (!flush) promotingDraftRef.current = snap.noteId
+        const saved = await saveDraftNote(snap.noteId, {
+          title: finalTitle,
+          content: snap.content,
+          tags: snap.tags,
+          folderId: snap.folderId,
+        })
+        savedId = saved.id
+      } else {
+        // Always encrypt title and content before saving
+        const encryptedTitle = await encryptText(finalTitle)
+        const encryptedContent = await encryptText(snap.content)
+        await updateNote(snap.noteId, {
+          title: encryptedTitle,
+          content: encryptedContent,
+          tags: snap.tags,
+          encrypted: true,
+          encryptionVersion,
+        })
+      }
+      if (!flush) {
+        lastSavedRef.current = { title: finalTitle, content: trimmedContent, tagsKey }
+      }
+      if (isShown(savedId) || isShown(snap.noteId)) setSaveStatus('saved')
+    } catch (err) {
+      console.error('[Editor] Failed to save note:', err)
+      if (isShown(snap.noteId)) setSaveStatus('error')
+      toast.error('Failed to save note', { duration: 3000 })
+    } finally {
+      savesInFlightRef.current -= 1
+    }
+  }
+
   useEffect(() => {
-    if (selectedNote && displayContent !== undefined) {
-      if (saveTimeoutRef.current) {
-        clearTimeout(saveTimeoutRef.current)
-        saveTimeoutRef.current = null
-      }
+    runSaveRef.current = runSave
+  })
 
-      const scheduledNoteId = selectedNote.id
-      const timeoutId = window.setTimeout(async () => {
-        try {
-          if (!mountedRef.current) return
-          // Guard clause: only save if we have a valid selected note
-          if (!selectedNote?.id) {
-            return
-          }
-
-          // Don't save while decrypting to avoid race conditions
-          if (isDecrypting || isSyncingRef.current.syncing) {
-            return
-          }
-
-          // Only save after the user has actually edited content vs decrypted baseline
-          if (!userEditedRef.current) {
-            return
-          }
-
-          // If selection changed since scheduling, skip this save
-          if (selectedNote.id !== scheduledNoteId) {
-            return
-          }
-
-          // Skip saving if both title and content are empty
-          const trimmedTitle = title.trim()
-          const trimmedContent = displayContent.trim()
-
-          if (!trimmedTitle && !trimmedContent) {
-            // Don't save empty notes - just return silently
-            return
-          }
-
-          // Auto-generate title from timestamp if title is empty but content exists
-          let finalTitle = trimmedTitle
-          if (!finalTitle && trimmedContent) {
-            const now = new Date()
-            const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
-            finalTitle = now.toLocaleString('en-US', {
-              timeZone,
-              year: 'numeric',
-              month: 'short',
-              day: 'numeric',
-              hour: '2-digit',
-              minute: '2-digit',
-            })
-            setTitle(finalTitle)
-          }
-
-          // Skip if unchanged vs last saved snapshot (by plaintext)
-          const tagsKey = (noteTags || []).slice().sort().join('|')
-          if (
-            lastSavedRef.current.title === finalTitle &&
-            lastSavedRef.current.content === trimmedContent &&
-            lastSavedRef.current.tagsKey === tagsKey
-          ) {
-            return
-          }
-
-          // Always encrypt title and content before saving
-          if (isUnlocked) {
-            const encryptedTitle = await encryptText(finalTitle)
-            const encryptedContent = await encryptText(displayContent)
-            console.log('[Editor] autosave -> updateNote', selectedNote.id)
-
-            await updateNote(selectedNote.id, {
-              title: encryptedTitle,
-              content: encryptedContent,
-              tags: noteTags,
-              encrypted: true,
-              encryptionVersion,
-            })
-            // Show success toast only if note was saved to API
-            if (!selectedNote.id.startsWith('local-')) {
-              toast.success('Note saved', { duration: 2000 })
-            }
-            console.log('[Editor] autosave complete', selectedNote.id)
-
-            // Update last saved snapshot
-            lastSavedRef.current.title = finalTitle
-            lastSavedRef.current.content = trimmedContent
-            lastSavedRef.current.tagsKey = tagsKey
-          } else {
-            // If not unlocked, don't save
-            return
-          }
-        } catch (err) {
-          console.error('[Editor] Failed to save note:', err)
-          toast.error('Failed to save note', { duration: 3000 })
-        }
-      }, 500)
-
-      saveTimeoutRef.current = timeoutId
-      return () => {
-        if (saveTimeoutRef.current) {
-          clearTimeout(saveTimeoutRef.current)
-          saveTimeoutRef.current = null
-        }
-      }
+  // Debounced autosave. A newer edit replaces the pending snapshot; leaving
+  // the note flushes it (see the effects above) instead of dropping it.
+  useEffect(() => {
+    if (!selectedNote) return
+    const snap: SaveSnapshot = {
+      noteId: selectedNote.id,
+      folderId: selectedNote.folderId,
+      title,
+      content: displayContent,
+      tags: noteTags || [],
+    }
+    pendingSaveRef.current = snap
+    const timeoutId = window.setTimeout(() => {
+      if (pendingSaveRef.current === snap) pendingSaveRef.current = null
+      void runSaveRef.current?.(snap, false)
+    }, 500)
+    saveTimeoutRef.current = timeoutId
+    return () => {
+      clearTimeout(timeoutId)
+      if (saveTimeoutRef.current === timeoutId) saveTimeoutRef.current = null
     }
   }, [title, displayContent, noteTags, selectedNote?.id])
 
@@ -464,6 +555,7 @@ export function NoteEditor() {
         <div className="flex items-center gap-2 flex-1 flex-wrap">
           <Button
             variant={selectedNote.pinned ? 'default' : 'outline'}
+            disabled={isDraft}
             size="sm"
             onClick={handleTogglePin}
             className="gap-2"
@@ -527,10 +619,22 @@ export function NoteEditor() {
         </div>
 
         <div className="flex items-center gap-2">
+          <span
+            role="status"
+            aria-live="polite"
+            className={`text-xs whitespace-nowrap ${
+              saveStatus === 'error' ? 'text-destructive' : 'text-muted-foreground'
+            }`}
+          >
+            {saveStatus === 'saving' && 'Saving…'}
+            {saveStatus === 'saved' && 'Saved'}
+            {saveStatus === 'error' && 'Save failed'}
+          </span>
           <Button
             variant="outline"
             size="sm"
             className="gap-2 bg-transparent"
+            disabled={isDraft}
             onClick={() => {
               setIsShareOpen(true)
               // Join collaboration session when Share button is clicked
@@ -545,12 +649,12 @@ export function NoteEditor() {
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm">
+              <Button variant="ghost" size="sm" aria-label="Note actions">
                 <MoreVertical className="h-4 w-4" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem>
+              <DropdownMenuItem onClick={handleDuplicate} disabled={isDraft}>
                 <Copy className="h-4 w-4 mr-2" />
                 Duplicate
               </DropdownMenuItem>
@@ -580,10 +684,14 @@ export function NoteEditor() {
           value={title}
           onChange={(e) => {
             setTitle(e.target.value)
+            // Title-only edits must autosave too
+            if (e.target.value.trim() !== (decryptedBaselineRef.current.title || '').trim()) {
+              userEditedRef.current = true
+            }
           }}
           placeholder="Add Title"
           className="text-2xl sm:text-3xl font-bold mb-4 border-0 bg-transparent px-0 focus-visible:ring-0 focus-visible:ring-offset-0"
-          disabled={isDecrypting}
+          disabled={isDecrypting || isCreatingNote}
         />
 
         {/* Tags */}
@@ -619,6 +727,7 @@ export function NoteEditor() {
               }
             }}
             placeholder="Start writing your note..."
+            disabled={isCreatingNote}
           />
         </div>
 

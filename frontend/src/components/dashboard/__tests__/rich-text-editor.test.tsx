@@ -3,6 +3,12 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { RichTextEditor } from '../rich-text-editor'
 
 const setContentMock = vi.fn()
+const getHTMLMock = vi.fn(() => {
+  // Real TipTap throws here once destroyed, because the schema is null.
+  if (editorDestroyed) throw new TypeError("Cannot read properties of null (reading 'cached')")
+  return '<p>Test content</p>'
+})
+let editorDestroyed = false
 
 const createChainExec = () => ({
   run: vi.fn(),
@@ -43,11 +49,12 @@ vi.mock('@tiptap/react', () => {
       chain: vi.fn(() => chainReturn),
       isActive: vi.fn(() => false),
       can: vi.fn(() => ({ undo: () => true, redo: () => true })),
-      getHTML: vi.fn(() => '<p>Test content</p>'),
+      getHTML: getHTMLMock,
+      isDestroyed: editorDestroyed,
       getText: vi.fn(() => 'Test content'),
     }
 
-    config?.onUpdate?.({ editor })
+    if (!editorDestroyed) config?.onUpdate?.({ editor })
 
     return editor
   })
@@ -81,6 +88,7 @@ describe('RichTextEditor', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     setContentMock.mockClear()
+    editorDestroyed = false
   })
 
   it('renders the editor content', () => {
@@ -113,6 +121,15 @@ describe('RichTextEditor', () => {
     rerender(<RichTextEditor content="<p>second</p>" onChange={mockOnChange} />)
 
     expect(setContentMock).toHaveBeenCalledWith('<p>second</p>', { emitUpdate: false })
+  })
+
+  it('does not read or sync a destroyed editor', () => {
+    // TipTap nulls the schema on destroy, so getHTML() would throw.
+    editorDestroyed = true
+    render(<RichTextEditor content="<p>new</p>" onChange={mockOnChange} />)
+
+    expect(getHTMLMock).not.toHaveBeenCalled()
+    expect(setContentMock).not.toHaveBeenCalled()
   })
 
   it('supports placeholder prop', () => {

@@ -8,8 +8,28 @@ describe('gravatar-utils', () => {
   })
 
   describe('getGravatarUrl', () => {
-    it('should generate Gravatar URL for email', () => {
-      const url = getGravatarUrl('user@example.com')
+    it('hashes the normalized email with SHA-256, matching the backend', async () => {
+      // Same value as backend/handlers/profile_gravatar_test.go
+      const url = await getGravatarUrl('  USER@Example.com  ')
+
+      expect(url).toBe(
+        'https://www.gravatar.com/avatar/b4c9a289323b21a01c3e940f150eb9b8c542587f1abfd8f0e1cc1ffc5e475514?s=200&d=identicon&r=pg'
+      )
+    })
+
+    it('returns an empty string when Web Crypto is unavailable', async () => {
+      vi.stubGlobal('crypto', {})
+      try {
+        expect(await getGravatarUrl('user@example.com')).toBe('')
+        expect(await checkGravatarExists('user@example.com')).toBe(false)
+        expect(global.fetch).not.toHaveBeenCalled()
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+
+    it('should generate Gravatar URL for email', async () => {
+      const url = await getGravatarUrl('user@example.com')
 
       expect(url).toContain('https://www.gravatar.com/avatar/')
       expect(url).toContain('s=200') // Default size
@@ -17,46 +37,46 @@ describe('gravatar-utils', () => {
       expect(url).toContain('r=pg') // Rating
     })
 
-    it('should generate consistent hash for same email', () => {
-      const url1 = getGravatarUrl('user@example.com')
-      const url2 = getGravatarUrl('user@example.com')
+    it('should generate consistent hash for same email', async () => {
+      const url1 = await getGravatarUrl('user@example.com')
+      const url2 = await getGravatarUrl('user@example.com')
 
       expect(url1).toBe(url2)
     })
 
-    it('should handle uppercase emails (normalize to lowercase)', () => {
-      const url1 = getGravatarUrl('USER@EXAMPLE.COM')
-      const url2 = getGravatarUrl('user@example.com')
+    it('should handle uppercase emails (normalize to lowercase)', async () => {
+      const url1 = await getGravatarUrl('USER@EXAMPLE.COM')
+      const url2 = await getGravatarUrl('user@example.com')
 
       expect(url1).toBe(url2)
     })
 
-    it('should trim whitespace from email', () => {
-      const url1 = getGravatarUrl('  user@example.com  ')
-      const url2 = getGravatarUrl('user@example.com')
+    it('should trim whitespace from email', async () => {
+      const url1 = await getGravatarUrl('  user@example.com  ')
+      const url2 = await getGravatarUrl('user@example.com')
 
       expect(url1).toBe(url2)
     })
 
-    it('should use custom size', () => {
-      const url = getGravatarUrl('user@example.com', 100)
+    it('should use custom size', async () => {
+      const url = await getGravatarUrl('user@example.com', 100)
 
       expect(url).toContain('s=100')
     })
 
-    it('should use custom default image', () => {
-      const url = getGravatarUrl('user@example.com', 200, 'monsterid')
+    it('should use custom default image', async () => {
+      const url = await getGravatarUrl('user@example.com', 200, 'monsterid')
 
       expect(url).toContain('d=monsterid')
     })
 
-    it('should return empty string for empty email', () => {
-      const url = getGravatarUrl('')
+    it('should return empty string for empty email', async () => {
+      const url = await getGravatarUrl('')
 
       expect(url).toBe('')
     })
 
-    it('should handle all default image types', () => {
+    it('should handle all default image types', async () => {
       const types: Array<'identicon' | 'monsterid' | 'wavatar' | 'retro' | 'robohash' | 'blank'> = [
         'identicon',
         'monsterid',
@@ -66,27 +86,27 @@ describe('gravatar-utils', () => {
         'blank',
       ]
 
-      types.forEach((type) => {
-        const url = getGravatarUrl('user@example.com', 200, type)
+      for (const type of types) {
+        const url = await getGravatarUrl('user@example.com', 200, type)
         expect(url).toContain(`d=${type}`)
-      })
+      }
     })
 
-    it('should generate different hashes for different emails', () => {
-      const url1 = getGravatarUrl('user1@example.com')
-      const url2 = getGravatarUrl('user2@example.com')
+    it('should generate different hashes for different emails', async () => {
+      const url1 = await getGravatarUrl('user1@example.com')
+      const url2 = await getGravatarUrl('user2@example.com')
 
       expect(url1).not.toBe(url2)
     })
 
-    it('should handle special characters in email', () => {
-      const url = getGravatarUrl('user+tag@example.com')
+    it('should handle special characters in email', async () => {
+      const url = await getGravatarUrl('user+tag@example.com')
 
       expect(url).toContain('https://www.gravatar.com/avatar/')
     })
 
-    it('should handle international domain names', () => {
-      const url = getGravatarUrl('user@例え.jp')
+    it('should handle international domain names', async () => {
+      const url = await getGravatarUrl('user@例え.jp')
 
       expect(url).toContain('https://www.gravatar.com/avatar/')
     })

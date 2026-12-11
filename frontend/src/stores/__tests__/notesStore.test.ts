@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
-import { useNotesStore } from '../notesStore'
+import { useNotesStore, isDraftNoteId } from '../notesStore'
 import { contentService, organizationService, socialService } from '@/services/api'
 import * as encryptionUtils from '@/lib/encryption-utils'
 import type { Note, Folder, Tag } from '../../types'
@@ -282,6 +282,98 @@ describe('notesStore', () => {
         useNotesStore.getState().createNote({ title: 'Secret', content: 'Body' })
       ).rejects.toThrow('sodium failure')
       expect(contentService.createNote).not.toHaveBeenCalled()
+    })
+
+    // Issue #808: the editor locks input while this flag is set.
+    it('sets isCreatingNote while the request runs and clears it afterwards', async () => {
+      vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockResolvedValue('encrypted')
+      let flagDuringRequest: boolean | undefined
+      vi.mocked(contentService.createNote).mockImplementation(async () => {
+        flagDuringRequest = useNotesStore.getState().isCreatingNote
+        return mockNote
+      })
+
+      await useNotesStore.getState().createNote({})
+
+      expect(flagDuringRequest).toBe(true)
+      expect(useNotesStore.getState().isCreatingNote).toBe(false)
+    })
+
+    it('clears isCreatingNote when the request fails', async () => {
+      vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockResolvedValue('encrypted')
+      vi.mocked(contentService.createNote).mockRejectedValueOnce(new Error('network down'))
+
+      await expect(useNotesStore.getState().createNote({})).rejects.toThrow('network down')
+      expect(useNotesStore.getState().isCreatingNote).toBe(false)
+    })
+
+    // Issue #807: drafts are only stored once the user types something.
+    describe('drafts', () => {
+      it('openDraftNote selects an in-memory note without calling the API', () => {
+        const draft = useNotesStore.getState().openDraftNote()
+
+        expect(isDraftNoteId(draft.id)).toBe(true)
+        expect(useNotesStore.getState().selectedNote).toEqual(draft)
+        expect(useNotesStore.getState().notes).toEqual([])
+        expect(contentService.createNote).not.toHaveBeenCalled()
+        expect(encryptionUtils.encryptTextWithStoredKey).not.toHaveBeenCalled()
+      })
+
+      it('saveDraftNote creates the note once and updates it on later saves', async () => {
+        vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockImplementation(
+          async (text: string) => `enc(${text})`
+        )
+        let finishCreate: ((note: Note) => void) | undefined
+        vi.mocked(contentService.createNote).mockImplementation(
+          () => new Promise<Note>((resolve) => (finishCreate = resolve))
+        )
+        vi.mocked(contentService.updateNote).mockResolvedValue({
+          ...mockNote,
+          title: 'enc(Second)',
+          content: 'enc(more)',
+        })
+        const draft = useNotesStore.getState().openDraftNote()
+        const data = { tags: [], folderId: null }
+
+        // Two autosaves overlap: the second must not create another note
+        const first = useNotesStore
+          .getState()
+          .saveDraftNote(draft.id, { ...data, title: 'First', content: 'body' })
+        const second = useNotesStore
+          .getState()
+          .saveDraftNote(draft.id, { ...data, title: 'Second', content: 'more' })
+        await vi.waitFor(() => expect(contentService.createNote).toHaveBeenCalled())
+        expect(useNotesStore.getState().isCreatingNote).toBe(false) // editor stays usable
+        finishCreate?.(mockNote)
+        await Promise.all([first, second])
+
+        expect(contentService.createNote).toHaveBeenCalledTimes(1)
+        expect(contentService.createNote).toHaveBeenCalledWith(
+          expect.objectContaining({ title: 'enc(First)', content: 'enc(body)' })
+        )
+        expect(contentService.updateNote).toHaveBeenCalledWith(
+          mockNote.id,
+          expect.objectContaining({ title: 'enc(Second)', content: 'enc(more)' })
+        )
+        expect(useNotesStore.getState().selectedNote?.id).toBe(mockNote.id)
+        expect(useNotesStore.getState().notes.map((n) => n.id)).toEqual([mockNote.id])
+      })
+
+      it('keeps the current selection if the user left the draft while it saved', async () => {
+        vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockResolvedValue('encrypted')
+        vi.mocked(contentService.createNote).mockResolvedValue(mockNote)
+        const other = { ...mockNote, id: 'note-2' }
+        const draft = useNotesStore.getState().openDraftNote()
+        const saving = useNotesStore
+          .getState()
+          .saveDraftNote(draft.id, { title: 'T', content: 'C', tags: [], folderId: null })
+        useNotesStore.setState({ selectedNote: other })
+
+        await saving
+
+        expect(useNotesStore.getState().selectedNote).toBe(other)
+        expect(useNotesStore.getState().notes.map((n) => n.id)).toContain(mockNote.id)
+      })
     })
 
     it('should use selected folder when creating note', async () => {

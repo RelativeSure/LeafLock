@@ -75,8 +75,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: postgresql
-              app.kubernetes.io/instance: {{ .Release.Name }}
+              {{- include "leaflock.postgresql.selectorLabels" . | nindent 14 }}
       ports:
         - protocol: TCP
           port: {{ include "leaflock.postgresql.port" . }}
@@ -86,8 +85,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: redis
-              app.kubernetes.io/instance: {{ .Release.Name }}
+              {{- include "leaflock.redis.selectorLabels" . | nindent 14 }}
       ports:
         - protocol: TCP
           port: {{ include "leaflock.redis.port" . }}
@@ -171,8 +169,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: postgresql
-      app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- include "leaflock.postgresql.selectorLabels" . | nindent 6 }}
   policyTypes:
     - Ingress
   ingress:
@@ -200,8 +197,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: redis
-      app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- include "leaflock.redis.selectorLabels" . | nindent 6 }}
   policyTypes:
     - Ingress
   ingress:

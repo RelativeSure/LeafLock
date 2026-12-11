@@ -137,6 +137,7 @@ jobs:
             STATEMENTS=$(jq -r '.total.statements.pct' "$SUMMARY_FILE")
             BRANCHES=$(jq -r '.total.branches.pct' "$SUMMARY_FILE")
             FUNCTIONS=$(jq -r '.total.functions.pct' "$SUMMARY_FILE")
+            TEST_FILES=$(find src -name '*.test.ts' -o -name '*.test.tsx' | wc -l | tr -d ' ')
             {
               echo "## Frontend Coverage"
               echo "- Lines: ${LINES}%"
@@ -144,7 +145,7 @@ jobs:
               echo "- Branches: ${BRANCHES}%"
               echo "- Functions: ${FUNCTIONS}%"
               echo "- Target: 90% (Threshold: 85%)"
-              echo "- Test Files: 104 files with 20,500+ lines"
+              echo "- Test Files: ${TEST_FILES}"
             } >> "$GITHUB_STEP_SUMMARY"
           else
             {

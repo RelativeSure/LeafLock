@@ -13,9 +13,21 @@ metadata:
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
   restartPolicy: Never
+  automountServiceAccountToken: false
+  # Meets the "restricted" Pod Security Standard; curl_user is uid 100
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 100
+    seccompProfile:
+      type: RuntimeDefault
   containers:
     - name: backend-test
       image: {{ include "leaflock.tests.image" . }}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
       command:
         - sh
         - -c
@@ -31,6 +43,11 @@ spec:
     {{- if .Values.frontend.enabled }}
     - name: frontend-test
       image: {{ include "leaflock.tests.image" . }}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
       command:
         - sh
         - -c

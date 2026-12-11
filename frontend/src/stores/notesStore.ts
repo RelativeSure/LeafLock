@@ -122,6 +122,13 @@ interface NotesState {
   isLoading: boolean
 
   /**
+   * True while createNote is waiting for the API. The editor still shows the
+   * previous note during that time, so it disables input to keep typing from
+   * landing on (and being lost with) the wrong note.
+   */
+  isCreatingNote: boolean
+
+  /**
    * Create new note with encryption support
    * @param note - Partial note data (title, content, tags, etc.)
    * @returns Promise resolving to created note
@@ -137,7 +144,25 @@ interface NotesState {
    * - Adds to beginning of notes array for immediate visibility
    * - Selects newly created note for editing
    */
-  createNote: (note: Partial<Note>) => Promise<Note>
+  createNote: (note: Partial<Note>, options?: CreateNoteOptions) => Promise<Note>
+
+  /**
+   * Select a new, unsaved note. It lives only in memory (id starts with
+   * DRAFT_ID_PREFIX) until the editor saves it with saveDraftNote, so opening
+   * the dashboard never stores empty notes (#807).
+   */
+  openDraftNote: () => Note
+
+  /**
+   * Persist a draft. The first call creates the note on the server (and
+   * selects it if the draft is still selected); later or overlapping calls for
+   * the same draft wait for that and update the created note instead.
+   * Takes plaintext; createNote/updateNote encrypt it.
+   */
+  saveDraftNote: (
+    draftId: string,
+    data: { title: string; content: string; tags: string[]; folderId: string | null }
+  ) => Promise<Note>
 
   /**
    * Update existing note with change detection
@@ -616,6 +641,20 @@ interface NotesState {
  * Map tag names (or IDs) to tag IDs using the loaded tags. With `createMissing`,
  * unknown names are created first; otherwise they are skipped.
  */
+export const DRAFT_ID_PREFIX = 'draft-'
+
+export function isDraftNoteId(id: string | null | undefined): boolean {
+  return Boolean(id && id.startsWith(DRAFT_ID_PREFIX))
+}
+
+export interface CreateNoteOptions {
+  /** Set when saving a draft: don't lock the editor, keep the user's selection. */
+  replacesDraftId?: string
+}
+
+// Draft id -> the server note it became (or is becoming).
+const draftPromotions = new Map<string, Promise<Note>>()
+
 async function resolveTagIds(
   get: () => NotesState,
   names: string[],
@@ -641,6 +680,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
   selectedNote: null,
   selectedFolder: null,
   isLoading: false,
+  isCreatingNote: false,
 
   loadData: async () => {
     // Get user from localStorage to avoid circular dependency
@@ -671,7 +711,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     }
   },
 
-  createNote: async (note: Partial<Note>): Promise<Note> => {
+  createNote: async (note: Partial<Note>, options: CreateNoteOptions = {}): Promise<Note> => {
     const storedUser = localStorage.getItem('user')
     if (!storedUser) throw new Error('No user logged in')
 
@@ -685,37 +725,99 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     if (getStoredKey() === null) {
       throw new EncryptionLockedError()
     }
-    const titlePayload = await encryptTextWithStoredKey(note.title ?? '')
-    const contentPayload = await encryptTextWithStoredKey(note.content ?? '')
+    const { replacesDraftId } = options
+    // Saving a draft must not lock the editor the user is typing in.
+    if (!replacesDraftId) set({ isCreatingNote: true })
+    try {
+      const titlePayload = await encryptTextWithStoredKey(note.title ?? '')
+      const contentPayload = await encryptTextWithStoredKey(note.content ?? '')
 
-    const created = await contentService.createNote({
-      title: titlePayload,
-      content: contentPayload,
-      pinned: note.pinned ?? false,
+      const created = await contentService.createNote({
+        title: titlePayload,
+        content: contentPayload,
+        pinned: note.pinned ?? false,
+        encrypted: true,
+        encryptionVersion: ENCRYPTION_VERSION,
+        userId: user.id,
+      })
+
+      // Folder and tag membership are set through their own endpoints.
+      const tags = note.tags ?? []
+      if (folderId) {
+        await contentService.moveNoteToFolder(created.id, folderId)
+      }
+      if (tags.length > 0) {
+        const tagIds = await resolveTagIds(get, tags, true)
+        await Promise.all(
+          tagIds.map((tagId) => organizationService.assignTagToNote(created.id, tagId))
+        )
+      }
+      const createdNote: Note = { ...created, folderId, tags }
+
+      set((state) => {
+        const notes = [
+          createdNote,
+          ...state.notes.filter((existing) => existing.id !== createdNote.id),
+        ]
+        if (replacesDraftId && state.selectedNote?.id !== replacesDraftId) {
+          // The user moved on while the draft was saving; keep their selection.
+          return { notes }
+        }
+        return { notes, selectedNote: createdNote }
+      })
+      if (replacesDraftId && get().selectedNote?.id === createdNote.id) {
+        localStorage.setItem('lastSeenNoteId', createdNote.id)
+      }
+
+      return createdNote
+    } finally {
+      if (!replacesDraftId) set({ isCreatingNote: false })
+    }
+  },
+
+  openDraftNote: (): Note => {
+    const now = new Date().toISOString()
+    const storedUser = localStorage.getItem('user')
+    const userId: string = storedUser ? (JSON.parse(storedUser).id ?? '') : ''
+    const draft: Note = {
+      // Local-only id; crypto.randomUUID needs a secure context, this doesn't.
+      id: `${DRAFT_ID_PREFIX}${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+      title: '',
+      content: '',
+      folderId: get().selectedFolder ?? null,
+      tags: [],
       encrypted: true,
-      encryptionVersion: ENCRYPTION_VERSION,
-      userId: user.id,
-    })
-
-    // Folder and tag membership are set through their own endpoints.
-    const tags = note.tags ?? []
-    if (folderId) {
-      await contentService.moveNoteToFolder(created.id, folderId)
+      createdAt: now,
+      updatedAt: now,
+      userId,
+      sharedWith: [],
+      isTemplate: false,
+      isTrashed: false,
+      pinned: false,
     }
-    if (tags.length > 0) {
-      const tagIds = await resolveTagIds(get, tags, true)
-      await Promise.all(
-        tagIds.map((tagId) => organizationService.assignTagToNote(created.id, tagId))
-      )
+    set({ selectedNote: draft })
+    return draft
+  },
+
+  saveDraftNote: async (draftId, data): Promise<Note> => {
+    const pending = draftPromotions.get(draftId)
+    if (pending) {
+      const saved = await pending
+      // updateNote encrypts the plaintext title and content
+      return get().updateNote(saved.id, {
+        title: data.title,
+        content: data.content,
+        tags: data.tags,
+      })
     }
-    const createdNote: Note = { ...created, folderId, tags }
-
-    set((state) => ({
-      notes: [createdNote, ...state.notes.filter((existing) => existing.id !== createdNote.id)],
-      selectedNote: createdNote,
-    }))
-
-    return createdNote
+    const promotion = get().createNote(
+      { title: data.title, content: data.content, tags: data.tags, folderId: data.folderId },
+      { replacesDraftId: draftId }
+    )
+    draftPromotions.set(draftId, promotion)
+    // A failed create can be retried by the next save.
+    promotion.catch(() => draftPromotions.delete(draftId))
+    return promotion
   },
 
   updateNote: async (id: string, updates: Partial<Note>): Promise<Note> => {
@@ -1247,10 +1349,8 @@ export const useNotesStore = create<NotesState>((set, get) => ({
           localStorage.setItem('lastSeenNoteId', mostRecentNote.id)
         }
       } else if (settings.defaultNoteBehavior === 'new-note') {
-        // Create a new note
-        const newNote = await get().createNote({})
-        set({ selectedNote: newNote })
-        localStorage.setItem('lastSeenNoteId', newNote.id)
+        // Open an unsaved draft; it is stored once the user types (#807)
+        get().openDraftNote()
       }
     } catch (error) {
       console.error('Failed to initialize default note:', error)

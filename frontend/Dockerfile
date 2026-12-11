@@ -45,6 +45,8 @@ ENV PORT=80
 
 EXPOSE 80
 
+# Shell form so ${PORT} expands at runtime.
+# hadolint ignore=DL3025
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
   CMD curl -fsS --max-time 2 http://localhost:${PORT}/health || exit 1
 
