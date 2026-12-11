@@ -74,8 +74,8 @@ export function EncryptionUnlockDialog({
           <Alert>
             <Key className="h-4 w-4" />
             <AlertDescription className="text-xs">
-              Your encryption password is never stored. It's used only to encrypt and decrypt your
-              notes in your browser.
+              Your password never leaves this browser. The key derived from it is kept only in this
+              tab and is erased when you close the tab or sign out.
             </AlertDescription>
           </Alert>
 

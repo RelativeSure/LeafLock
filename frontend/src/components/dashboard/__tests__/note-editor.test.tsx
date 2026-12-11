@@ -153,11 +153,6 @@ describe('NoteEditor', () => {
     expect(mockEncryptText).toHaveBeenCalledWith('Auto Save Test content')
   })
 
-  it('should render share button', async () => {
-    await renderEditor()
-    expect(screen.getByRole('button', { name: /share/i })).toBeInTheDocument()
-  })
-
   it('should encrypt content before saving', async () => {
     await renderEditor()
     vi.useFakeTimers()
@@ -354,10 +349,14 @@ describe('NoteEditor', () => {
       vi.mocked(useNotesStore).mockReturnValue(storeWith(draft))
     })
 
-    it('disables Pin and Share for a draft', async () => {
+    it('disables Pin for a draft', async () => {
       await renderEditor({ expectDecrypt: false })
       expect(screen.getByRole('button', { name: /pin/i })).toBeDisabled()
-      expect(screen.getByRole('button', { name: /share/i })).toBeDisabled()
+    })
+
+    it('offers no Share button until notes have their own keys', async () => {
+      await renderEditor({ expectDecrypt: false })
+      expect(screen.queryByRole('button', { name: /share/i })).not.toBeInTheDocument()
     })
 
     it('saves a draft through saveDraftNote, not updateNote', async () => {

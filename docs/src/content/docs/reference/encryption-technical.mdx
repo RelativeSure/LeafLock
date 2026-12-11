@@ -95,7 +95,7 @@ hash := argon2.IDKey(
 
 The client derives the master encryption key from the user's password using the same Argon2id parameters. This derived key is used for all note encryption/decryption operations.
 
-**Critical**: The master key never leaves the client. It exists only in browser memory during the session.
+**Critical**: The master key never leaves the client. It is kept in `sessionStorage` (`frontend/src/lib/encryption-utils.ts`), so it survives a reload but is erased when the tab closes or the user signs out. Each tab unlocks separately.
 
 ## Zero-Knowledge Architecture
 
