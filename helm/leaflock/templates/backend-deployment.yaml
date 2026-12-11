@@ -51,7 +51,7 @@ spec:
         # Wait for database to be ready
         {{- if .Values.postgresql.enabled }}
         - name: wait-for-postgres
-          image: postgres:18-alpine@sha256:eca6fb2d91fda290eb8cfb8ba53dd0dcbf3508a08011e30adb039ea7c8e1e9f2
+          image: {{ include "leaflock.postgresql.image" . }}
           command:
             - sh
             - -c
@@ -66,7 +66,7 @@ spec:
         # Wait for Redis to be ready
         {{- if .Values.redis.enabled }}
         - name: wait-for-redis
-          image: redis:8-alpine@sha256:6cbef353e480a8a6e7f10ec545f13d7d3fa85a212cdcc5ffaf5a1c818b9d3798
+          image: {{ include "leaflock.redis.image" . }}
           {{- if .Values.redis.auth.enabled }}
           env:
             - name: REDIS_PASSWORD

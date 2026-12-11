@@ -1,7 +1,7 @@
 apiVersion: v2
 name: leaflock
 description: LeafLock – end-to-end encrypted notes with zero-knowledge architecture
-version: 0.1.0
+version: 0.2.0
 appVersion: "0.0.1-rc.20250910210438"
 keywords:
   - notes
@@ -17,21 +17,6 @@ maintainers:
     email: contact@leaflock.app
 icon: https://raw.githubusercontent.com/RelativeSure/LeafLock/main/frontend/public/leaflock-icon-512.png
 kubeVersion: ">=1.24.0"
-
-dependencies:
-  - name: postgresql
-    version: 18.1.13
-    repository: https://charts.bitnami.com/bitnami
-    condition: postgresql.enabled
-    tags:
-      - database
-  - name: redis
-    version: 24.0.0
-    repository: https://charts.bitnami.com/bitnami
-    condition: redis.enabled
-    tags:
-      - cache
-      - session
 
 annotations:
   category: Applications

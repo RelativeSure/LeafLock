@@ -70,67 +70,64 @@ config:
 # PostgreSQL development configuration
 postgresql:
   auth:
-    postgresPassword: "dev-postgres-password"
     password: "dev-notes-password"
 
-  primary:
-    # Reduce resources for development
-    resources:
-      requests:
-        cpu: 100m
-        memory: 256Mi
-      limits:
-        cpu: 500m
-        memory: 512Mi
+  # Reduce resources for development
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
 
-    # Smaller storage for development
-    persistence:
-      size: 5Gi
+  # Smaller storage for development
+  persistence:
+    size: 5Gi
 
-    # Development PostgreSQL configuration
-    extendedConfiguration: |
-      # Connection settings
-      max_connections = 50
-      shared_buffers = 128MB
-      effective_cache_size = 512MB
-      work_mem = 2MB
-      maintenance_work_mem = 32MB
+  # Development PostgreSQL configuration
+  configuration: |
+    # Connection settings
+    max_connections = 50
+    shared_buffers = 128MB
+    effective_cache_size = 512MB
+    work_mem = 2MB
+    maintenance_work_mem = 32MB
 
-      # Reduced logging for development
-      log_statement = 'none'
-      log_duration = off
-      log_connections = off
-      log_disconnections = off
+    # Reduced logging for development
+    log_statement = 'none'
+    log_duration = off
+    log_connections = off
+    log_disconnections = off
 
 # Redis development configuration
 redis:
   auth:
     password: "dev-redis-password"
 
-  master:
-    # Reduce resources for development
-    resources:
-      requests:
-        cpu: 50m
-        memory: 64Mi
-      limits:
-        cpu: 100m
-        memory: 128Mi
+  # Reduce resources for development
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
 
-    # Smaller storage for development
-    persistence:
-      size: 2Gi
+  # Smaller storage for development
+  persistence:
+    size: 2Gi
 
-    # Development Redis configuration
-    configuration: |
-      # Disable persistence in development for faster startup
-      appendonly no
+  # Development Redis configuration
+  configuration: |
+    # Disable persistence in development for faster startup
+    appendonly no
 
-      # Memory management
-      maxmemory-policy allkeys-lru
+    # Memory management
+    maxmemory-policy allkeys-lru
 
-      # Reduced logging
-      loglevel warning
+    # Reduced logging
+    loglevel warning
 
 # Disable network policies in development for easier debugging
 networkPolicy:

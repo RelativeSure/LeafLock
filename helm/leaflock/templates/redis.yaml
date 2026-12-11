@@ -1,0 +1,166 @@
+{{- if .Values.redis.enabled }}
+{{- $fullname := include "leaflock.redis.fullname" . }}
+{{- $redis := .Values.redis }}
+{{- if and $redis.auth.enabled (not $redis.auth.existingSecret) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "leaflock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cache
+type: Opaque
+data:
+  redis-password: {{ $redis.auth.password | default (include "leaflock.secretValue" (dict "namespace" .Release.Namespace "name" $fullname "key" "redis-password")) | b64enc | quote }}
+---
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "leaflock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cache
+data:
+  redis.conf: |
+    bind * -::*
+    port {{ include "leaflock.redis.port" . }}
+    dir /data
+    {{- if not $redis.auth.enabled }}
+    protected-mode no
+    {{- end }}
+    {{- range $redis.disableCommands }}
+    rename-command {{ . }} ""
+    {{- end }}
+    {{- with $redis.configuration }}
+    {{- . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "leaflock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cache
+spec:
+  type: ClusterIP
+  ports:
+    - name: redis
+      port: {{ include "leaflock.redis.port" . }}
+      targetPort: redis
+      protocol: TCP
+  selector:
+    {{- include "leaflock.redis.selectorLabels" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "leaflock.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cache
+spec:
+  serviceName: {{ $fullname }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "leaflock.redis.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "leaflock.redis.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ printf "%v%v" $redis.configuration $redis.disableCommands | sha256sum }}
+    spec:
+      {{- include "leaflock.imagePullSecrets" . | nindent 6 }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml $redis.podSecurityContext | nindent 8 }}
+      {{- with $redis.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $redis.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $redis.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: redis
+          image: {{ include "leaflock.redis.image" . }}
+          imagePullPolicy: {{ $redis.image.pullPolicy }}
+          command:
+            - sh
+            - -c
+            - exec redis-server /etc/redis/redis.conf ${REDISCLI_AUTH:+--requirepass "$REDISCLI_AUTH"}
+          {{- if $redis.auth.enabled }}
+          env:
+            # Read by redis-cli in the probes as well
+            - name: REDISCLI_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "leaflock.redis.secretName" . }}
+                  key: {{ include "leaflock.redis.secretKey" . }}
+          {{- end }}
+          ports:
+            - name: redis
+              containerPort: {{ include "leaflock.redis.port" . }}
+              protocol: TCP
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli -p {{ include "leaflock.redis.port" . }} ping | grep -q PONG"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "redis-cli -p {{ include "leaflock.redis.port" . }} ping | grep -q PONG"]
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml $redis.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml $redis.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/redis
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $fullname }}
+        - name: tmp
+          emptyDir: {}
+        {{- if not $redis.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
+  {{- if $redis.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "leaflock.redis.selectorLabels" . | nindent 10 }}
+      spec:
+        accessModes:
+          {{- toYaml $redis.persistence.accessModes | nindent 10 }}
+        {{- with ($redis.persistence.storageClass | default .Values.global.storageClass) }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $redis.persistence.size }}
+  {{- end }}
+{{- end }}

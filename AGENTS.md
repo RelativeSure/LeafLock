@@ -9,7 +9,7 @@ Guide for coding agents (and humans) working on LeafLock, an end-to-end encrypte
 | Backend | Go 1.25, Fiber v2, pgx (PostgreSQL 18), go-redis (Redis 8) |
 | Frontend | React 19, TypeScript 5.9, Vite 7, TanStack Router, Zustand 5, TipTap 3 editor, shadcn/ui on Tailwind 4 |
 | Tooling | Node 26, pnpm 10.24.0 (`packageManager` in `frontend/package.json`), Vitest 4 |
-| Deploy | Docker Compose (`docker-compose.yml`), Helm (`helm/leaflock`); the frontend image serves with Caddy and proxies `/api/*` |
+| Deploy | Docker Compose (`docker-compose.yml`), Helm (`helm/leaflock`, bundles PostgreSQL and Redis as StatefulSets on the official images); the frontend image serves with Caddy and proxies `/api/*` |
 | Docs | Astro Starlight in `docs/` |
 
 ## Repository layout
@@ -98,7 +98,7 @@ Add new shadcn components with `pnpm dlx shadcn@latest add <component>`; check <
 - Prettier: 2 spaces, single quotes, no semicolons. Go: CamelCase exports, `SomethingService` interfaces.
 - UI: keyboard reachable, accessible names on icon-only buttons, 4.5:1 text contrast, touch targets ≥44px, works in dark mode.
 - Conventional commits scoped by directory, e.g. `fix(backend): ...`, `feat(frontend): ...`.
-- When you change `docker-compose.yml`, check the Helm chart and `frontend/Dockerfile` for the same setting.
+- When you change `docker-compose.yml`, check the Helm chart and `frontend/Dockerfile` for the same setting. The PostgreSQL and Redis majors in `helm/leaflock/values.yaml` follow `docker-compose.yml`.
 
 ## Documentation
 
@@ -116,4 +116,4 @@ Run checks for what you touched, and report real output:
 
 ## Known gaps
 
-Open issues worth knowing before you build on these areas: #810 (no MFA setup UI), #811 (unpinned Helm subchart images), #813-#816 (UI, accessibility and cleanup), #819 and #820 (Lighthouse CI, lint rules), #823-#826 (test coverage gaps), #830 (unlock prompt on other note-creation paths).
+Open issues worth knowing before you build on these areas: #810 (no MFA setup UI), #813-#816 (UI, accessibility and cleanup), #819 and #820 (Lighthouse CI, lint rules), #823-#826 (test coverage gaps), #830 (unlock prompt on other note-creation paths).

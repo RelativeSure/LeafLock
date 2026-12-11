@@ -183,59 +183,119 @@ Frontend image
 {{- end }}
 
 {{/*
-PostgreSQL service name from subchart
+Image reference for the bundled PostgreSQL and Redis. tag may carry a digest
+("18-alpine@sha256:..."), which Renovate keeps up to date.
 */}}
+{{- define "leaflock.dependencyImage" -}}
+{{- $registry := .image.registry | default .global.imageRegistry -}}
+{{- if $registry -}}
+{{- printf "%s/%s:%s" $registry .image.repository .image.tag -}}
+{{- else -}}
+{{- printf "%s:%s" .image.repository .image.tag -}}
+{{- end -}}
+{{- end }}
+
+{{- define "leaflock.postgresql.image" -}}
+{{- include "leaflock.dependencyImage" (dict "image" .Values.postgresql.image "global" .Values.global) }}
+{{- end }}
+
+{{- define "leaflock.redis.image" -}}
+{{- include "leaflock.dependencyImage" (dict "image" .Values.redis.image "global" .Values.global) }}
+{{- end }}
+
+{{/*
+Bundled PostgreSQL
+*/}}
+{{- define "leaflock.postgresql.fullname" -}}
+{{ include "leaflock.fullname" . }}-postgresql
+{{- end }}
+
+{{- define "leaflock.postgresql.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "leaflock.name" . }}-postgresql
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: database
+{{- end }}
+
 {{- define "leaflock.postgresql.serviceName" -}}
 {{- if .Values.postgresql.enabled }}
-{{- include "postgresql.v1.primary.fullname" .Subcharts.postgresql }}
+{{- include "leaflock.postgresql.fullname" . }}
 {{- end }}
 {{- end }}
 
-{{/*
-PostgreSQL port from subchart
-*/}}
 {{- define "leaflock.postgresql.port" -}}
-{{- include "postgresql.v1.service.port" .Subcharts.postgresql }}
+{{- .Values.postgresql.service.port | default 5432 }}
 {{- end }}
 
 {{/*
-Redis service name from subchart
-*/}}
-{{- define "leaflock.redis.serviceName" -}}
-{{- if .Values.redis.enabled }}
-{{- include "common.names.fullname" .Subcharts.redis }}-master
-{{- end }}
-{{- end }}
-
-{{/*
-Redis port from subchart
-*/}}
-{{- define "leaflock.redis.port" -}}
-{{- .Values.redis.master.service.ports.redis | default 6379 }}
-{{- end }}
-
-{{/*
-Secret holding the PostgreSQL user password (created by the subchart unless
+Secret holding the PostgreSQL password (created by the chart unless
 postgresql.auth.existingSecret is set)
 */}}
 {{- define "leaflock.postgresql.secretName" -}}
-{{- include "postgresql.v1.secretName" .Subcharts.postgresql }}
+{{- .Values.postgresql.auth.existingSecret | default (include "leaflock.postgresql.fullname" .) }}
 {{- end }}
 
 {{- define "leaflock.postgresql.secretKey" -}}
-{{- include "postgresql.v1.userPasswordKey" .Subcharts.postgresql }}
+{{- if .Values.postgresql.auth.existingSecret }}
+{{- .Values.postgresql.auth.secretKeys.userPasswordKey | default "password" }}
+{{- else }}
+{{- "password" }}
+{{- end }}
+{{- end }}
+
+{{- define "leaflock.postgresql.tlsSecretName" -}}
+{{- .Values.postgresql.tls.existingSecret | default (printf "%s-tls" (include "leaflock.postgresql.fullname" .)) }}
 {{- end }}
 
 {{/*
-Secret holding the Redis password (created by the subchart unless
+Bundled Redis
+*/}}
+{{- define "leaflock.redis.fullname" -}}
+{{ include "leaflock.fullname" . }}-redis
+{{- end }}
+
+{{- define "leaflock.redis.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "leaflock.name" . }}-redis
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: cache
+{{- end }}
+
+{{- define "leaflock.redis.serviceName" -}}
+{{- if .Values.redis.enabled }}
+{{- include "leaflock.redis.fullname" . }}
+{{- end }}
+{{- end }}
+
+{{- define "leaflock.redis.port" -}}
+{{- .Values.redis.service.port | default 6379 }}
+{{- end }}
+
+{{/*
+Secret holding the Redis password (created by the chart unless
 redis.auth.existingSecret is set)
 */}}
 {{- define "leaflock.redis.secretName" -}}
-{{- include "redis.secretName" .Subcharts.redis }}
+{{- .Values.redis.auth.existingSecret | default (include "leaflock.redis.fullname" .) }}
 {{- end }}
 
 {{- define "leaflock.redis.secretKey" -}}
-{{- include "redis.secretPasswordKey" .Subcharts.redis }}
+{{- if .Values.redis.auth.existingSecret }}
+{{- .Values.redis.auth.existingSecretPasswordKey | default "redis-password" }}
+{{- else }}
+{{- "redis-password" }}
+{{- end }}
+{{- end }}
+
+{{/*
+Return the existing value of a key in a Secret, or a new random one. Keeps
+generated passwords stable across upgrades.
+*/}}
+{{- define "leaflock.secretValue" -}}
+{{- $existing := lookup "v1" "Secret" .namespace .name }}
+{{- if and $existing $existing.data (index $existing.data .key) }}
+{{- index $existing.data .key | b64dec }}
+{{- else }}
+{{- randAlphaNum 32 }}
+{{- end }}
 {{- end }}
 
 {{/*
