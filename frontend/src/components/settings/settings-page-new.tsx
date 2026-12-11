@@ -36,6 +36,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { EncryptionLockedError } from '@/lib/encryption-utils'
 
 interface SettingsSearchParams {
   tab?: string
@@ -153,6 +154,10 @@ export function SettingsPage() {
 
       toast.success('Your data has been imported successfully.')
     } catch (error) {
+      if (error instanceof EncryptionLockedError) {
+        toast.error('Unlock your notes to import them.')
+        return
+      }
       console.error('Import error:', error)
       toast.error('Failed to import backup file. Please check the file format.')
     }

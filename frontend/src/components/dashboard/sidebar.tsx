@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label'
 import { TemplatesDialog } from './templates-dialog'
 import { NoteList } from './note-list'
 import { TrashDialog } from './trash-dialog'
+import { EncryptionLockedError } from '@/lib/encryption-utils'
 
 export function Sidebar() {
   const {
@@ -81,6 +82,7 @@ export function Sidebar() {
         selectNote(note.id)
       }
     } catch (error) {
+      if (error instanceof EncryptionLockedError) return
       console.error('Failed to create note:', error)
     }
   }

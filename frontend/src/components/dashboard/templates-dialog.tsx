@@ -18,6 +18,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import type { Template } from '@/types'
+import { EncryptionLockedError } from '@/lib/encryption-utils'
 
 interface TemplatesDialogProps {
   open: boolean
@@ -82,6 +83,7 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
       selectNote(note.id)
       onOpenChange(false)
     } catch (error) {
+      if (error instanceof EncryptionLockedError) return
       console.error('Failed to use template:', error)
     }
   }

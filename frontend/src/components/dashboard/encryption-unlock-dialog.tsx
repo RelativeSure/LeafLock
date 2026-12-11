@@ -64,9 +64,9 @@ export function EncryptionUnlockDialog({
           <div className="flex items-center justify-center w-12 h-12 rounded-full bg-primary/10 mb-4 mx-auto">
             <Lock className="w-6 h-6 text-primary" />
           </div>
-          <DialogTitle className="text-center">Unlock Encrypted Note</DialogTitle>
+          <DialogTitle className="text-center">Unlock your notes</DialogTitle>
           <DialogDescription className="text-center">
-            This note is encrypted. Enter your encryption password to view and edit it.
+            Your notes are encrypted. Enter your password to read, create or edit them.
           </DialogDescription>
         </DialogHeader>
 

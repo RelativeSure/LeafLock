@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
 import { useNotesStore, isDraftNoteId } from '../notesStore'
+import { useUnlockStore } from '../unlockStore'
 import { contentService, organizationService, socialService } from '@/services/api'
 import * as encryptionUtils from '@/lib/encryption-utils'
 import type { Note, Folder, Tag } from '../../types'
@@ -271,6 +272,41 @@ describe('notesStore', () => {
         useNotesStore.getState().createNote({ title: 'Secret', content: 'Body' })
       ).rejects.toBeInstanceOf(encryptionUtils.EncryptionLockedError)
       expect(contentService.createNote).not.toHaveBeenCalled()
+    })
+
+    // #830: every caller gets the same unlock prompt instead of a bare error.
+    it('waits for the unlock prompt, then saves the note encrypted', async () => {
+      const unregister = useUnlockStore.getState().registerPrompt()
+      vi.mocked(encryptionUtils.getStoredKey).mockReturnValueOnce(null)
+      vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockResolvedValue('ciphertext')
+      vi.mocked(contentService.createNote).mockResolvedValueOnce(mockNote)
+
+      const pending = useNotesStore.getState().createNote({ title: 'Secret', content: 'Body' })
+      await Promise.resolve()
+      expect(useUnlockStore.getState().isOpen).toBe(true)
+      expect(contentService.createNote).not.toHaveBeenCalled()
+
+      useUnlockStore.getState().resolveUnlock()
+      await pending
+
+      expect(useUnlockStore.getState().isOpen).toBe(false)
+      expect(contentService.createNote).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'ciphertext', content: 'ciphertext', encrypted: true })
+      )
+      unregister()
+    })
+
+    it('sends nothing when the unlock prompt is cancelled', async () => {
+      const unregister = useUnlockStore.getState().registerPrompt()
+      vi.mocked(encryptionUtils.getStoredKey).mockReturnValueOnce(null)
+
+      const pending = useNotesStore.getState().createNote({ title: 'Secret', content: 'Body' })
+      await Promise.resolve()
+      useUnlockStore.getState().cancelUnlock()
+
+      await expect(pending).rejects.toBeInstanceOf(encryptionUtils.EncryptionLockedError)
+      expect(contentService.createNote).not.toHaveBeenCalled()
+      unregister()
     })
 
     it('does not fall back to plaintext when encryption fails', async () => {
