@@ -73,7 +73,8 @@ export function RichTextEditor({ content, onChange, placeholder, disabled }: Ric
   })
 
   useEffect(() => {
-    if (editor && content !== editor.getHTML()) {
+    // A destroyed editor has a null schema, so getHTML() would throw.
+    if (editor && !editor.isDestroyed && content !== editor.getHTML()) {
       // Disable emitUpdate to prevent triggering onChange during programmatic updates
       // This prevents spurious auto-saves when syncing editor with external content
       editor.commands.setContent(content, { emitUpdate: false })
