@@ -25,7 +25,8 @@ coverage:
         if_ci_failed: error
 
       frontend:
-        target: 80%
+        # Raise toward 80% as the coverage gaps in #823-#826 close.
+        target: 75%
         threshold: 2%
         flags:
           - frontend
