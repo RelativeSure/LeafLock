@@ -170,17 +170,35 @@ export async function decryptTextWithKey(
   }
 }
 
+// The derived key lives in sessionStorage: it survives a reload but is gone
+// when the tab closes, so it never sits on disk between sessions. Each tab
+// unlocks on its own. Older builds kept it in localStorage; that copy is
+// removed on first use.
+let legacyKeyPurged = false
+
+function purgeLegacyKey() {
+  if (legacyKeyPurged) return
+  legacyKeyPurged = true
+  try {
+    window.localStorage?.removeItem(ENCRYPTION_KEY_STORAGE_KEY)
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 export function getStoredKey(): string | null {
   if (typeof window === 'undefined') return null
-  return window.localStorage.getItem(ENCRYPTION_KEY_STORAGE_KEY)
+  purgeLegacyKey()
+  return window.sessionStorage.getItem(ENCRYPTION_KEY_STORAGE_KEY)
 }
 
 export function setStoredKey(keyBase64: string | null) {
   if (typeof window === 'undefined') return
+  purgeLegacyKey()
   if (keyBase64) {
-    window.localStorage.setItem(ENCRYPTION_KEY_STORAGE_KEY, keyBase64)
+    window.sessionStorage.setItem(ENCRYPTION_KEY_STORAGE_KEY, keyBase64)
   } else {
-    window.localStorage.removeItem(ENCRYPTION_KEY_STORAGE_KEY)
+    window.sessionStorage.removeItem(ENCRYPTION_KEY_STORAGE_KEY)
   }
   window.dispatchEvent(new Event('encryption-key-updated'))
 }

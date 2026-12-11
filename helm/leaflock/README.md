@@ -6,7 +6,7 @@ A production-ready Helm chart for deploying the LeafLock application with end-to
 
 - **Zero-Knowledge Architecture**: Server never sees plaintext data
 - **End-to-End Encryption**: XChaCha20-Poly1305 client-side encryption
-- **PostgreSQL 18 & Redis 8**: Bundled as StatefulSets using the official `postgres` and `redis` images, pinned by digest
+- **PostgreSQL 19 & Redis 8**: Bundled as StatefulSets using the official `postgres` and `redis` images, pinned by digest
 - **Production-Ready**: Auto-scaling, pod disruption budgets, network policies
 - **Security First**: RBAC, security contexts, network isolation
 - **GitOps Ready**: Environment-specific configurations and monitoring integration
@@ -207,7 +207,7 @@ postgresql:
 ```
 
 `postgresql.image.tag` and `redis.image.tag` carry a digest
-(`18-alpine@sha256:...`), and Renovate updates them. Keep the PostgreSQL major
+(`19-alpine@sha256:...`), and Renovate updates them. Keep the PostgreSQL major
 version in step with `docker-compose.yml`: a new major needs a dump and restore.
 Without `auth.existingSecret` the chart generates the passwords and keeps them
 on upgrade. With `tls.enabled` and no `tls.existingSecret` it generates a

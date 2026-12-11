@@ -6,7 +6,7 @@ Guide for coding agents (and humans) working on LeafLock, an end-to-end encrypte
 
 | Area | What |
 | --- | --- |
-| Backend | Go 1.25, Fiber v2, pgx (PostgreSQL 18), go-redis (Redis 8) |
+| Backend | Go 1.25, Fiber v2, pgx (PostgreSQL 19), go-redis (Redis 8) |
 | Frontend | React 19, TypeScript 5.9, Vite 7, TanStack Router, Zustand 5, TipTap 3 editor, shadcn/ui on Tailwind 4 |
 | Tooling | Node 26, pnpm 10.24.0 (`packageManager` in `frontend/package.json`), Vitest 4 |
 | Deploy | Docker Compose (`docker-compose.yml`), Helm (`helm/leaflock`, bundles PostgreSQL and Redis as StatefulSets on the official images); the frontend image serves with Caddy and proxies `/api/*` |
@@ -60,6 +60,7 @@ Health: `GET /api/v1/health/live` (process up) and `/api/v1/health/ready` (templ
 
 **Encryption**
 - Notes are encrypted in the browser with a key derived from the user's password and the `encryption_salt` returned by `/auth/login` (`frontend/src/lib/encryption-utils.ts`). The server must never receive plaintext note content.
+- The derived key lives only in `sessionStorage` (cleared when the tab closes, on logout and on a 401); never write it to `localStorage`, IndexedDB or logs, and never log the salt.
 - Never fall back to plaintext. Without a key, encryption helpers throw `EncryptionLockedError`; callers show the unlock dialog (see `app-sidebar.tsx`) instead of saving.
 - `AUTH_SECRET` keys sessions, MFA secrets and server-side encryption of share links, attachments and templates. It's required (≥32 chars) when `APP_ENV=production`. Changing it logs everyone out and makes those unreadable.
 

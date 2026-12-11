@@ -275,9 +275,9 @@ describe('encryption-utils', () => {
   })
 
   describe('getStoredKey', () => {
-    it('should return stored key from localStorage', () => {
+    it('should return the key from sessionStorage', () => {
       const mockGetItem = vi.fn(() => 'stored-key-base64')
-      Object.defineProperty(window, 'localStorage', {
+      Object.defineProperty(window, 'sessionStorage', {
         value: { getItem: mockGetItem },
         writable: true,
       })
@@ -302,12 +302,12 @@ describe('encryption-utils', () => {
   })
 
   describe('setStoredKey', () => {
-    it('should set key in localStorage', () => {
+    it('should set key in sessionStorage', () => {
       const mockSetItem = vi.fn()
       const mockRemoveItem = vi.fn()
       const mockDispatchEvent = vi.fn()
 
-      Object.defineProperty(window, 'localStorage', {
+      Object.defineProperty(window, 'sessionStorage', {
         value: {
           setItem: mockSetItem,
           removeItem: mockRemoveItem,
@@ -326,7 +326,7 @@ describe('encryption-utils', () => {
       const mockRemoveItem = vi.fn()
       const mockDispatchEvent = vi.fn()
 
-      Object.defineProperty(window, 'localStorage', {
+      Object.defineProperty(window, 'sessionStorage', {
         value: { removeItem: mockRemoveItem },
         writable: true,
       })
@@ -356,7 +356,7 @@ describe('encryption-utils', () => {
   describe('encryptTextWithStoredKey', () => {
     it('should encrypt using stored key', async () => {
       const mockGetItem = vi.fn(() => 'stored-key-base64')
-      Object.defineProperty(window, 'localStorage', {
+      Object.defineProperty(window, 'sessionStorage', {
         value: { getItem: mockGetItem },
         writable: true,
       })
@@ -380,7 +380,7 @@ describe('encryption-utils', () => {
 
     it('should throw error when no key is stored', async () => {
       const mockGetItem = vi.fn(() => null)
-      Object.defineProperty(window, 'localStorage', {
+      Object.defineProperty(window, 'sessionStorage', {
         value: { getItem: mockGetItem },
         writable: true,
       })
@@ -392,7 +392,7 @@ describe('encryption-utils', () => {
   describe('decryptTextWithStoredKey', () => {
     it('should decrypt using stored key', async () => {
       const mockGetItem = vi.fn(() => 'stored-key-base64')
-      Object.defineProperty(window, 'localStorage', {
+      Object.defineProperty(window, 'sessionStorage', {
         value: { getItem: mockGetItem },
         writable: true,
       })
@@ -417,7 +417,7 @@ describe('encryption-utils', () => {
 
     it('should throw error when no key is stored', async () => {
       const mockGetItem = vi.fn(() => null)
-      Object.defineProperty(window, 'localStorage', {
+      Object.defineProperty(window, 'sessionStorage', {
         value: { getItem: mockGetItem },
         writable: true,
       })
@@ -1001,7 +1001,7 @@ describe('encryption-utils', () => {
       const mockSetItem = vi.fn()
       const mockDispatchEvent = vi.fn()
 
-      Object.defineProperty(window, 'localStorage', {
+      Object.defineProperty(window, 'sessionStorage', {
         value: { setItem: mockSetItem },
         writable: true,
       })

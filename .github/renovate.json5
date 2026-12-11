@@ -80,5 +80,18 @@
         '/^@testing-library/react/',
       ],
     },
+    {
+      description: 'A PostgreSQL major needs a dump and restore of existing data; review it by hand',
+      matchDatasources: [
+        'docker',
+      ],
+      matchPackageNames: [
+        'postgres',
+      ],
+      matchUpdateTypes: [
+        'major',
+      ],
+      automerge: false,
+    },
   ],
 }

@@ -95,13 +95,6 @@ export function EncryptionProvider({ children }: { children: React.ReactNode }) 
       throw new Error('Encryption salt not found. Please log in again.')
     }
 
-    if (import.meta.env.DEV) {
-      console.log('[Encryption] Unlock attempt with stored salt', {
-        len: salt.length,
-        prefix: salt.slice(0, 12),
-      })
-    }
-
     const derivedKey = await deriveKey(password, salt)
     setStoredKey(derivedKey)
     setKeyBase64(derivedKey)

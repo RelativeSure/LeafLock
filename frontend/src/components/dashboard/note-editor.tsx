@@ -41,7 +41,6 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { isDraftNoteId, useNotesStore } from '../../stores/notesStore'
-import { useCollaboration } from '@/lib/collaboration-context'
 import { useEncryption } from '@/lib/encryption-context'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -50,7 +49,6 @@ import { Badge } from '@/components/ui/badge'
 import {
   Lock,
   TagIcon,
-  Share2,
   MoreVertical,
   Trash2,
   Copy,
@@ -77,7 +75,6 @@ import {
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { SaveTemplateDialog } from './save-template-dialog'
-import { ShareNoteDialog } from './share-note-dialog'
 // Temporarily disable collaboration bar to isolate post-login crash
 import { EncryptionUnlockDialog } from './encryption-unlock-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -107,7 +104,6 @@ export function NoteEditor() {
   } = useNotesStore()
   // A draft exists only in memory until its first autosave (#807).
   const isDraft = isDraftNoteId(selectedNote?.id)
-  const { joinSession, leaveSession } = useCollaboration()
   const { isUnlocked, encryptText, decryptText, encryptionVersion } = useEncryption()
 
   // Component state management
@@ -117,7 +113,6 @@ export function NoteEditor() {
   const [isAddingTag, setIsAddingTag] = useState(false)
   const [newTagName, setNewTagName] = useState('')
   const [isSaveTemplateOpen, setIsSaveTemplateOpen] = useState(false)
-  const [isShareOpen, setIsShareOpen] = useState(false)
   const [isUnlockDialogOpen, setIsUnlockDialogOpen] = useState(false)
   const [isDecrypting, setIsDecrypting] = useState(false)
   const [decryptError, setDecryptError] = useState('')
@@ -283,7 +278,6 @@ export function NoteEditor() {
     if (selectedNote) {
       console.log('[Editor] selection changed to note', selectedNote.id)
       setNoteTags(selectedNote.tags || [])
-      // Don't auto-join collaboration session - only join when Share button is clicked
 
       // Always decrypt title and content since all notes are encrypted
       if (isUnlocked) {
@@ -630,22 +624,9 @@ export function NoteEditor() {
             {saveStatus === 'saved' && 'Saved'}
             {saveStatus === 'error' && 'Save failed'}
           </span>
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-2 bg-transparent"
-            disabled={isDraft}
-            onClick={() => {
-              setIsShareOpen(true)
-              // Join collaboration session when Share button is clicked
-              if (selectedNote) {
-                joinSession(selectedNote.id)
-              }
-            }}
-          >
-            <Share2 className="h-4 w-4" />
-            Share
-          </Button>
+          {/* No Share button: notes are encrypted with the owner's key, so
+              collaborators could not read them. Sharing returns with per-note
+              keys (#837). */}
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -746,18 +727,6 @@ export function NoteEditor() {
         onOpenChange={setIsSaveTemplateOpen}
         content={displayContent}
         tags={noteTags}
-      />
-
-      <ShareNoteDialog
-        open={isShareOpen}
-        onOpenChange={(open) => {
-          setIsShareOpen(open)
-          // Leave collaboration session when Share dialog is closed
-          if (!open && selectedNote) {
-            leaveSession(selectedNote.id)
-          }
-        }}
-        noteId={selectedNote.id}
       />
 
       <EncryptionUnlockDialog

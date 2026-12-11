@@ -38,14 +38,14 @@ describe('authStore', () => {
 
   it('clearSession removes the token, user and encryption key', () => {
     useAuthStore.getState().setSession({ token: 'tok', user, expiresAt: future() })
-    localStorage.setItem(ENCRYPTION_KEY_STORAGE_KEY, 'key')
+    sessionStorage.setItem(ENCRYPTION_KEY_STORAGE_KEY, 'key')
     localStorage.setItem(ENCRYPTION_SALT_STORAGE_KEY, 'salt')
 
     useAuthStore.getState().clearSession()
 
     expect(useAuthStore.getState().user).toBeNull()
     expect(getAuthToken()).toBeNull()
-    expect(localStorage.getItem(ENCRYPTION_KEY_STORAGE_KEY)).toBeNull()
+    expect(sessionStorage.getItem(ENCRYPTION_KEY_STORAGE_KEY)).toBeNull()
     expect(localStorage.getItem(ENCRYPTION_SALT_STORAGE_KEY)).toBeNull()
     expect(localStorage.getItem('user')).toBeNull()
   })
