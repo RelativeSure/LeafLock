@@ -185,7 +185,7 @@ jobs:
           - 5432:5432
 
       redis:
-        image: redis:8-alpine@sha256:6cbef353e480a8a6e7f10ec545f13d7d3fa85a212cdcc5ffaf5a1c818b9d3798
+        image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
