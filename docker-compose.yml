@@ -51,6 +51,9 @@ services:
       # Only Caddy (the frontend container) may set X-Forwarded-For. Requests
       # that reach :8080 directly are rate-limited by their own address.
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.30.84.10}
+      # standard (default) or relaxed: every rate limit 10x higher, for the
+      # end-to-end tests (`RATE_LIMIT_MODE=relaxed make up`). Refused in production.
+      RATE_LIMIT_MODE: ${RATE_LIMIT_MODE:-standard}
     ports:
       - "8080:8080"
     depends_on:

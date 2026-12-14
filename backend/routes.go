@@ -124,7 +124,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	}
 
 	// Initialize rate limiters
-	rateLimits := middleware.NewRateLimitConfig(rdb)
+	rateLimits := middleware.NewRateLimitConfig(rdb, config.RateLimitMode)
 
 	// Initialize email service
 	emailService := services.NewEmailService(config)

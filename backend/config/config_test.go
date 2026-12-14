@@ -385,8 +385,8 @@ func TestLoadConfigUsesDefaults(t *testing.T) {
 	if cfg.TrustProxyHeaders {
 		t.Error("expected TrustProxyHeaders default false")
 	}
-	if cfg.RateLimitMode != "progressive" {
-		t.Fatalf("expected default rate limit mode progressive, got %s", cfg.RateLimitMode)
+	if cfg.RateLimitMode != RateLimitModeStandard {
+		t.Fatalf("expected default rate limit mode standard, got %s", cfg.RateLimitMode)
 	}
 }
 
@@ -408,7 +408,7 @@ func TestLoadConfigBuildsDatabaseURLFromEnv(t *testing.T) {
 	t.Setenv("MAX_IP_LOGIN_ATTEMPTS", "21")
 	t.Setenv("IP_LOCKOUT_MINUTES", "60")
 	t.Setenv("TRUST_PROXY_HEADERS", "true")
-	t.Setenv("RATE_LIMIT_MODE", "strict")
+	t.Setenv("RATE_LIMIT_MODE", "progressive")
 	t.Setenv("REDIS_URL", "redis://:password@redis.internal:6380/0")
 	t.Setenv("REDIS_PASSWORD", "ExplicitRedisPass!")
 	t.Setenv("SMTP_ENABLED", "true")
@@ -451,8 +451,8 @@ func TestLoadConfigBuildsDatabaseURLFromEnv(t *testing.T) {
 	if !cfg.TrustProxyHeaders {
 		t.Error("expected TrustProxyHeaders to be true")
 	}
-	if cfg.RateLimitMode != "strict" {
-		t.Fatalf("expected rate limit mode strict, got %s", cfg.RateLimitMode)
+	if cfg.RateLimitMode != RateLimitModeStandard {
+		t.Fatalf("expected the old name progressive to mean standard, got %s", cfg.RateLimitMode)
 	}
 	if cfg.MaxLoginAttempts != 7 {
 		t.Fatalf("expected max login attempts 7, got %d", cfg.MaxLoginAttempts)
@@ -512,4 +512,32 @@ func TestResolveAuthSecret(t *testing.T) {
 			t.Fatalf("got %q", got)
 		}
 	})
+}
+
+func TestParseRateLimitMode(t *testing.T) {
+	tests := []struct {
+		env, raw, want string
+		wantErr        bool
+	}{
+		{env: "development", raw: "", want: RateLimitModeStandard},
+		{env: "production", raw: "standard", want: RateLimitModeStandard},
+		{env: "production", raw: "progressive", want: RateLimitModeStandard},
+		{env: "development", raw: " Relaxed ", want: RateLimitModeRelaxed},
+		{env: "test", raw: "relaxed", want: RateLimitModeRelaxed},
+		{env: "production", raw: "relaxed", wantErr: true},
+		{env: "development", raw: "off", wantErr: true},
+		{env: "development", raw: "strict", wantErr: true},
+	}
+	for _, tt := range tests {
+		got, err := ParseRateLimitMode(tt.env, tt.raw)
+		if tt.wantErr {
+			if err == nil {
+				t.Errorf("ParseRateLimitMode(%q, %q) = %q, want an error", tt.env, tt.raw, got)
+			}
+			continue
+		}
+		if err != nil || got != tt.want {
+			t.Errorf("ParseRateLimitMode(%q, %q) = %q, %v; want %q", tt.env, tt.raw, got, err, tt.want)
+		}
+	}
 }

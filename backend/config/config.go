@@ -4,6 +4,7 @@
 package config
 
 import (
+	"fmt"
 	"log"
 	"net"
 	neturl "net/url"
@@ -147,7 +148,7 @@ func LoadConfig() *Config {
 		TrustProxyHeaders:  GetEnvAsBool("TRUST_PROXY_HEADERS", false),
 		TrustedProxies:     splitList(os.Getenv("TRUSTED_PROXIES")),
 		ClientIPHeader:     strings.TrimSpace(os.Getenv("CLIENT_IP_HEADER")),
-		RateLimitMode:      GetEnvOrDefault("RATE_LIMIT_MODE", "progressive"),
+		RateLimitMode:      resolveRateLimitMode(GetEnvOrDefault("APP_ENV", "development")),
 		LogLevel:           logLevel,
 		// SMTP configuration
 		SMTPEnabled:  GetEnvAsBool("SMTP_ENABLED", false),
@@ -327,6 +328,43 @@ func buildDatabaseURLFromEnv() string {
 	q.Set("sslmode", sslmode)
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+// Rate limit modes (RATE_LIMIT_MODE).
+const (
+	// RateLimitModeStandard is the default: the limits in middleware/rate_limit.go.
+	RateLimitModeStandard = "standard"
+	// RateLimitModeRelaxed multiplies every limit by middleware.RelaxedLimitFactor.
+	// It exists for end-to-end tests, which send far more requests from one IP
+	// than a real user, and is refused in production.
+	RateLimitModeRelaxed = "relaxed"
+)
+
+// ParseRateLimitMode validates RATE_LIMIT_MODE. Empty means standard;
+// "progressive" is the old name of standard, still set by older Helm values.
+func ParseRateLimitMode(environment, raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", RateLimitModeStandard, "progressive":
+		return RateLimitModeStandard, nil
+	case RateLimitModeRelaxed:
+		if environment == "production" {
+			return "", fmt.Errorf("RATE_LIMIT_MODE=relaxed is not allowed when APP_ENV=production")
+		}
+		return RateLimitModeRelaxed, nil
+	default:
+		return "", fmt.Errorf("RATE_LIMIT_MODE must be %q or %q, got %q", RateLimitModeStandard, RateLimitModeRelaxed, raw)
+	}
+}
+
+func resolveRateLimitMode(environment string) string {
+	mode, err := ParseRateLimitMode(environment, os.Getenv("RATE_LIMIT_MODE"))
+	if err != nil {
+		log.Fatalf("💥 [FATAL] %v", err)
+	}
+	if mode == RateLimitModeRelaxed {
+		log.Printf("⚠️  RATE_LIMIT_MODE=relaxed: every rate limit is 10x higher. Use only for tests.")
+	}
+	return mode
 }
 
 // devAuthSecret is only used outside production when AUTH_SECRET is unset.

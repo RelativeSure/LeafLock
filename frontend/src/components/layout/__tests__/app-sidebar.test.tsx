@@ -6,7 +6,7 @@ import { useNotesStore } from '@/stores/notesStore'
 import { useAuthStore } from '@/stores/authStore'
 
 const mockNavigate = vi.fn()
-const createNoteMock = vi.fn()
+const openDraftNoteMock = vi.fn()
 const createFolderMock = vi.fn()
 const selectFolderMock = vi.fn()
 const selectTagMock = vi.fn()
@@ -270,7 +270,6 @@ describe('AppSidebar', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    createNoteMock.mockResolvedValue({ id: 'new-note-id' })
     createFolderMock.mockResolvedValue({ id: 'new-folder-id' })
 
     vi.mocked(useNotesStore).mockReturnValue({
@@ -282,7 +281,7 @@ describe('AppSidebar', () => {
       selectNote: selectNoteMock,
       selectFolder: selectFolderMock,
       selectTag: selectTagMock,
-      createNote: createNoteMock,
+      openDraftNote: openDraftNoteMock,
       createFolder: createFolderMock,
       isLoading: false,
     } as any)
@@ -347,26 +346,6 @@ describe('AppSidebar', () => {
     })
   })
 
-  // Regression (#806): a locked key must lead to the unlock dialog, never a
-  // plaintext save, and unlocking retries the create.
-  describe('New Note while encryption is locked', () => {
-    // createNote itself opens the shared unlock prompt (stores/unlockStore);
-    // if the user closes it, the sidebar stays put without an error.
-    it('does nothing when the unlock prompt is cancelled', async () => {
-      const { EncryptionLockedError } = await import('@/lib/encryption-utils')
-      createNoteMock.mockRejectedValueOnce(new EncryptionLockedError())
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-
-      render(<AppSidebar />)
-      fireEvent.click(screen.getByText('New Note'))
-
-      await waitFor(() => expect(createNoteMock).toHaveBeenCalledTimes(1))
-      expect(mockNavigate).not.toHaveBeenCalled()
-      expect(consoleError).not.toHaveBeenCalled()
-      consoleError.mockRestore()
-    })
-  })
-
   describe('Admin visibility', () => {
     it('should not show Admin Console for non-admin users', () => {
       render(<AppSidebar />)
@@ -408,7 +387,7 @@ describe('AppSidebar', () => {
         selectNote: selectNoteMock,
         selectFolder: selectFolderMock,
         selectTag: selectTagMock,
-        createNote: createNoteMock,
+        openDraftNote: openDraftNoteMock,
         createFolder: createFolderMock,
         isLoading: false,
       } as any)
@@ -428,7 +407,7 @@ describe('AppSidebar', () => {
         selectNote: selectNoteMock,
         selectFolder: selectFolderMock,
         selectTag: selectTagMock,
-        createNote: createNoteMock,
+        openDraftNote: openDraftNoteMock,
         createFolder: createFolderMock,
         isLoading: false,
       } as any)
@@ -478,36 +457,14 @@ describe('AppSidebar', () => {
   })
 
   describe('Create Note', () => {
-    it('should call createNote when clicking new note button', async () => {
+    // New Note opens an unsaved draft; nothing is stored until it has content (#807).
+    // A locked tab is handled by the editor's unlock prompt, not here.
+    it('opens a draft and shows the editor without storing a note', () => {
       render(<AppSidebar />)
-      const newNoteButton = screen.getByText('New Note')
-      fireEvent.click(newNoteButton)
+      fireEvent.click(screen.getByText('New Note'))
 
-      await waitFor(() => {
-        expect(createNoteMock).toHaveBeenCalledWith({})
-      })
-    })
-
-    it('should navigate after creating note', async () => {
-      render(<AppSidebar />)
-      const newNoteButton = screen.getByText('New Note')
-      fireEvent.click(newNoteButton)
-
-      await waitFor(() => {
-        expect(mockNavigate).toHaveBeenCalledWith({ to: '/' })
-      })
-    })
-
-    it('should handle create note error', async () => {
-      createNoteMock.mockRejectedValue(new Error('Failed to create'))
-
-      render(<AppSidebar />)
-      const newNoteButton = screen.getByText('New Note')
-      fireEvent.click(newNoteButton)
-
-      await waitFor(() => {
-        expect(consoleErrorSpy).toHaveBeenCalledWith('Failed to create note:', expect.any(Error))
-      })
+      expect(openDraftNoteMock).toHaveBeenCalledTimes(1)
+      expect(mockNavigate).toHaveBeenCalledWith({ to: '/' })
     })
 
     it('should disable new note button when loading', () => {
@@ -520,7 +477,7 @@ describe('AppSidebar', () => {
         selectNote: selectNoteMock,
         selectFolder: selectFolderMock,
         selectTag: selectTagMock,
-        createNote: createNoteMock,
+        openDraftNote: openDraftNoteMock,
         createFolder: createFolderMock,
         isLoading: true,
       } as any)
@@ -681,7 +638,7 @@ describe('AppSidebar', () => {
         selectNote: selectNoteMock,
         selectFolder: selectFolderMock,
         selectTag: selectTagMock,
-        createNote: createNoteMock,
+        openDraftNote: openDraftNoteMock,
         createFolder: createFolderMock,
         isLoading: false,
       } as any)

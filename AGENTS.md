@@ -40,6 +40,10 @@ pnpm install --frozen-lockfile
 pnpm run typecheck && pnpm run lint && pnpm test && pnpm run build
 pnpm run check-all                             # typecheck, lint, format check, tests
 
+# End-to-end (Playwright, frontend/tests/e2e) against the running stack
+RATE_LIMIT_MODE=relaxed make up                # relaxed: rate limits 10x, refused in production
+make e2e                                       # runs in the Playwright image; reports in frontend/playwright-report
+
 # Docs
 cd docs && pnpm install --frozen-lockfile && pnpm build
 
@@ -114,7 +118,7 @@ Run checks for what you touched, and report real output:
 
 - Backend: build, vet, `gofmt -l`, and the full test suite against the test DB and Redis.
 - Frontend: typecheck, lint, tests and build. Run them on the Node version CI uses (26). Vitest passes `--no-experimental-webstorage` because Node 25+ ships a global `localStorage` that hides jsdom's.
-- Behaviour changes: run the stack (`make up`) and hit the real API, or drive a browser. Unit tests alone don't prove an endpoint works.
+- Behaviour changes: run the stack (`make up`) and hit the real API, or drive a browser. Unit tests alone don't prove an endpoint works. For UI flows, add or extend a spec in `frontend/tests/e2e` and run `make e2e` (CI runs it in `ci-e2e.yml`). The suite shares one account set up in `global.setup.ts`: use unique note titles and don't assert on totals.
 - Helm: `helm lint`, `helm template`, and an install on a throwaway kind cluster created with its own `--kubeconfig` file. Never modify `~/.kube`.
 
 ## Known gaps
