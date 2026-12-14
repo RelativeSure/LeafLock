@@ -72,6 +72,7 @@ Health: `GET /api/v1/health/live` (process up) and `/api/v1/health/ready` (templ
 - Schema lives in `backend/database/schema.go` and must stay idempotent (`IF NOT EXISTS`, `DO $$` guards).
 - Any schema change **must** bump `MigrationSchemaVersion` in `backend/database/database.go` (format `YYYY.MM.DD.NNN`). Existing deployments skip migrations when the version is unchanged.
 - Notes belong to users through `workspaces.owner_id` (there is no `notes.user_id`). The user's email column is `email_plaintext`.
+- Note history (`handlers/note_versions.go`): a save keeps the state it replaces as a version only when the newest version is over 5 minutes old (`versionSnapshotInterval`); a restore always keeps it. Versions are pruned to `notes.retention_policy` (10, 20 or 50). `content_hash` is SHA-256 of the ciphertext: it runs on every save, so never use a slow hash there.
 
 **Rate limiting and client IP** (`backend/middleware/rate_limit.go`, `backend/utils/network.go`)
 - Redis fixed-window limiters per tier, keyed `rl:<tier>:<ip>` by `tierKey()`. Every tier needs its own prefix, otherwise tiers share one counter.

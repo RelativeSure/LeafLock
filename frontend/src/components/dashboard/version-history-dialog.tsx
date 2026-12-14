@@ -1,15 +1,16 @@
-'use client'
-
-import { useState, useEffect } from 'react'
-import { useNotesStore } from '../../stores/notesStore'
-import { useToast } from '../../hooks/use-toast'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { diffWords } from 'diff'
+import { format, formatDistanceToNow } from 'date-fns'
+import { History, RotateCcw, Trash2 } from 'lucide-react'
+import { toast } from 'sonner'
+import { useNotesStore } from '@/stores/notesStore'
+import { useEncryption } from '@/lib/encryption-context'
+import { logger } from '@/lib/logger'
+import type { NoteVersion } from '@/services/api'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Slider } from '@/components/ui/slider'
 import {
   Select,
   SelectContent,
@@ -17,15 +18,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from '@/components/ui/dialog'
 import {
   AlertDialog,
@@ -37,495 +35,372 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import {
-  History,
-  RotateCcw,
-  Trash2,
-  Clock,
-  User,
-  Calendar,
-  Settings,
-  GitCompare,
-} from 'lucide-react'
-import { formatDistanceToNow, format } from 'date-fns'
-import { diffWords, Change } from 'diff'
-import type { NoteVersion } from '@/types'
+
+const RETENTION_OPTIONS = [10, 20, 50]
+const CURRENT = 'current'
+
+interface Plain {
+  title: string
+  text: string
+}
 
 interface VersionHistoryDialogProps {
   noteId: string
-  noteTitle: string
-  children: React.ReactNode
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** The note as the editor shows it now (plaintext), for comparing. */
+  current: { title: string; content: string }
 }
 
-export function VersionHistoryDialog({ noteId, noteTitle, children }: VersionHistoryDialogProps) {
-  const [open, setOpen] = useState(false)
-  const [versions, setVersions] = useState<NoteVersion[]>([])
-  const [loading, setLoading] = useState(false)
-  const [showRestoreDialog, setShowRestoreDialog] = useState(false)
-  const [versionToRestore, setVersionToRestore] = useState<NoteVersion | null>(null)
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
-  const [versionToDelete, setVersionToDelete] = useState<NoteVersion | null>(null)
-  const [activeTab, setActiveTab] = useState('timeline')
-  const [compareV1, setCompareV1] = useState<string>('')
-  const [compareV2, setCompareV2] = useState<string>('')
-  const [comparisonData, setComparisonData] = useState<{ v1: NoteVersion; v2: NoteVersion } | null>(
-    null
+/** Rich-text HTML to readable text: block elements become line breaks. */
+export function htmlToText(html: string): string {
+  if (!html) return ''
+  const doc = new DOMParser().parseFromString(
+    html.replace(/<\/(p|h[1-6]|li|blockquote|pre)>/gi, '$&\n').replace(/<br\s*\/?>/gi, '\n'),
+    'text/html'
   )
-  const [retentionPolicy, setRetentionPolicy] = useState(20)
-  const [isSavingRetention, setIsSavingRetention] = useState(false)
+  return (doc.body.textContent ?? '').replace(/\n{3,}/g, '\n\n').trim()
+}
 
+function Diff({ from, to }: { from: string; to: string }) {
+  const parts = diffWords(from, to)
+  if (parts.every((p) => !p.added && !p.removed)) {
+    return <p className="text-sm text-muted-foreground">No differences.</p>
+  }
+  return (
+    <p className="whitespace-pre-wrap text-sm leading-relaxed">
+      {parts.map((part, i) =>
+        part.added ? (
+          <ins
+            key={i}
+            className="rounded bg-green-500/15 text-green-700 no-underline dark:text-green-300"
+          >
+            {part.value}
+          </ins>
+        ) : part.removed ? (
+          <del key={i} className="rounded bg-red-500/15 text-red-700 dark:text-red-300">
+            {part.value}
+          </del>
+        ) : (
+          <span key={i}>{part.value}</span>
+        )
+      )}
+    </p>
+  )
+}
+
+export function VersionHistoryDialog({
+  noteId,
+  open,
+  onOpenChange,
+  current,
+}: VersionHistoryDialogProps) {
   const {
-    getNoteVersions,
+    getNoteVersionHistory,
+    getNoteVersion,
     restoreNoteVersion,
     deleteNoteVersion,
-    compareNoteVersions,
     updateRetentionPolicy,
   } = useNotesStore()
-  const { toast } = useToast()
+  const { decryptText } = useEncryption()
 
-  const loadVersions = async () => {
+  const [versions, setVersions] = useState<NoteVersion[]>([])
+  const [retention, setRetention] = useState(20)
+  const [loading, setLoading] = useState(false)
+  const [selected, setSelected] = useState<number | null>(null)
+  const [compareWith, setCompareWith] = useState<string>(CURRENT)
+  const [plain, setPlain] = useState<Record<number, Plain>>({})
+  const [confirm, setConfirm] = useState<'restore' | 'delete' | null>(null)
+
+  const currentPlain = useMemo<Plain>(
+    () => ({ title: current.title, text: htmlToText(current.content) }),
+    [current.title, current.content]
+  )
+
+  const load = useCallback(async () => {
     setLoading(true)
     try {
-      const versionList = await getNoteVersions(noteId)
-      setVersions(
-        versionList.sort(
-          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        )
+      const history = await getNoteVersionHistory(noteId)
+      const sorted = [...history.versions].sort((a, b) => b.versionNumber - a.versionNumber)
+      setVersions(sorted)
+      setRetention(history.retentionPolicy)
+      setSelected((prev) =>
+        prev !== null && sorted.some((v) => v.versionNumber === prev)
+          ? prev
+          : (sorted[0]?.versionNumber ?? null)
       )
-
-      // Set default comparison values
-      if (versionList.length >= 2) {
-        setCompareV1(versionList[0].versionNumber.toString())
-        setCompareV2(versionList[1].versionNumber.toString())
-      }
     } catch (error) {
-      toast.error('Failed to load version history.')
+      logger.error('Failed to load version history:', error)
+      toast.error('Failed to load version history')
     } finally {
       setLoading(false)
     }
-  }
+  }, [getNoteVersionHistory, noteId])
 
   useEffect(() => {
     if (open) {
-      loadVersions()
+      setPlain({})
+      setCompareWith(CURRENT)
+      void load()
     }
-  }, [open, noteId])
+  }, [open, load])
 
-  const handleRestoreVersion = async () => {
-    if (!versionToRestore) return
+  // Fetch and decrypt a version once
+  const ensurePlain = useCallback(
+    async (versionNumber: number) => {
+      if (plain[versionNumber]) return
+      try {
+        const v = await getNoteVersion(noteId, versionNumber)
+        const title = v.title ? await decryptText(v.title) : ''
+        const content = v.content ? await decryptText(v.content) : ''
+        setPlain((prev) => ({ ...prev, [versionNumber]: { title, text: htmlToText(content) } }))
+      } catch (error) {
+        logger.error('Failed to open version:', error)
+        toast.error('Could not decrypt this version')
+      }
+    },
+    [plain, getNoteVersion, noteId, decryptText]
+  )
 
+  useEffect(() => {
+    if (selected !== null) void ensurePlain(selected)
+  }, [selected, ensurePlain])
+
+  useEffect(() => {
+    if (compareWith !== CURRENT) void ensurePlain(Number(compareWith))
+  }, [compareWith, ensurePlain])
+
+  const selectedVersion = versions.find((v) => v.versionNumber === selected) ?? null
+  const selectedPlain = selected !== null ? plain[selected] : undefined
+  const otherPlain = compareWith === CURRENT ? currentPlain : plain[Number(compareWith)]
+
+  const handleRetention = async (value: string) => {
+    const policy = Number(value)
     try {
-      await restoreNoteVersion(noteId, versionToRestore.versionNumber)
+      await updateRetentionPolicy(noteId, policy)
+      setRetention(policy)
+      toast.success(`Keeping the last ${policy} versions`)
+      await load()
+    } catch {
+      toast.error('Failed to change how many versions are kept')
+    }
+  }
+
+  const handleRestore = async () => {
+    if (!selectedVersion) return
+    try {
+      await restoreNoteVersion(noteId, selectedVersion.versionNumber)
       toast.success('Version restored', {
-        description: `Restored to version from ${format(new Date(versionToRestore.createdAt), 'MMM d, yyyy')}.`,
+        description: 'The note as it was before is kept in the history.',
       })
-      setShowRestoreDialog(false)
-      setVersionToRestore(null)
-      setOpen(false)
-    } catch (error) {
-      toast.error('Failed to restore version.')
+      onOpenChange(false)
+    } catch {
+      toast.error('Failed to restore this version')
     }
   }
 
-  const handleDeleteVersion = async () => {
-    if (!versionToDelete) return
-
+  const handleDelete = async () => {
+    if (!selectedVersion) return
     try {
-      await deleteNoteVersion(noteId, versionToDelete.id)
-      toast.success('Version deleted', {
-        description: 'Version has been permanently deleted.',
-      })
-      setShowDeleteDialog(false)
-      setVersionToDelete(null)
-      loadVersions()
-    } catch (error) {
-      toast.error('Failed to delete version.')
+      await deleteNoteVersion(noteId, selectedVersion.id)
+      toast.success('Version deleted')
+      setSelected(null)
+      await load()
+    } catch {
+      toast.error('Failed to delete this version')
     }
-  }
-
-  const handleCompare = async () => {
-    if (!compareV1 || !compareV2) {
-      toast.error('Please select two versions to compare.')
-      return
-    }
-
-    try {
-      const result = await compareNoteVersions(noteId, parseInt(compareV1), parseInt(compareV2))
-      setComparisonData(result)
-    } catch (error) {
-      toast.error('Failed to compare versions.')
-    }
-  }
-
-  const handleSaveRetention = async () => {
-    setIsSavingRetention(true)
-    try {
-      await updateRetentionPolicy(noteId, retentionPolicy)
-      toast.success('Retention policy updated', {
-        description: `Retention policy updated to ${retentionPolicy} versions.`,
-      })
-    } catch (error) {
-      toast.error('Failed to update retention policy.')
-    } finally {
-      setIsSavingRetention(false)
-    }
-  }
-
-  const openRestoreDialog = (version: NoteVersion) => {
-    setVersionToRestore(version)
-    setShowRestoreDialog(true)
-  }
-
-  const openDeleteDialog = (version: NoteVersion) => {
-    setVersionToDelete(version)
-    setShowDeleteDialog(true)
-  }
-
-  const renderDiff = (text1: string, text2: string) => {
-    const changes = diffWords(text1, text2)
-
-    return (
-      <div className="font-mono text-sm">
-        {changes.map((change: Change, index: number) => {
-          if (change.added) {
-            return (
-              <span
-                key={index}
-                className="bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200"
-              >
-                {change.value}
-              </span>
-            )
-          }
-          if (change.removed) {
-            return (
-              <span
-                key={index}
-                className="bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200 line-through"
-              >
-                {change.value}
-              </span>
-            )
-          }
-          return <span key={index}>{change.value}</span>
-        })}
-      </div>
-    )
   }
 
   return (
     <>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger asChild>{children}</DialogTrigger>
-        <DialogContent className="max-w-5xl max-h-[85vh]">
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="flex max-h-[90vh] w-[calc(100vw-2rem)] max-w-4xl flex-col gap-4">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <History className="h-5 w-5" />
-              Version History
+              <History className="h-5 w-5" aria-hidden />
+              Version history
             </DialogTitle>
-            <DialogDescription>View and manage versions for "{noteTitle}"</DialogDescription>
+            <DialogDescription>
+              LeafLock keeps the note as it was when you start editing, and at most one version
+              every 5 minutes after that. Versions stay encrypted; they are decrypted here.
+            </DialogDescription>
           </DialogHeader>
 
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <TabsList className="grid w-full grid-cols-3">
-              <TabsTrigger value="timeline">
-                <History className="h-4 w-4 mr-2" />
-                Timeline
-              </TabsTrigger>
-              <TabsTrigger value="compare">
-                <GitCompare className="h-4 w-4 mr-2" />
-                Compare
-              </TabsTrigger>
-              <TabsTrigger value="settings">
-                <Settings className="h-4 w-4 mr-2" />
-                Settings
-              </TabsTrigger>
-            </TabsList>
+          <div className="flex flex-wrap items-center gap-2">
+            <Label htmlFor="version-retention">Keep the last</Label>
+            <Select value={String(retention)} onValueChange={handleRetention}>
+              <SelectTrigger id="version-retention" className="w-24" aria-label="Versions to keep">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {RETENTION_OPTIONS.map((n) => (
+                  <SelectItem key={n} value={String(n)}>
+                    {n}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <span className="text-sm text-muted-foreground">versions</span>
+          </div>
 
-            {/* Timeline Tab */}
-            <TabsContent value="timeline" className="space-y-4 mt-4">
-              <div className="flex justify-between items-center">
-                <div className="text-sm text-muted-foreground">
-                  {versions.length} version{versions.length !== 1 ? 's' : ''} available
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  A version is saved automatically each time the note is saved.
-                </div>
-              </div>
-
-              <ScrollArea className="h-[450px]">
-                {loading ? (
-                  <div className="flex items-center justify-center py-8">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-                  </div>
-                ) : versions.length === 0 ? (
-                  <div className="text-center py-8 text-muted-foreground">
-                    <History className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                    <p>No versions available</p>
-                    <p className="text-sm">Create your first version to start tracking changes</p>
-                  </div>
-                ) : (
-                  <div className="space-y-3 pr-4">
-                    {versions.map((version, index) => (
-                      <HoverCard key={version.id}>
-                        <HoverCardTrigger asChild>
-                          <Card className="transition-all hover:shadow-md cursor-pointer">
-                            <CardHeader className="pb-3">
-                              <div className="flex items-start justify-between">
-                                <div className="space-y-1 flex-1">
-                                  <div className="flex items-center gap-2">
-                                    <Badge variant="outline" className="text-xs">
-                                      v{version.versionNumber}
-                                    </Badge>
-                                    {index === 0 && (
-                                      <Badge variant="default" className="text-xs">
-                                        Current
-                                      </Badge>
-                                    )}
-                                  </div>
-                                  <CardTitle className="text-sm">
-                                    {version.changeDescription || 'No description'}
-                                  </CardTitle>
-                                  <CardDescription className="text-xs flex flex-wrap items-center gap-4">
-                                    <span className="flex items-center gap-1">
-                                      <Calendar className="h-3 w-3" />
-                                      {format(new Date(version.createdAt), 'MMM d, yyyy')}
-                                    </span>
-                                    <span className="flex items-center gap-1">
-                                      <Clock className="h-3 w-3" />
-                                      {formatDistanceToNow(new Date(version.createdAt), {
-                                        addSuffix: true,
-                                      })}
-                                    </span>
-                                    <span className="flex items-center gap-1">
-                                      <User className="h-3 w-3" />
-                                      {version.createdBy}
-                                    </span>
-                                  </CardDescription>
-                                </div>
-                                <div className="flex items-center gap-1">
-                                  {index > 0 && (
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      onClick={() => openRestoreDialog(version)}
-                                      className="h-8 w-8 p-0"
-                                    >
-                                      <RotateCcw className="h-4 w-4" />
-                                    </Button>
-                                  )}
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => openDeleteDialog(version)}
-                                    className="h-8 w-8 p-0 text-destructive hover:text-destructive"
-                                  >
-                                    <Trash2 className="h-4 w-4" />
-                                  </Button>
-                                </div>
-                              </div>
-                            </CardHeader>
-                          </Card>
-                        </HoverCardTrigger>
-                        <HoverCardContent className="w-96">
-                          <div className="space-y-2">
-                            <h4 className="text-sm font-semibold">{version.title || 'Untitled'}</h4>
-                            <p className="text-xs text-muted-foreground line-clamp-4">
-                              {version.content.replace(/<[^>]*>/g, '')}
-                            </p>
-                          </div>
-                        </HoverCardContent>
-                      </HoverCard>
-                    ))}
-                  </div>
-                )}
+          {loading && versions.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">Loading versions…</p>
+          ) : versions.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              No versions yet. One is kept the next time you edit this note.
+            </p>
+          ) : (
+            <div className="grid min-h-0 flex-1 gap-4 md:grid-cols-[14rem_1fr]">
+              <ScrollArea className="max-h-48 rounded-md border md:max-h-[60vh]">
+                <ol className="p-1" aria-label="Versions, newest first">
+                  {versions.map((v) => (
+                    <li key={v.id}>
+                      <Button
+                        variant={v.versionNumber === selected ? 'secondary' : 'ghost'}
+                        className="h-auto min-h-11 w-full flex-col items-start gap-0 px-3 py-2 text-left"
+                        aria-pressed={v.versionNumber === selected}
+                        onClick={() => setSelected(v.versionNumber)}
+                      >
+                        <span className="text-sm font-medium">
+                          {format(new Date(v.createdAt), 'MMM d, yyyy HH:mm')}
+                        </span>
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {formatDistanceToNow(new Date(v.createdAt), { addSuffix: true })}
+                        </span>
+                      </Button>
+                    </li>
+                  ))}
+                </ol>
               </ScrollArea>
-            </TabsContent>
 
-            {/* Compare Tab */}
-            <TabsContent value="compare" className="space-y-4 mt-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label>Version 1</Label>
-                  <Select value={compareV1} onValueChange={setCompareV1}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select version" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {versions.map((v) => (
-                        <SelectItem key={v.id} value={v.versionNumber.toString()}>
-                          v{v.versionNumber} - {format(new Date(v.createdAt), 'MMM d, yyyy')}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label>Version 2</Label>
-                  <Select value={compareV2} onValueChange={setCompareV2}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select version" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {versions.map((v) => (
-                        <SelectItem key={v.id} value={v.versionNumber.toString()}>
-                          v{v.versionNumber} - {format(new Date(v.createdAt), 'MMM d, yyyy')}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              <Button onClick={handleCompare} className="w-full">
-                <GitCompare className="h-4 w-4 mr-2" />
-                Compare Versions
-              </Button>
-
-              {comparisonData && (
-                <ScrollArea className="h-[400px]">
-                  <div className="space-y-4 pr-4">
-                    <div>
-                      <h3 className="text-sm font-semibold mb-2 flex items-center gap-2">
-                        <Badge variant="outline">v{comparisonData.v1.versionNumber}</Badge>
-                        Title Comparison
+              <div className="flex min-h-0 flex-col gap-3">
+                {selectedVersion && (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-medium">
+                        {selectedPlain?.title || 'Untitled'}
+                        <span className="ml-2 text-sm font-normal text-muted-foreground">
+                          {format(new Date(selectedVersion.createdAt), 'MMM d, HH:mm')}
+                        </span>
                       </h3>
-                      <Card>
-                        <CardContent className="pt-4">
-                          {renderDiff(comparisonData.v2.title || '', comparisonData.v1.title || '')}
-                        </CardContent>
-                      </Card>
+                      <div className="flex gap-2">
+                        <Button size="sm" onClick={() => setConfirm('restore')}>
+                          <RotateCcw className="mr-2 h-4 w-4" aria-hidden />
+                          Restore
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setConfirm('delete')}
+                          aria-label="Delete this version"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden />
+                        </Button>
+                      </div>
                     </div>
 
-                    <div>
-                      <h3 className="text-sm font-semibold mb-2">Content Comparison</h3>
-                      <Card>
-                        <CardContent className="pt-4 max-h-[300px] overflow-auto">
-                          {renderDiff(
-                            comparisonData.v2.content.replace(/<[^>]*>/g, ''),
-                            comparisonData.v1.content.replace(/<[^>]*>/g, '')
+                    <Tabs defaultValue="changes" className="flex min-h-0 flex-1 flex-col">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <TabsList>
+                          <TabsTrigger value="changes">Changes</TabsTrigger>
+                          <TabsTrigger value="preview">Preview</TabsTrigger>
+                        </TabsList>
+                        <div className="flex items-center gap-2">
+                          <Label htmlFor="version-compare" className="text-sm">
+                            Compare with
+                          </Label>
+                          <Select value={compareWith} onValueChange={setCompareWith}>
+                            <SelectTrigger id="version-compare" className="w-48">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value={CURRENT}>The note now</SelectItem>
+                              {versions
+                                .filter((v) => v.versionNumber !== selected)
+                                .map((v) => (
+                                  <SelectItem key={v.id} value={String(v.versionNumber)}>
+                                    {format(new Date(v.createdAt), 'MMM d, HH:mm')}
+                                  </SelectItem>
+                                ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+
+                      <ScrollArea className="mt-2 max-h-[45vh] rounded-md border p-3">
+                        <TabsContent value="changes" className="mt-0 space-y-3">
+                          {selectedPlain && otherPlain ? (
+                            <>
+                              <p className="text-xs text-muted-foreground">
+                                <del className="rounded bg-red-500/15 px-1 text-red-700 dark:text-red-300">
+                                  Red
+                                </del>{' '}
+                                is only in this version,{' '}
+                                <ins className="rounded bg-green-500/15 px-1 text-green-700 no-underline dark:text-green-300">
+                                  green
+                                </ins>{' '}
+                                only in{' '}
+                                {compareWith === CURRENT ? 'the note now' : 'the other version'}.
+                              </p>
+                              <div>
+                                <p className="mb-1 text-xs font-medium uppercase text-muted-foreground">
+                                  Title
+                                </p>
+                                <Diff from={selectedPlain.title} to={otherPlain.title} />
+                              </div>
+                              <div>
+                                <p className="mb-1 text-xs font-medium uppercase text-muted-foreground">
+                                  Content
+                                </p>
+                                <Diff from={selectedPlain.text} to={otherPlain.text} />
+                              </div>
+                            </>
+                          ) : (
+                            <p className="text-sm text-muted-foreground">Decrypting…</p>
                           )}
-                        </CardContent>
-                      </Card>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                      <Card>
-                        <CardHeader>
-                          <CardTitle className="text-sm">
-                            Version {comparisonData.v1.versionNumber}
-                          </CardTitle>
-                          <CardDescription className="text-xs">
-                            {format(new Date(comparisonData.v1.createdAt), 'PPpp')}
-                          </CardDescription>
-                        </CardHeader>
-                      </Card>
-                      <Card>
-                        <CardHeader>
-                          <CardTitle className="text-sm">
-                            Version {comparisonData.v2.versionNumber}
-                          </CardTitle>
-                          <CardDescription className="text-xs">
-                            {format(new Date(comparisonData.v2.createdAt), 'PPpp')}
-                          </CardDescription>
-                        </CardHeader>
-                      </Card>
-                    </div>
-                  </div>
-                </ScrollArea>
-              )}
-            </TabsContent>
-
-            {/* Settings Tab */}
-            <TabsContent value="settings" className="space-y-6 mt-4">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base">Version Retention Policy</CardTitle>
-                  <CardDescription>
-                    Control how many versions are kept for this note
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-6">
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <Label>Keep last {retentionPolicy} versions</Label>
-                      <Badge variant="outline">{retentionPolicy} versions</Badge>
-                    </div>
-                    <Slider
-                      value={[retentionPolicy]}
-                      onValueChange={(value) => setRetentionPolicy(value[0])}
-                      min={10}
-                      max={50}
-                      step={10}
-                      className="w-full"
-                    />
-                    <div className="flex justify-between text-xs text-muted-foreground">
-                      <span>10 (Minimal)</span>
-                      <span>20 (Balanced)</span>
-                      <span>50 (Maximum)</span>
-                    </div>
-                  </div>
-
-                  <Button
-                    onClick={handleSaveRetention}
-                    disabled={isSavingRetention}
-                    className="w-full"
-                  >
-                    {isSavingRetention ? 'Saving...' : 'Save Retention Policy'}
-                  </Button>
-
-                  <div className="text-xs text-muted-foreground space-y-1">
-                    <p>• Older versions beyond the limit will be automatically deleted</p>
-                    <p>• Current version is always kept regardless of the policy</p>
-                    <p>• Lower values save storage space but keep less history</p>
-                  </div>
-                </CardContent>
-              </Card>
-            </TabsContent>
-          </Tabs>
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>
-              Close
-            </Button>
-          </DialogFooter>
+                        </TabsContent>
+                        <TabsContent value="preview" className="mt-0">
+                          {selectedPlain ? (
+                            <p className="whitespace-pre-wrap text-sm leading-relaxed">
+                              {selectedPlain.text || 'This version is empty.'}
+                            </p>
+                          ) : (
+                            <p className="text-sm text-muted-foreground">Decrypting…</p>
+                          )}
+                        </TabsContent>
+                      </ScrollArea>
+                    </Tabs>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 
-      {/* Restore Version Dialog */}
-      <AlertDialog open={showRestoreDialog} onOpenChange={setShowRestoreDialog}>
+      <AlertDialog open={confirm !== null} onOpenChange={(o) => !o && setConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Restore Version</AlertDialogTitle>
+            <AlertDialogTitle>
+              {confirm === 'restore' ? 'Restore this version?' : 'Delete this version?'}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to restore this version? This will replace the current content
-              of the note.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleRestoreVersion}>Restore Version</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Delete Version Dialog */}
-      <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete Version</AlertDialogTitle>
-            <AlertDialogDescription>
-              Are you sure you want to permanently delete this version? This action cannot be
-              undone.
+              {confirm === 'restore'
+                ? 'The note goes back to this version. The note as it is now is kept in the history, so you can undo this.'
+                : 'This version is removed from the history for good. The note itself does not change.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              onClick={handleDeleteVersion}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              className={
+                confirm === 'delete'
+                  ? 'bg-destructive text-white hover:bg-destructive/90'
+                  : undefined
+              }
+              onClick={() => (confirm === 'restore' ? handleRestore() : handleDelete())}
             >
-              Delete Version
+              {confirm === 'restore' ? 'Restore' : 'Delete'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

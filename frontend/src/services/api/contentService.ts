@@ -269,11 +269,32 @@ class ContentService extends ApiClient {
     return new Date().toISOString()
   }
 
-  // Version methods. Versions are created by the server on every note update.
+  // Version methods. The server keeps the state before a save as a version,
+  // at most one per 5 minutes of editing, pruned to the note's retention policy.
   async getNoteVersions(noteId: string): Promise<NoteVersion[]> {
-    const response = await this.request<{ versions: unknown[] | null }>(`/notes/${noteId}/versions`)
+    return (await this.getNoteVersionHistory(noteId)).versions
+  }
+
+  /** Version list (metadata only, newest first) plus the note's retention policy. */
+  async getNoteVersionHistory(
+    noteId: string
+  ): Promise<{ versions: NoteVersion[]; retentionPolicy: number }> {
+    const response = await this.request<{
+      versions: unknown[] | null
+      retention_policy?: number
+    }>(`/notes/${noteId}/versions`)
     const versions = Array.isArray(response?.versions) ? response.versions : []
-    return versions.map((version) => normalizeNoteVersion(version, noteId))
+    return {
+      versions: versions.map((version) => normalizeNoteVersion(version, noteId)),
+      retentionPolicy:
+        typeof response?.retention_policy === 'number' ? response.retention_policy : 20,
+    }
+  }
+
+  /** One version with its encrypted title and content. */
+  async getNoteVersion(noteId: string, versionNumber: number): Promise<NoteVersion> {
+    const response = await this.request<unknown>(`/notes/${noteId}/versions/${versionNumber}`)
+    return normalizeNoteVersion(response, noteId)
   }
 
   /** Restores the note to `versionNumber`. The server answers `{ message }`, not the note. */
