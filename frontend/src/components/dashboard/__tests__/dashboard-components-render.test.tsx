@@ -21,7 +21,6 @@ vi.mock('@/stores/notesStore', () => ({
     selectFolder: vi.fn(),
     createTag: vi.fn(),
     deleteTag: vi.fn(),
-    filterByTag: vi.fn(() => []),
     moveToTrash: vi.fn(),
     restoreFromTrash: vi.fn(),
     emptyTrash: vi.fn(),

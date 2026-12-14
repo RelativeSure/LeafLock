@@ -121,11 +121,6 @@ class ContentService extends ApiClient {
     return response.folders || []
   }
 
-  async getFolderTree(): Promise<Folder[]> {
-    const response = await this.request<{ folders: Folder[] }>('/folders/tree')
-    return response.folders || []
-  }
-
   async createFolder(folder: Partial<Folder>): Promise<Folder> {
     return this.request<Folder>('/folders', {
       method: 'POST',
@@ -136,13 +131,6 @@ class ContentService extends ApiClient {
   async deleteFolder(id: string): Promise<void> {
     await this.request(`/folders/${id}`, {
       method: 'DELETE',
-    })
-  }
-
-  async moveFolderToParent(folderId: string, parentId: string | null): Promise<void> {
-    await this.request(`/folders/${folderId}/move`, {
-      method: 'POST',
-      body: JSON.stringify({ parent_id: parentId }),
     })
   }
 
@@ -310,20 +298,6 @@ class ContentService extends ApiClient {
     await this.request<void>(`/notes/${noteId}/versions/${versionId}`, {
       method: 'DELETE',
     })
-  }
-
-  async compareNoteVersions(
-    noteId: string,
-    v1: number,
-    v2: number
-  ): Promise<{ v1: NoteVersion; v2: NoteVersion }> {
-    const response = await this.request<{ v1: unknown; v2: unknown }>(
-      `/notes/${noteId}/versions/compare?v1=${v1}&v2=${v2}`
-    )
-    return {
-      v1: normalizeNoteVersion(response.v1, noteId),
-      v2: normalizeNoteVersion(response.v2, noteId),
-    }
   }
 
   async updateRetentionPolicy(noteId: string, policy: number): Promise<void> {

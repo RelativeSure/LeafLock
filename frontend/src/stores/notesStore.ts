@@ -63,9 +63,7 @@ import {
   type Folder,
   type Tag,
   type NoteVersion,
-  type NoteLink,
 } from '@/services/api'
-import { searchService } from '@/services/api/searchService'
 import { ENCRYPTION_VERSION, encryptTextWithStoredKey } from '@/lib/encryption-utils'
 import { ensureUnlocked } from '@/stores/unlockStore'
 import { logger } from '@/lib/logger'
@@ -247,31 +245,6 @@ interface NotesState {
   selectFolder: (id: string | null) => void
 
   /**
-   * Fetch hierarchical folder tree from server
-   * @returns Promise resolving to nested folder structure
-   * @throws {Error} On fetch failure
-   *
-   * @hierarchy
-   * - Returns folders with nested children structure
-   * - Used for tree navigation components
-   * - Replaces local folders collection
-   */
-  getFolderTree: () => Promise<Folder[]>
-
-  /**
-   * Move folder to different parent location
-   * @param folderId - Folder ID to move
-   * @param parentId - New parent folder ID (null for root)
-   * @throws {Error} On move failure
-   *
-   * @hierarchy-update
-   * - Refreshes entire folder tree after move
-   * - Maintains folder contents and structure
-   * - Used by drag-and-drop interfaces
-   */
-  moveFolderToParent: (folderId: string, parentId: string | null) => Promise<void>
-
-  /**
    * Select tag for filtering (placeholder implementation)
    * @param tagName - Tag name or null to clear selection
    *
@@ -306,18 +279,6 @@ interface NotesState {
    * - Preserves note content and other tags
    */
   deleteTag: (id: string) => Promise<void>
-
-  /**
-   * Filter notes by tag name
-   * @param tagName - Tag to filter by
-   * @returns Array of notes containing the specified tag
-   *
-   * @filtering
-   * - Returns only active (non-trashed) notes
-   * - Case-sensitive tag name matching
-   * - Used by tag-based navigation
-   */
-  filterByTag: (tagName: string) => Note[]
 
   /**
    * Soft delete note by moving to trash
@@ -416,24 +377,6 @@ interface NotesState {
   deleteNoteVersion: (noteId: string, versionId: string) => Promise<void>
 
   /**
-   * Compare two versions of a note
-   * @param noteId - Note ID for versions
-   * @param v1 - First version number
-   * @param v2 - Second version number
-   * @returns Promise resolving to version comparison
-   *
-   * @diffing
-   * - Returns both version snapshots for comparison
-   * - Used by diff view components
-   * - Server-side comparison for accuracy
-   */
-  compareNoteVersions: (
-    noteId: string,
-    v1: number,
-    v2: number
-  ) => Promise<{ v1: NoteVersion; v2: NoteVersion }>
-
-  /**
    * Update note retention policy for automatic cleanup
    * @param noteId - Note ID to update
    * @param policy - Retention period in days
@@ -511,12 +454,6 @@ interface NotesState {
    */
   updateNotesTags: (noteIds: string[], add: string[], remove: string[]) => Promise<void>
 
-  /** Add tags (by name) to many notes. @bulk-operation */
-  addTagsToNotes: (noteIds: string[], tagNames: string[]) => Promise<void>
-
-  /** Remove tags (by name) from many notes. @bulk-operation */
-  removeTagsFromNotes: (noteIds: string[], tagNames: string[]) => Promise<void>
-
   /**
    * Load all notes, folders, and tags from server
    * @throws {Error} On data loading failure
@@ -551,62 +488,6 @@ interface NotesState {
   initializeDefaultNote: () => Promise<void>
 
   /**
-   * Create bidirectional link between notes
-   * @param sourceNoteId - Note creating the link
-   * @param targetNoteId - Note being linked to
-   * @param linkText - Optional link text/label
-   * @returns Promise resolving to link object
-   * @throws {Error} On link creation failure
-   *
-   * @relationships
-   * - Creates navigable connections between related notes
-   * - Supports backlink discovery
-   * - Used for knowledge graph navigation
-   */
-  createNoteLink: (
-    sourceNoteId: string,
-    targetNoteId: string,
-    linkText?: string
-  ) => Promise<NoteLink>
-
-  /**
-   * Fetch all outbound links from specified note
-   * @param noteId - Note ID to get links for
-   * @returns Promise resolving to array of links
-   *
-   * @navigation
-   * - Returns links created from this note to others
-   * - Used for "related notes" displays
-   * - Supports bidirectional relationship discovery
-   */
-  getNoteLinks: (noteId: string) => Promise<NoteLink[]>
-
-  /**
-   * Fetch all inbound links to specified note
-   * @param noteId - Note ID to get backlinks for
-   * @returns Promise resolving to array of backlinks
-   *
-   * @discovery
-   * - Returns links from other notes to this one
-   * - Used for "what links here" functionality
-   * - Supports knowledge graph exploration
-   */
-  getNoteBacklinks: (noteId: string) => Promise<NoteLink[]>
-
-  /**
-   * Delete specific note link
-   * @param noteId - Note containing the link
-   * @param linkId - Link ID to delete
-   * @throws {Error} On deletion failure
-   *
-   * @cleanup
-   * - Removes bidirectional link relationship
-   * - Updates both notes' link collections
-   * - Used for relationship management
-   */
-  deleteNoteLink: (noteId: string, linkId: string) => Promise<void>
-
-  /**
    * Toggle note pinned status for priority display
    * @param noteId - Note ID to pin/unpin
    * @param isPinned - New pinned state
@@ -619,19 +500,6 @@ interface NotesState {
    * - Used for important note highlighting
    */
   togglePin: (noteId: string, isPinned: boolean, pinnedOrder?: number) => Promise<void>
-
-  /**
-   * Toggle note locked status for editing protection
-   * @param noteId - Note ID to lock/unlock
-   * @param isLocked - New locked state
-   * @throws {Error} On lock toggle failure
-   *
-   * @protection
-   * - Prevents accidental editing when locked
-   * - Visual indicator in UI for locked state
-   * - Used for template notes and important content
-   */
-  toggleLock: (noteId: string, isLocked: boolean) => Promise<void>
 }
 
 /**
@@ -687,21 +555,14 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
     set({ isLoading: true })
     try {
-      const [notesData, foldersData, tagsData, metadata] = await Promise.all([
+      // GET /notes includes each note's folder_id and tag names
+      const [notes, folders, tags] = await Promise.all([
         contentService.getNotes(),
         contentService.getFolders(),
         organizationService.getTags(),
-        // GET /notes omits folder and tag membership; POST /search returns it.
-        searchService.searchNotes({ limit: 1000 }).catch(() => null),
       ])
 
-      const membership = new Map((metadata?.notes ?? []).map((meta) => [meta.id, meta]))
-      const notes = notesData.map((note) => {
-        const meta = membership.get(note.id)
-        return meta ? { ...note, folderId: meta.folder_id ?? null, tags: meta.tags ?? [] } : note
-      })
-
-      set({ notes, folders: foldersData, tags: tagsData })
+      set({ notes, folders, tags })
     } catch (error) {
       logger.error('Failed to load data:', error)
     } finally {
@@ -996,30 +857,6 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     set({ selectedFolder: id })
   },
 
-  getFolderTree: async () => {
-    try {
-      const folderTree = await contentService.getFolderTree()
-      set({ folders: folderTree })
-      return folderTree
-    } catch (error) {
-      logger.error('Failed to fetch folder tree:', error)
-      throw error
-    }
-  },
-
-  moveFolderToParent: async (folderId: string, parentId: string | null) => {
-    try {
-      await contentService.moveFolderToParent(folderId, parentId)
-
-      // Refresh folder tree after moving
-      const folderTree = await contentService.getFolderTree()
-      set({ folders: folderTree })
-    } catch (error) {
-      logger.error('Failed to move folder:', error)
-      throw error
-    }
-  },
-
   selectTag: (_tagName: string | null) => {
     // Tag filtering isn't implemented yet.
   },
@@ -1064,11 +901,6 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       logger.error('Failed to delete tag:', error)
       throw error
     }
-  },
-
-  filterByTag: (tagName: string) => {
-    const { notes } = get()
-    return notes.filter((note) => !note.isTrashed && note.tags.includes(tagName))
   },
 
   moveToTrash: async (id: string) => {
@@ -1194,15 +1026,6 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     }
   },
 
-  compareNoteVersions: async (noteId: string, v1: number, v2: number) => {
-    try {
-      return await contentService.compareNoteVersions(noteId, v1, v2)
-    } catch (error) {
-      logger.error('Failed to compare note versions:', error)
-      throw error
-    }
-  },
-
   updateRetentionPolicy: async (noteId: string, policy: number) => {
     try {
       await contentService.updateRetentionPolicy(noteId, policy)
@@ -1301,12 +1124,6 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     }))
   },
 
-  addTagsToNotes: (noteIds: string[], tagNames: string[]) =>
-    get().updateNotesTags(noteIds, tagNames, []),
-
-  removeTagsFromNotes: (noteIds: string[], tagNames: string[]) =>
-    get().updateNotesTags(noteIds, [], tagNames),
-
   initializeDefaultNote: async () => {
     const { notes, selectedNote } = get()
 
@@ -1361,45 +1178,6 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     }
   },
 
-  // Note links methods
-  createNoteLink: async (sourceNoteId: string, targetNoteId: string, linkText?: string) => {
-    try {
-      return await socialService.createNoteLink(sourceNoteId, targetNoteId, linkText)
-    } catch (error) {
-      logger.error('Failed to create note link:', error)
-      throw error
-    }
-  },
-
-  getNoteLinks: async (noteId: string) => {
-    try {
-      const response = await socialService.getNoteLinks(noteId)
-      return response.links ?? []
-    } catch (error) {
-      logger.error('Failed to get note links:', error)
-      throw error
-    }
-  },
-
-  getNoteBacklinks: async (noteId: string) => {
-    try {
-      const response = await socialService.getNoteBacklinks(noteId)
-      return response.backlinks ?? []
-    } catch (error) {
-      logger.error('Failed to get note backlinks:', error)
-      throw error
-    }
-  },
-
-  deleteNoteLink: async (noteId: string, linkId: string) => {
-    try {
-      await socialService.deleteNoteLink(noteId, linkId)
-    } catch (error) {
-      logger.error('Failed to delete note link:', error)
-      throw error
-    }
-  },
-
   togglePin: async (noteId: string, isPinned: boolean, pinnedOrder?: number) => {
     try {
       await socialService.togglePin(noteId, isPinned, pinnedOrder)
@@ -1412,22 +1190,6 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       }))
     } catch (error) {
       logger.error('Failed to toggle pin:', error)
-      throw error
-    }
-  },
-
-  toggleLock: async (noteId: string, isLocked: boolean) => {
-    try {
-      await socialService.toggleLock(noteId, isLocked)
-
-      // Update local state
-      set((state) => ({
-        notes: state.notes.map((note) =>
-          note.id === noteId ? { ...note, locked: isLocked } : note
-        ),
-      }))
-    } catch (error) {
-      logger.error('Failed to toggle lock:', error)
       throw error
     }
   },
