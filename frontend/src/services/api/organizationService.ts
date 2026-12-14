@@ -1,5 +1,5 @@
 import { ApiClient } from './apiClient'
-import { Tag, UserSettings, Note, normalizeNoteResponse } from './types'
+import { Tag, UserSettings } from './types'
 
 class OrganizationService extends ApiClient {
   // Tags methods
@@ -61,11 +61,6 @@ class OrganizationService extends ApiClient {
     })
   }
 
-  async getNotesByTag(tagId: string): Promise<Note[]> {
-    const response = await this.request<{ notes?: unknown[] }>(`/tags/${tagId}/notes`)
-    return (response?.notes ?? []).map(normalizeNoteResponse)
-  }
-
   // Settings methods
   async getSettings(): Promise<UserSettings> {
     return this.request<UserSettings>('/settings')
@@ -76,11 +71,6 @@ class OrganizationService extends ApiClient {
       method: 'PUT',
       body: JSON.stringify(settings),
     })
-  }
-
-  // Health check
-  async healthCheck(): Promise<unknown> {
-    return this.request('/health/live')
   }
 }
 

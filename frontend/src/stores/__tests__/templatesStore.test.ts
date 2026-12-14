@@ -106,7 +106,6 @@ describe('templatesStore', () => {
       expect(typeof state.deleteTemplate).toBe('function')
       expect(typeof state.applyTemplate).toBe('function')
       expect(typeof state.shareTemplate).toBe('function')
-      expect(typeof state.searchTemplates).toBe('function')
     })
   })
 
@@ -458,69 +457,6 @@ describe('templatesStore', () => {
       await expect(useTemplatesStore.getState().shareTemplate('template-1', true)).rejects.toThrow(
         'Share failed'
       )
-    })
-  })
-
-  describe('searchTemplates', () => {
-    beforeEach(() => {
-      useTemplatesStore.setState({
-        templates: [mockUserTemplate],
-        starterTemplates: [mockStarterTemplate],
-        communityTemplates: [mockCommunityTemplate],
-      })
-    })
-
-    it('should search templates by name', () => {
-      const results = useTemplatesStore.getState().searchTemplates('meeting')
-
-      expect(results).toHaveLength(1)
-      expect(results[0].name).toBe('Meeting Notes')
-    })
-
-    it('should search templates by description', () => {
-      const results = useTemplatesStore.getState().searchTemplates('community')
-
-      expect(results).toHaveLength(1)
-      expect(results[0].description).toBe('Public community template')
-    })
-
-    it('should search templates by content', () => {
-      const results = useTemplatesStore.getState().searchTemplates('Template content')
-
-      expect(results).toHaveLength(1)
-      expect(results[0].content).toBe('Template content')
-    })
-
-    it('should search templates by tags', () => {
-      const results = useTemplatesStore.getState().searchTemplates('personal')
-
-      expect(results).toHaveLength(1)
-      expect(results[0].tags).toContain('personal')
-    })
-
-    it('should be case insensitive', () => {
-      const results = useTemplatesStore.getState().searchTemplates('MEETING')
-
-      expect(results).toHaveLength(1)
-      expect(results[0].name).toBe('Meeting Notes')
-    })
-
-    it('should return all templates for empty query', () => {
-      const results = useTemplatesStore.getState().searchTemplates('')
-
-      expect(results).toHaveLength(3)
-    })
-
-    it('should return empty array for no matches', () => {
-      const results = useTemplatesStore.getState().searchTemplates('nonexistent')
-
-      expect(results).toEqual([])
-    })
-
-    it('should search across all template categories', () => {
-      const results = useTemplatesStore.getState().searchTemplates('template')
-
-      expect(results.length).toBeGreaterThan(0)
     })
   })
 })

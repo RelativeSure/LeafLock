@@ -15,7 +15,6 @@ vi.mock('@/services/api', () => ({
     getNote: vi.fn(),
     getNoteVersions: vi.fn(),
     restoreNoteVersion: vi.fn(),
-    compareNoteVersions: vi.fn(),
     getFolders: vi.fn(),
     moveNoteToFolder: vi.fn(),
     bulkMoveNotesToFolder: vi.fn(),
@@ -32,12 +31,6 @@ vi.mock('@/services/api', () => ({
     togglePin: vi.fn(),
     shareNote: vi.fn(),
     getCollaborators: vi.fn(),
-  },
-}))
-
-vi.mock('@/services/api/searchService', () => ({
-  searchService: {
-    searchNotes: vi.fn(() => Promise.resolve({ notes: [], total: 0, limit: 1000, offset: 0 })),
   },
 }))
 
@@ -136,7 +129,7 @@ describe('Integration: Complete Note Lifecycle', () => {
 
       await useNotesStore.getState().createTag({ name: 'important' })
 
-      await useNotesStore.getState().addTagsToNotes(['note-1'], ['important'])
+      await useNotesStore.getState().updateNotesTags(['note-1'], ['important'], [])
 
       expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledWith(['note-1'], ['tag-1'], [])
       expect(useNotesStore.getState().notes[0].tags).toContain('important')
@@ -253,39 +246,6 @@ describe('Integration: Complete Note Lifecycle', () => {
 
       expect(useNotesStore.getState().notes[0].title).toBe('encrypted-v1')
     })
-
-    it('should compare versions', async () => {
-      const versions = [
-        {
-          id: 'v1',
-          noteId: 'note-1',
-          versionNumber: 1,
-          title: 'encrypted-v1',
-          content: 'encrypted-v1',
-          createdAt: '2024-01-01',
-          createdBy: '123',
-        },
-        {
-          id: 'v2',
-          noteId: 'note-1',
-          versionNumber: 2,
-          title: 'encrypted-v2',
-          content: 'encrypted-v2',
-          createdAt: '2024-01-02',
-          createdBy: '123',
-        },
-      ]
-
-      vi.mocked(contentService.compareNoteVersions).mockResolvedValue({
-        v1: versions[0],
-        v2: versions[1],
-      } as any)
-
-      const comparison = await useNotesStore.getState().compareNoteVersions('note-1', 1, 2)
-
-      expect(comparison.v1.versionNumber).toBe(1)
-      expect(comparison.v2.versionNumber).toBe(2)
-    })
   })
 
   describe('Bulk Operations Flow', () => {
@@ -353,7 +313,7 @@ describe('Integration: Complete Note Lifecycle', () => {
         userId: '123',
       }))
 
-      await useNotesStore.getState().addTagsToNotes(['note-1', 'note-2'], ['work', 'urgent'])
+      await useNotesStore.getState().updateNotesTags(['note-1', 'note-2'], ['work', 'urgent'], [])
 
       expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledTimes(1)
       expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledWith(

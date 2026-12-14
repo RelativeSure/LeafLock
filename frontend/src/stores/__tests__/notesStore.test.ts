@@ -23,7 +23,6 @@ vi.mock('@/services/api', () => ({
     getNoteVersions: vi.fn(),
     restoreNoteVersion: vi.fn(),
     deleteNoteVersion: vi.fn(),
-    compareNoteVersions: vi.fn(),
     updateRetentionPolicy: vi.fn(),
     bulkDeleteNotes: vi.fn(),
     bulkRestoreNotes: vi.fn(),
@@ -40,16 +39,6 @@ vi.mock('@/services/api', () => ({
   },
   socialService: {
     togglePin: vi.fn(),
-    createNoteLink: vi.fn(),
-    getNoteLinks: vi.fn(),
-    getNoteBacklinks: vi.fn(),
-    deleteNoteLink: vi.fn(),
-  },
-}))
-
-vi.mock('@/services/api/searchService', () => ({
-  searchService: {
-    searchNotes: vi.fn(() => Promise.resolve({ notes: [], total: 0, limit: 1000, offset: 0 })),
   },
 }))
 
@@ -667,7 +656,7 @@ describe('notesStore', () => {
         userId: '123',
       })
 
-      await useNotesStore.getState().addTagsToNotes(['note-1', 'note-2'], ['beta'])
+      await useNotesStore.getState().updateNotesTags(['note-1', 'note-2'], ['beta'], [])
 
       expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledWith(
         ['note-1', 'note-2'],
@@ -684,7 +673,7 @@ describe('notesStore', () => {
         tags: [{ id: 'tag-alpha', name: 'alpha', color: '#000000', userId: '123' }],
       })
 
-      await useNotesStore.getState().removeTagsFromNotes(['note-2'], ['alpha'])
+      await useNotesStore.getState().updateNotesTags(['note-2'], [], ['alpha'])
 
       expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledWith(
         ['note-2'],
@@ -710,7 +699,7 @@ describe('notesStore', () => {
     })
 
     it('makes no request when no tag resolves', async () => {
-      await useNotesStore.getState().removeTagsFromNotes(['note-1'], ['unknown'])
+      await useNotesStore.getState().updateNotesTags(['note-1'], [], ['unknown'])
       expect(organizationService.bulkUpdateNoteTags).not.toHaveBeenCalled()
     })
 
@@ -1020,34 +1009,6 @@ describe('notesStore', () => {
     })
   })
 
-  describe('filterByTag', () => {
-    beforeEach(() => {
-      const note1 = { ...mockNote, id: 'note-1', tags: ['urgent', 'work'] }
-      const note2 = { ...mockNote, id: 'note-2', tags: ['personal'] }
-      const note3 = { ...mockNote, id: 'note-3', tags: ['urgent'], isTrashed: true }
-      useNotesStore.setState({ notes: [note1, note2, note3] })
-    })
-
-    it('should filter notes by tag name', () => {
-      const result = useNotesStore.getState().filterByTag('urgent')
-
-      expect(result).toHaveLength(1)
-      expect(result[0].id).toBe('note-1')
-    })
-
-    it('should exclude trashed notes from filter', () => {
-      const result = useNotesStore.getState().filterByTag('urgent')
-
-      expect(result.every((n) => !n.isTrashed)).toBe(true)
-    })
-
-    it('should return empty array for non-existent tag', () => {
-      const result = useNotesStore.getState().filterByTag('non-existent')
-
-      expect(result).toEqual([])
-    })
-  })
-
   describe('moveToTrash', () => {
     beforeEach(() => {
       useNotesStore.setState({ notes: [mockNote], selectedNote: mockNote })
@@ -1186,21 +1147,6 @@ describe('notesStore', () => {
         expect(contentService.deleteNoteVersion).toHaveBeenCalledWith('note-1', 'version-1')
       })
     })
-
-    describe('compareNoteVersions', () => {
-      it('should compare two note versions', async () => {
-        const comparison = {
-          v1: { id: 'v1', versionNumber: 1 } as any,
-          v2: { id: 'v2', versionNumber: 2 } as any,
-        }
-        vi.mocked(contentService.compareNoteVersions).mockResolvedValue(comparison)
-
-        const result = await useNotesStore.getState().compareNoteVersions('note-1', 1, 2)
-
-        expect(contentService.compareNoteVersions).toHaveBeenCalledWith('note-1', 1, 2)
-        expect(result).toEqual(comparison)
-      })
-    })
   })
 
   describe('Bulk Operations', () => {
@@ -1297,7 +1243,7 @@ describe('notesStore', () => {
       })
 
       it('should add tags to notes', async () => {
-        await useNotesStore.getState().addTagsToNotes(['note-1', 'note-2'], ['new-tag'])
+        await useNotesStore.getState().updateNotesTags(['note-1', 'note-2'], ['new-tag'], [])
 
         expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledWith(
           ['note-1', 'note-2'],
@@ -1310,7 +1256,7 @@ describe('notesStore', () => {
       })
 
       it('should not duplicate existing tags', async () => {
-        await useNotesStore.getState().addTagsToNotes(['note-1'], ['existing'])
+        await useNotesStore.getState().updateNotesTags(['note-1'], ['existing'], [])
 
         const tags = useNotesStore.getState().notes[0].tags
         expect(tags.filter((t) => t === 'existing')).toHaveLength(1)
@@ -1328,7 +1274,7 @@ describe('notesStore', () => {
       })
 
       it('should remove tags from notes', async () => {
-        await useNotesStore.getState().removeTagsFromNotes(['note-1', 'note-2'], ['tag1'])
+        await useNotesStore.getState().updateNotesTags(['note-1', 'note-2'], [], ['tag1'])
 
         expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledWith(
           ['note-1', 'note-2'],
@@ -1354,60 +1300,6 @@ describe('notesStore', () => {
       expect(contentService.updateRetentionPolicy).toHaveBeenCalledWith('note-1', 30)
       // Note: retentionPolicy is not part of the Note type in the actual implementation,
       // but the store adds it dynamically during the update. This test verifies the API call.
-    })
-  })
-
-  describe('Note Links', () => {
-    describe('createNoteLink', () => {
-      it('should create a note link', async () => {
-        const mockLink = { id: 'link-1', sourceNoteId: 'note-1', targetNoteId: 'note-2' }
-        vi.mocked(socialService.createNoteLink).mockResolvedValue(mockLink as any)
-
-        const result = await useNotesStore
-          .getState()
-          .createNoteLink('note-1', 'note-2', 'Related note')
-
-        expect(socialService.createNoteLink).toHaveBeenCalledWith(
-          'note-1',
-          'note-2',
-          'Related note'
-        )
-        expect(result).toEqual(mockLink)
-      })
-    })
-
-    describe('getNoteLinks', () => {
-      it('should get note links', async () => {
-        const links = [{ id: 'link-1' }, { id: 'link-2' }]
-        vi.mocked(socialService.getNoteLinks).mockResolvedValue({ links } as any)
-
-        const result = await useNotesStore.getState().getNoteLinks('note-1')
-
-        expect(socialService.getNoteLinks).toHaveBeenCalledWith('note-1')
-        expect(result).toEqual(links)
-      })
-    })
-
-    describe('getNoteBacklinks', () => {
-      it('should get note backlinks', async () => {
-        const backlinks = [{ id: 'link-1' }, { id: 'link-2' }]
-        vi.mocked(socialService.getNoteBacklinks).mockResolvedValue({ backlinks } as any)
-
-        const result = await useNotesStore.getState().getNoteBacklinks('note-1')
-
-        expect(socialService.getNoteBacklinks).toHaveBeenCalledWith('note-1')
-        expect(result).toEqual(backlinks)
-      })
-    })
-
-    describe('deleteNoteLink', () => {
-      it('should delete a note link', async () => {
-        vi.mocked(socialService.deleteNoteLink).mockResolvedValue(undefined)
-
-        await useNotesStore.getState().deleteNoteLink('note-1', 'link-1')
-
-        expect(socialService.deleteNoteLink).toHaveBeenCalledWith('note-1', 'link-1')
-      })
     })
   })
 })

@@ -180,23 +180,6 @@ interface TemplatesState {
   shareTemplate: (id: string, isPublic: boolean) => Promise<void>
 
   /**
-   * Search templates across all categories
-   * @param query - Search query string
-   * @returns Array of matching templates
-   *
-   * @search-scope
-   * - Searches name, description, content, and tags
-   * - Case-insensitive matching
-   * - Searches user, starter, and community templates
-   *
-   * @matching
-   * - Partial string matching supported
-   * - Multi-field search for comprehensive results
-   * - Real-time search suitable for typeahead interfaces
-   */
-  searchTemplates: (query: string) => Template[]
-
-  /**
    * Load and categorize all templates
    * @throws {Error} On template loading failure
    *
@@ -391,18 +374,5 @@ export const useTemplatesStore = create<TemplatesState>((set, get) => ({
       logger.error('Failed to share template:', error)
       throw error
     }
-  },
-
-  searchTemplates: (query: string) => {
-    const { templates, starterTemplates, communityTemplates } = get()
-    const lowerQuery = query.toLowerCase()
-    const allTemplates = [...templates, ...starterTemplates, ...communityTemplates]
-    return allTemplates.filter(
-      (template) =>
-        template.name.toLowerCase().includes(lowerQuery) ||
-        (template.description || '').toLowerCase().includes(lowerQuery) ||
-        (template.content || '').toLowerCase().includes(lowerQuery) ||
-        (template.tags || []).some((tag) => tag.toLowerCase().includes(lowerQuery))
-    )
   },
 }))

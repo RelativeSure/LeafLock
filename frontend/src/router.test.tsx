@@ -26,10 +26,6 @@ vi.mock('./stores/authStore', () => ({
   })),
 }))
 
-vi.mock('./components/common/AppErrorBoundary', () => ({
-  AppErrorBoundary: ({ children }: any) => <div>{children}</div>,
-}))
-
 describe('router', () => {
   it('should define router module', async () => {
     const routerModule = await import('./router')

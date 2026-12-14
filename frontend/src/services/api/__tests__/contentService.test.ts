@@ -430,19 +430,6 @@ describe('contentService', () => {
         expect.objectContaining({ method: 'DELETE' })
       )
     })
-
-    it('compares note versions', async () => {
-      const { contentService, requestSpy } = await setupContentService()
-      requestSpy.mockResolvedValue({
-        diff: 'differences',
-        v1: { id: 'v-1' },
-        v2: { id: 'v-2' },
-      })
-
-      await contentService.compareNoteVersions('note-1', 1, 2)
-
-      expect(requestSpy).toHaveBeenCalledWith('/notes/note-1/versions/compare?v1=1&v2=2')
-    })
   })
 
   describe('retention policy', () => {

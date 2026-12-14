@@ -34,21 +34,6 @@ describe('settingsStore', () => {
     },
   }
 
-  const customSettings: UserSettings = {
-    theme: 'dark',
-    autoSave: false,
-    autoSaveInterval: 60,
-    defaultView: 'grid',
-    notificationsEnabled: false,
-    emailNotifications: true,
-    encryptionEnabled: true,
-    language: 'es',
-    defaultNoteBehavior: 'new-note',
-    profilePicture: {
-      type: 'initials',
-    },
-  }
-
   beforeEach(() => {
     // Clear store state
     useSettingsStore.setState({
@@ -80,7 +65,6 @@ describe('settingsStore', () => {
 
     it('should have all required methods', () => {
       const state = useSettingsStore.getState()
-      expect(typeof state.loadSettings).toBe('function')
       expect(typeof state.updateSettings).toBe('function')
     })
 
@@ -92,64 +76,6 @@ describe('settingsStore', () => {
       expect(state.settings.defaultView).toBe('list')
       expect(state.settings.encryptionEnabled).toBe(true)
       expect(state.settings.language).toBe('en')
-    })
-  })
-
-  describe('loadSettings', () => {
-    it('should load settings successfully', async () => {
-      localStorage.setItem('user', JSON.stringify(mockUser))
-      vi.mocked(organizationService.getSettings).mockResolvedValue(customSettings)
-
-      await useSettingsStore.getState().loadSettings()
-
-      const state = useSettingsStore.getState()
-      expect(state.settings).toEqual(customSettings)
-      expect(state.isLoading).toBe(false)
-      expect(organizationService.getSettings).toHaveBeenCalled()
-    })
-
-    it('should not load settings if no user is logged in', async () => {
-      await useSettingsStore.getState().loadSettings()
-
-      expect(organizationService.getSettings).not.toHaveBeenCalled()
-      expect(useSettingsStore.getState().settings).toEqual(defaultSettings)
-    })
-
-    it('should set isLoading state correctly', async () => {
-      localStorage.setItem('user', JSON.stringify(mockUser))
-
-      let loadingDuringCall = false
-
-      vi.mocked(organizationService.getSettings).mockImplementation(async () => {
-        loadingDuringCall = useSettingsStore.getState().isLoading
-        return customSettings
-      })
-
-      await useSettingsStore.getState().loadSettings()
-
-      expect(loadingDuringCall).toBe(true)
-      expect(useSettingsStore.getState().isLoading).toBe(false)
-    })
-
-    it('should handle API errors gracefully and use default settings', async () => {
-      localStorage.setItem('user', JSON.stringify(mockUser))
-      vi.mocked(organizationService.getSettings).mockRejectedValue(new Error('API error'))
-
-      await useSettingsStore.getState().loadSettings()
-
-      const state = useSettingsStore.getState()
-      expect(state.settings).toEqual(defaultSettings)
-      expect(state.isLoading).toBe(false)
-      expect(console.error).toHaveBeenCalledWith('Failed to load settings:', expect.any(Error))
-    })
-
-    it('should ensure isLoading is false after error', async () => {
-      localStorage.setItem('user', JSON.stringify(mockUser))
-      vi.mocked(organizationService.getSettings).mockRejectedValue(new Error('API error'))
-
-      await useSettingsStore.getState().loadSettings()
-
-      expect(useSettingsStore.getState().isLoading).toBe(false)
     })
   })
 
@@ -328,17 +254,6 @@ describe('settingsStore', () => {
   })
 
   describe('Settings persistence', () => {
-    it('should maintain encryptionEnabled as true', async () => {
-      localStorage.setItem('user', JSON.stringify(mockUser))
-
-      const settingsWithEncryption = { ...customSettings, encryptionEnabled: true }
-      vi.mocked(organizationService.getSettings).mockResolvedValue(settingsWithEncryption)
-
-      await useSettingsStore.getState().loadSettings()
-
-      expect(useSettingsStore.getState().settings.encryptionEnabled).toBe(true)
-    })
-
     it('should handle all theme options', async () => {
       localStorage.setItem('user', JSON.stringify(mockUser))
 

@@ -94,27 +94,6 @@ interface SettingsState {
    * - Cross-device consistency via server storage
    */
   updateSettings: (settings: Partial<UserSettings>) => Promise<void>
-
-  /**
-   * Load user settings from server
-   * @throws {Error} On loading failure
-   *
-   * @loading
-   * - Fetches settings via organizationService
-   * - Applies default settings on failure
-   * - Requires authenticated user
-   *
-   * @fallback-strategy
-   * - Uses default settings if loading fails
-   * - Preserves existing settings on error
-   * - Graceful degradation for missing preferences
-   *
-   * @initialization
-   * - Called during app initialization after authentication
-   * - Provides baseline for all user preferences
-   * - Essential for consistent user experience
-   */
-  loadSettings: () => Promise<void>
 }
 
 const defaultSettings: UserSettings = {
@@ -135,23 +114,6 @@ const defaultSettings: UserSettings = {
 export const useSettingsStore = create<SettingsState>((set) => ({
   settings: defaultSettings,
   isLoading: false,
-
-  loadSettings: async () => {
-    const storedUser = localStorage.getItem('user')
-    if (!storedUser) return
-
-    set({ isLoading: true })
-    try {
-      const userSettings = await organizationService.getSettings()
-      set({ settings: userSettings })
-    } catch (error) {
-      logger.error('Failed to load settings:', error)
-      // Use default settings if loading fails
-      set({ settings: defaultSettings })
-    } finally {
-      set({ isLoading: false })
-    }
-  },
 
   updateSettings: async (newSettings: Partial<UserSettings>) => {
     const storedUser = localStorage.getItem('user')

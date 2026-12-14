@@ -747,11 +747,6 @@ export function NoteEditor() {
           />
         </div>
 
-        {/* NoteStats temporarily disabled to isolate update loop */}
-        {/* <div className="mt-4 pt-4 border-t border-border">
-          <NoteStats content={displayContent} />
-        </div> */}
-
         {!isDraft && <NoteBacklinks noteId={selectedNote.id} />}
       </div>
 

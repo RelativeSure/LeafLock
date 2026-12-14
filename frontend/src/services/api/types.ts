@@ -141,16 +141,6 @@ export interface ApiNote {
   isTemplate?: boolean
 }
 
-/** `POST /notes/:id/links` returns one; `GET .../links` and `.../backlinks` return lists. */
-export interface NoteLink {
-  id: string
-  source_note_id: string
-  target_note_id: string
-  link_text?: string
-  created_at: string
-  source_note_title_encrypted?: string
-}
-
 export interface CreateShareLinkOptions {
   permission: 'read' | 'write'
   /** "1h", "24h", "7d", "30d"; omit for no expiry */

@@ -15,7 +15,6 @@ export type {
   Template,
   Tag,
   NoteVersion,
-  NoteLink,
   ShareLink,
   UserSettings,
 } from './types'

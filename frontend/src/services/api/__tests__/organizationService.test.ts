@@ -106,20 +106,6 @@ describe('organizationService', () => {
         })
       )
     })
-
-    it('fetches notes for a tag', async () => {
-      const notes = [
-        { id: 'note-1', title: 'A', content: 'x' },
-        { id: 'note-2', title: 'B', content: 'y' },
-      ]
-      const { organizationService, requestSpy } = await setupOrganizationService()
-      requestSpy.mockResolvedValue({ notes })
-
-      const result = await organizationService.getNotesByTag('tag-7')
-
-      expect(requestSpy).toHaveBeenCalledWith('/tags/tag-7/notes')
-      expect(result.map((note) => note.id)).toEqual(['note-1', 'note-2'])
-    })
   })
 
   describe('settings', () => {
@@ -161,18 +147,6 @@ describe('organizationService', () => {
         })
       )
       expect(result).toEqual(change)
-    })
-  })
-
-  describe('health', () => {
-    it('performs a health check', async () => {
-      const { organizationService, requestSpy } = await setupOrganizationService()
-      requestSpy.mockResolvedValue({ status: 'ok' })
-
-      const result = await organizationService.healthCheck()
-
-      expect(requestSpy).toHaveBeenCalledWith('/health/live')
-      expect(result).toEqual({ status: 'ok' })
     })
   })
 })

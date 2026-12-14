@@ -2,7 +2,6 @@ import { ApiClient } from './apiClient'
 import {
   CreateShareLinkOptions,
   Note,
-  NoteLink,
   ShareLink,
   UpdateShareLinkOptions,
   normalizeNoteResponse,
@@ -85,32 +84,6 @@ class SocialService extends ApiClient {
     return (response?.notes ?? []).map(normalizeNoteResponse)
   }
 
-  // Note links methods
-  async createNoteLink(
-    sourceNoteId: string,
-    targetNoteId: string,
-    linkText?: string
-  ): Promise<NoteLink> {
-    return this.request<NoteLink>(`/notes/${sourceNoteId}/links`, {
-      method: 'POST',
-      body: JSON.stringify({ target_note_id: targetNoteId, link_text: linkText }),
-    })
-  }
-
-  async getNoteLinks(noteId: string): Promise<{ links: NoteLink[] }> {
-    return this.request<{ links: NoteLink[] }>(`/notes/${noteId}/links`)
-  }
-
-  async getNoteBacklinks(noteId: string): Promise<{ backlinks: NoteLink[] }> {
-    return this.request<{ backlinks: NoteLink[] }>(`/notes/${noteId}/backlinks`)
-  }
-
-  async deleteNoteLink(noteId: string, linkId: string): Promise<void> {
-    await this.request(`/notes/${noteId}/links/${linkId}`, {
-      method: 'DELETE',
-    })
-  }
-
   // Share links methods
   async createShareLink(noteId: string, options: CreateShareLinkOptions): Promise<ShareLink> {
     return this.request<ShareLink>(`/notes/${noteId}/share-links`, {
@@ -156,18 +129,6 @@ class SocialService extends ApiClient {
       body: JSON.stringify({
         is_pinned: isPinned,
         pinned_order: pinnedOrder,
-      }),
-    })
-  }
-
-  async toggleLock(
-    noteId: string,
-    isLocked: boolean
-  ): Promise<{ message: string; is_locked: boolean }> {
-    return this.request(`/notes/${noteId}/lock`, {
-      method: 'POST',
-      body: JSON.stringify({
-        is_locked: isLocked,
       }),
     })
   }
