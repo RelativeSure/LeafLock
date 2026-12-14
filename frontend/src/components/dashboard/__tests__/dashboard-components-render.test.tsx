@@ -109,26 +109,6 @@ describe('Dashboard Components Basic Render Tests', () => {
     vi.clearAllMocks()
   })
 
-  describe('SearchBar', () => {
-    it('should render without crashing', async () => {
-      const { SearchBar } = await import('../search-bar')
-
-      expect(() => {
-        render(<SearchBar />)
-      }).not.toThrow()
-    })
-  })
-
-  describe('NoteStats', () => {
-    it('should render without crashing', async () => {
-      const { NoteStats } = await import('../note-stats')
-
-      expect(() => {
-        render(<NoteStats content="" />)
-      }).not.toThrow()
-    })
-  })
-
   describe('CollaborationBar', () => {
     it('should render without crashing', async () => {
       const { CollaborationBar } = await import('../collaboration-bar')
@@ -153,16 +133,6 @@ describe('Dashboard Components Basic Render Tests', () => {
 
       expect(() => {
         render(<EncryptionUnlockDialog open={false} onOpenChange={vi.fn()} onUnlock={vi.fn()} />)
-      }).not.toThrow()
-    })
-  })
-
-  describe('KeyboardShortcutsDialog', () => {
-    it('should render without crashing', async () => {
-      const { KeyboardShortcutsDialog } = await import('../keyboard-shortcuts-dialog')
-
-      expect(() => {
-        render(<KeyboardShortcutsDialog />)
       }).not.toThrow()
     })
   })
@@ -194,39 +164,6 @@ describe('Dashboard Components Basic Render Tests', () => {
     })
   })
 
-  describe('Component Stability', () => {
-    it('should render all dialog components in sequence', async () => {
-      const { EncryptionUnlockDialog } = await import('../encryption-unlock-dialog')
-      const { KeyboardShortcutsDialog } = await import('../keyboard-shortcuts-dialog')
-      const { SaveTemplateDialog } = await import('../save-template-dialog')
-
-      const { unmount: unmount1 } = render(
-        <EncryptionUnlockDialog open={true} onOpenChange={vi.fn()} onUnlock={vi.fn()} />
-      )
-      unmount1()
-
-      const { unmount: unmount2 } = render(<KeyboardShortcutsDialog />)
-      unmount2()
-
-      const { unmount: unmount3 } = render(
-        <SaveTemplateDialog open={true} onOpenChange={vi.fn()} content="Test" tags={[]} />
-      )
-      unmount3()
-
-      expect(true).toBe(true)
-    })
-
-    it('should handle multiple renders', async () => {
-      const { SearchBar } = await import('../search-bar')
-
-      const { rerender } = render(<SearchBar />)
-      rerender(<SearchBar />)
-      rerender(<SearchBar />)
-
-      expect(true).toBe(true)
-    })
-  })
-
   describe('Props Validation', () => {
     it('should handle different prop combinations for CollaborationBar', async () => {
       const { CollaborationBar } = await import('../collaboration-bar')
@@ -248,68 +185,6 @@ describe('Dashboard Components Basic Render Tests', () => {
 
       rerender(<EncryptionUnlockDialog open={true} onOpenChange={vi.fn()} onUnlock={vi.fn()} />)
       rerender(<EncryptionUnlockDialog open={false} onOpenChange={vi.fn()} onUnlock={vi.fn()} />)
-
-      expect(true).toBe(true)
-    })
-  })
-
-  describe('Error Boundaries', () => {
-    it('should not throw errors during mount/unmount', async () => {
-      const { SearchBar } = await import('../search-bar')
-      const { NoteStats } = await import('../note-stats')
-
-      const { unmount: unmount1 } = render(<SearchBar />)
-      const { unmount: unmount2 } = render(<NoteStats content="" />)
-
-      expect(() => {
-        unmount1()
-        unmount2()
-      }).not.toThrow()
-    })
-  })
-
-  describe('Integration with Stores', () => {
-    it('should work with mocked stores', async () => {
-      const { SearchBar } = await import('../search-bar')
-      const { NoteStats } = await import('../note-stats')
-
-      render(<SearchBar />)
-      render(<NoteStats content="" />)
-
-      expect(true).toBe(true)
-    })
-  })
-
-  describe('Async Loading', () => {
-    it('should handle async component loading', async () => {
-      const components = [
-        import('../search-bar'),
-        import('../note-stats'),
-        import('../collaboration-bar'),
-      ]
-
-      const loaded = await Promise.all(components)
-
-      expect(loaded).toHaveLength(3)
-      expect(loaded[0]).toHaveProperty('SearchBar')
-      expect(loaded[1]).toHaveProperty('NoteStats')
-      expect(loaded[2]).toHaveProperty('CollaborationBar')
-    })
-  })
-
-  describe('Memory Management', () => {
-    it('should clean up after unmount', async () => {
-      const { SearchBar } = await import('../search-bar')
-      const { NoteStats } = await import('../note-stats')
-
-      const instances = []
-
-      for (let i = 0; i < 5; i++) {
-        instances.push(render(<SearchBar />))
-        instances.push(render(<NoteStats content="" />))
-      }
-
-      instances.forEach((instance) => instance.unmount())
 
       expect(true).toBe(true)
     })
@@ -355,61 +230,6 @@ describe('Dashboard Components Basic Render Tests', () => {
       )
 
       expect(mockOpenChange).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('Accessibility', () => {
-    it('should render with proper structure', async () => {
-      const { SearchBar } = await import('../search-bar')
-      const { container } = render(<SearchBar />)
-
-      expect(container).toBeDefined()
-      expect(container.firstChild).toBeDefined()
-    })
-  })
-
-  describe('Performance', () => {
-    it('should render quickly', async () => {
-      const { SearchBar } = await import('../search-bar')
-
-      const start = Date.now()
-      render(<SearchBar />)
-      const end = Date.now()
-
-      expect(end - start).toBeLessThan(1000)
-    })
-
-    it('should handle rapid re-renders', async () => {
-      const { SearchBar } = await import('../search-bar')
-      const { rerender } = render(<SearchBar />)
-
-      for (let i = 0; i < 10; i++) {
-        rerender(<SearchBar />)
-      }
-
-      expect(true).toBe(true)
-    })
-  })
-
-  describe('Component Exports', () => {
-    it('should export SearchBar component', async () => {
-      const module = await import('../search-bar')
-      expect(module).toHaveProperty('SearchBar')
-    })
-
-    it('should export NoteStats component', async () => {
-      const module = await import('../note-stats')
-      expect(module).toHaveProperty('NoteStats')
-    })
-
-    it('should export dialog components', async () => {
-      const encryption = await import('../encryption-unlock-dialog')
-      const shortcuts = await import('../keyboard-shortcuts-dialog')
-      const template = await import('../save-template-dialog')
-
-      expect(encryption).toHaveProperty('EncryptionUnlockDialog')
-      expect(shortcuts).toHaveProperty('KeyboardShortcutsDialog')
-      expect(template).toHaveProperty('SaveTemplateDialog')
     })
   })
 })

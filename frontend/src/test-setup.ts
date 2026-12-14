@@ -65,7 +65,7 @@ global.ResizeObserver = class ResizeObserver {
   }
 }
 
-// Polyfill for IntersectionObserver (used by rolling-text component)
+// jsdom has no IntersectionObserver
 global.IntersectionObserver = class IntersectionObserver {
   constructor() {
     this.root = null

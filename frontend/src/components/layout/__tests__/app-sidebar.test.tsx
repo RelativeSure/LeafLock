@@ -202,14 +202,6 @@ vi.mock('@/components/ui/user-avatar', () => ({
   ),
 }))
 
-vi.mock('./account-sidebar', () => ({
-  AccountSidebar: ({ onClose }: any) => (
-    <div data-testid="account-sidebar">
-      <button onClick={onClose}>Close Account Sidebar</button>
-    </div>
-  ),
-}))
-
 vi.mock('../sidebar-note-list', () => ({
   SidebarNoteList: () => <div data-testid="sidebar-note-list">Note List</div>,
 }))

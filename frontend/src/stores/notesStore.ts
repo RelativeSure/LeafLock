@@ -37,7 +37,7 @@
  * - Templates used for note creation (one-to-many)
  *
  * @integration-patterns
- * - Consumed by NoteEditor, NoteList, FolderTree components
+ * - Consumed by NoteEditor, the sidebar note list and dialogs
  * - Integrates with authStore for user context and encryption
  * - Uses settingsStore for user preferences (default behaviors)
  * - Provides data to search and filtering components
