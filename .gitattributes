@@ -1,0 +1,4 @@
+# Keep this repository out of GitHub language statistics (the repo language
+# bar and profile language stats). linguist-vendored only changes stats;
+# unlike linguist-generated it doesn't collapse files in pull request diffs.
+* linguist-vendored
