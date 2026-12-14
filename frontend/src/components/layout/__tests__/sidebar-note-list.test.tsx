@@ -112,6 +112,27 @@ vi.mock('lucide-react', () => ({
   Trash2: () => <span data-testid="icon-trash">trash</span>,
   Search: () => <span data-testid="icon-search">search</span>,
   X: () => <span data-testid="icon-x">x</span>,
+  ListChecks: () => <span data-testid="icon-list-checks">select</span>,
+}))
+
+vi.mock('@/components/ui/checkbox', () => ({
+  Checkbox: ({ checked, onCheckedChange, ...props }: any) => (
+    <input
+      type="checkbox"
+      aria-label={props['aria-label']}
+      data-state={checked === 'indeterminate' ? 'indeterminate' : checked ? 'checked' : 'unchecked'}
+      checked={checked === true}
+      onChange={(e) => onCheckedChange?.(e.target.checked)}
+    />
+  ),
+}))
+
+vi.mock('../bulk-actions-bar', () => ({
+  BulkActionsBar: ({ selectedIds, onDone }: any) => (
+    <div data-testid="bulk-bar" data-selected={selectedIds.join(',')}>
+      <button onClick={onDone}>bulk done</button>
+    </div>
+  ),
 }))
 
 vi.mock('date-fns', () => ({
@@ -765,6 +786,83 @@ describe('SidebarNoteList', () => {
       render(<SidebarNoteList />)
       const lastUpdatedItems = screen.getAllByText('Last Updated')
       expect(lastUpdatedItems.length).toBeGreaterThan(1) // One in dropdown, one as label
+    })
+  })
+
+  describe('Selection mode', () => {
+    const enterSelect = () =>
+      fireEvent.click(screen.getByRole('button', { name: /select$/i, pressed: false }))
+
+    it('shows checkboxes and the bulk bar only while selecting', () => {
+      render(<SidebarNoteList />)
+      expect(screen.queryByTestId('bulk-bar')).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Select Second Note')).not.toBeInTheDocument()
+
+      enterSelect()
+      expect(screen.getByTestId('bulk-bar')).toHaveAttribute('data-selected', '')
+      expect(screen.getByLabelText('Select Second Note')).toBeInTheDocument()
+      expect(screen.getByText('0 selected')).toBeInTheDocument()
+    })
+
+    it('toggles notes instead of opening them', () => {
+      render(<SidebarNoteList />)
+      enterSelect()
+
+      fireEvent.click(screen.getByText('Second Note'))
+      fireEvent.click(screen.getByLabelText('Select Third Note'))
+
+      expect(selectNoteMock).not.toHaveBeenCalled()
+      expect(screen.getByText('2 selected')).toBeInTheDocument()
+      expect(
+        screen.getByTestId('bulk-bar').getAttribute('data-selected')?.split(',').sort()
+      ).toEqual(['note-2', 'note-3'])
+
+      fireEvent.click(screen.getByText('Second Note'))
+      expect(screen.getByText('1 selected')).toBeInTheDocument()
+    })
+
+    it('selects every listed note, never trashed ones', () => {
+      render(<SidebarNoteList />)
+      enterSelect()
+
+      const all = screen.getByLabelText('Select all notes in the list')
+      fireEvent.click(all)
+
+      expect(screen.getByText('3 selected')).toBeInTheDocument()
+      expect(screen.getByTestId('bulk-bar').getAttribute('data-selected')).not.toContain('note-4')
+      expect(all).toHaveAttribute('data-state', 'checked')
+    })
+
+    it('starts from the context menu with that note selected', () => {
+      render(<SidebarNoteList />)
+      const selectItems = screen
+        .getAllByTestId('context-menu-item')
+        .filter((item) => item.textContent?.includes('Select'))
+      fireEvent.click(selectItems[0])
+
+      expect(screen.getByText('1 selected')).toBeInTheDocument()
+    })
+
+    it('ends on Escape, Done and when the bar finishes', () => {
+      render(<SidebarNoteList />)
+      enterSelect()
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(screen.queryByTestId('bulk-bar')).not.toBeInTheDocument()
+
+      enterSelect()
+      const dialog = document.createElement('div')
+      dialog.setAttribute('role', 'dialog')
+      document.body.appendChild(dialog)
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(screen.getByTestId('bulk-bar')).toBeInTheDocument()
+      dialog.remove()
+
+      fireEvent.click(screen.getByRole('button', { name: /done$/i, pressed: true }))
+      expect(screen.queryByTestId('bulk-bar')).not.toBeInTheDocument()
+
+      enterSelect()
+      fireEvent.click(screen.getByText('bulk done'))
+      expect(screen.queryByTestId('bulk-bar')).not.toBeInTheDocument()
     })
   })
 })

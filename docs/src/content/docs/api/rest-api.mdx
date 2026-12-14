@@ -142,6 +142,19 @@ Public access uses <code>GET /api/v1/share/:token</code> without authentication.
 </TabItem>
 </Tabs>
 
+## Bulk changes
+
+The sidebar's Select mode sends one request per action, whatever the number of notes. Each takes 1-500 note IDs; notes the caller doesn't own, or that are in the trash, are skipped. All run under `StandardCRUDLimiter`.
+
+| Endpoint | Body | Result |
+| --- | --- | --- |
+| `POST /notes/bulk/folder` | `{"note_ids": [...], "folder_id": "<uuid>" or null}` | `{"updated": n}`; null takes notes out of any folder |
+| `POST /notes/bulk/tags` | `{"note_ids": [...], "add_tag_ids": [...], "remove_tag_ids": [...]}` | `{"updated": n}`; 404 if any tag isn't the caller's, and nothing changes |
+| `POST /notes/bulk/delete` | `{"note_ids": [...]}` | `{"successful", "failed", "errors"}`; moves to the trash |
+| `POST /notes/bulk/restore` | `{"note_ids": [...]}` | same shape; takes notes out of the trash |
+
+Handlers: `handlers/notes_bulk.go` (folder, tags) and `handlers/notes.go` (delete, restore). `GET /notes` includes each note's `folder_id` and decrypted tag names (`tags`).
+
 ## Attachments
 
 Attachments are stored encrypted in PostgreSQL (`attachments.content_encrypted`). Uploads stream via multipart/form-data.

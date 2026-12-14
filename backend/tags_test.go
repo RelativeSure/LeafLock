@@ -249,6 +249,15 @@ func (suite *TagsHandlerTestSuite) TestAssignTagToNoteSuccess() {
 		*args[0].(*bool) = true
 	}).Return(nil)
 
+	// Mock note ownership check
+	noteRow := &MockRow{}
+	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
+		return strings.Contains(sql, "SELECT true FROM notes")
+	}), noteID, suite.userID).Return(noteRow)
+	noteRow.On("Scan", mock.Anything).Run(func(args mock.Arguments) {
+		*args[0].(*bool) = true
+	}).Return(nil)
+
 	// Mock tag assignment
 	mockResult := &MockResult{}
 	mockResult.On("RowsAffected").Return(int64(1))

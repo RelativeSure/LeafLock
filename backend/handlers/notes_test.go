@@ -67,6 +67,7 @@ func TestNotesHandler_GetNotesSuccess(t *testing.T) {
 			mock.AnythingOfType("*bool"),
 			mock.AnythingOfType("**uuid.UUID"),
 			mock.AnythingOfType("*int"),
+			mock.AnythingOfType("**uuid.UUID"),
 		).
 		Run(func(args mock.Arguments) {
 			*args[0].(*uuid.UUID) = noteID
@@ -90,6 +91,20 @@ func TestNotesHandler_GetNotesSuccess(t *testing.T) {
 			workspaceID,
 		).
 		Return(mockRows, nil).
+		Once()
+
+	tagRows := new(MockRows)
+	tagRows.On("Next").Return(false)
+	mockDB.
+		On("Query",
+			mock.Anything,
+			mock.MatchedBy(func(query string) bool {
+				return strings.Contains(query, "FROM note_tags")
+			}),
+			workspaceID,
+			userID,
+		).
+		Return(tagRows, nil).
 		Once()
 
 	app := fiber.New()

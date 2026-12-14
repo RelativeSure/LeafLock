@@ -45,6 +45,22 @@ class OrganizationService extends ApiClient {
     })
   }
 
+  /** Add and remove tags on many notes in one request. */
+  async bulkUpdateNoteTags(
+    noteIds: string[],
+    addTagIds: string[],
+    removeTagIds: string[]
+  ): Promise<{ updated: number }> {
+    return this.request<{ updated: number }>('/notes/bulk/tags', {
+      method: 'POST',
+      body: JSON.stringify({
+        note_ids: noteIds,
+        add_tag_ids: addTagIds,
+        remove_tag_ids: removeTagIds,
+      }),
+    })
+  }
+
   async getNotesByTag(tagId: string): Promise<Note[]> {
     const response = await this.request<{ notes?: unknown[] }>(`/tags/${tagId}/notes`)
     return (response?.notes ?? []).map(normalizeNoteResponse)

@@ -497,6 +497,16 @@ export function NoteEditor() {
     }
   }
 
+  // Tags changed outside the editor (bulk tagging in the sidebar): take them,
+  // so the next save doesn't put the old tags back. Runs only when the stored
+  // tags change.
+  const storeTagsKey = (selectedNote?.tags || []).slice().sort().join('|')
+  useEffect(() => {
+    if (!selectedNote) return
+    setNoteTags(selectedNote.tags || [])
+    lastSavedRef.current.tagsKey = storeTagsKey
+  }, [storeTagsKey])
+
   const handleAddTag = (tagName: string) => {
     if (!noteTags.includes(tagName)) {
       setNoteTags([...noteTags, tagName])

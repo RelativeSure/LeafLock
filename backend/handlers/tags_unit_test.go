@@ -127,7 +127,13 @@ func TestTagsHandler_AssignTagToNote(t *testing.T) {
 		*(args[0].(*bool)) = true
 	}).Return(nil).Once()
 
+	noteRow := new(MockRow)
+	noteRow.On("Scan", mock.AnythingOfType("*bool")).Run(func(args mock.Arguments) {
+		*(args[0].(*bool)) = true
+	}).Return(nil).Once()
+
 	mockDB.On("QueryRow", mock.Anything, mock.Anything, tagID, userID).Return(existsRow).Once()
+	mockDB.On("QueryRow", mock.Anything, mock.Anything, noteID, userID).Return(noteRow).Once()
 	mockDB.On("Exec", mock.Anything, mock.Anything, noteID, tagID).Return(int64(1), nil).Once()
 
 	app := fiber.New()

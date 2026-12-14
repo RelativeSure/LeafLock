@@ -85,6 +85,7 @@ Health: `GET /api/v1/health/live` (process up) and `/api/v1/health/ready` (templ
 - Feedback goes through `toast` from `sonner`; the single `<Toaster />` is mounted in the root layout (`router.tsx`). Moving a note to the trash goes through `moveToTrashWithUndo()` (`stores/trashWithUndo.ts`); anything permanent (empty trash, delete a folder, tag or template) asks first with an `AlertDialog`.
 - Keep all `@tiptap/*` packages on one version. Since 3.30, a destroyed editor has a null schema, so guard `editor.isDestroyed` before calling `getHTML()`.
 - `logger.debug`/`info` print only in dev builds; `warn`/`error` always print. Never log note content, keys, salts, tokens or user details. Show user-facing failures with a toast.
+- Changes to many notes go through one `/notes/bulk/*` request (`handlers/notes_bulk.go`), never one request per note: the CRUD limit is 100 requests a minute per IP. Register new `/notes/bulk/...` routes before the `/notes/:id/...` ones, or `:id` matches `bulk`.
 - Check `backend/routes.go` and the handler's request/response structs before calling an endpoint. Several list endpoints wrap results (`{notes}`, `{versions}`, `{collaborators}`).
 
 ## Hard rules (enforced)

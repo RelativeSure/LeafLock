@@ -498,41 +498,23 @@ interface NotesState {
   ) => Promise<{ successful: number; failed: number; errors: string[] }>
 
   /**
-   * Move multiple notes to specified folder
-   * @param noteIds - Array of note IDs to move
-   * @param folderId - Target folder ID (null for root)
-   * @throws {Error} On bulk move failure
-   *
+   * Move notes into a folder, or out of any folder with null or ''.
+   * One `POST /notes/bulk/folder` request.
    * @bulk-operation
-   * - Updates folder assignment for all specified notes
-   * - One `POST /notes/:id/folder` per note
    */
-  moveNotesToFolder: (noteIds: string[], folderId: string) => Promise<void>
+  moveNotesToFolder: (noteIds: string[], folderId: string | null) => Promise<void>
 
   /**
-   * Add tags to multiple notes
-   * @param noteIds - Array of note IDs to tag
-   * @param tagNames - Array of tag names to add
-   * @throws {Error} On bulk tagging failure
-   *
+   * Add and remove tags (by name) on many notes with one `POST /notes/bulk/tags`.
+   * Missing tags in `add` are created first.
    * @bulk-operation
-   * - Adds tags to specified notes
-   * - Prevents duplicate tags with Set operation
-   * - Optimistic local update for immediate UI feedback
    */
+  updateNotesTags: (noteIds: string[], add: string[], remove: string[]) => Promise<void>
+
+  /** Add tags (by name) to many notes. @bulk-operation */
   addTagsToNotes: (noteIds: string[], tagNames: string[]) => Promise<void>
 
-  /**
-   * Remove tags from multiple notes
-   * @param noteIds - Array of note IDs to untag
-   * @param tagNames - Array of tag names to remove
-   * @throws {Error} On bulk untagging failure
-   *
-   * @bulk-operation
-   * - Removes specified tags from notes
-   * - Preserves other tags on affected notes
-   * - Optimistic local update for immediate UI feedback
-   */
+  /** Remove tags (by name) from many notes. @bulk-operation */
   removeTagsFromNotes: (noteIds: string[], tagNames: string[]) => Promise<void>
 
   /**
@@ -1241,6 +1223,8 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       const result = await contentService.bulkDeleteNotes(noteIds)
       // Refresh notes after bulk operation
       await get().loadData()
+      const open = get().selectedNote
+      if (open && noteIds.includes(open.id)) set({ selectedNote: null })
       return result
     } catch (error) {
       logger.error('Failed to bulk delete notes:', error)
@@ -1272,65 +1256,56 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     }
   },
 
-  moveNotesToFolder: async (noteIds: string[], folderId: string) => {
+  moveNotesToFolder: async (noteIds: string[], folderId: string | null) => {
+    const target = folderId || null
     try {
-      // No bulk endpoint: move each note with POST /notes/:id/folder
-      await Promise.all(noteIds.map((id) => contentService.moveNoteToFolder(id, folderId || null)))
-
-      set((state) => ({
-        notes: state.notes.map((note) =>
-          noteIds.includes(note.id) ? { ...note, folderId: folderId || null } : note
-        ),
-      }))
+      await contentService.bulkMoveNotesToFolder(noteIds, target)
     } catch (error) {
       logger.error('Failed to move notes to folder:', error)
       throw error
     }
+    const ids = new Set(noteIds)
+    set((state) => ({
+      notes: state.notes.map((note) => (ids.has(note.id) ? { ...note, folderId: target } : note)),
+      selectedNote:
+        state.selectedNote && ids.has(state.selectedNote.id)
+          ? { ...state.selectedNote, folderId: target }
+          : state.selectedNote,
+    }))
   },
 
-  addTagsToNotes: async (noteIds: string[], tagNames: string[]) => {
+  updateNotesTags: async (noteIds: string[], add: string[], remove: string[]) => {
     try {
-      const tagIds = await resolveTagIds(get, tagNames, true)
-      await Promise.all(
-        noteIds.flatMap((noteId) =>
-          tagIds.map((tagId) => organizationService.assignTagToNote(noteId, tagId))
-        )
-      )
-
-      set((state) => ({
-        notes: state.notes.map((note) =>
-          noteIds.includes(note.id)
-            ? { ...note, tags: [...new Set([...note.tags, ...tagNames])] }
-            : note
-        ),
-      }))
+      const [addIds, removeIds] = await Promise.all([
+        resolveTagIds(get, add, true),
+        resolveTagIds(get, remove, false),
+      ])
+      if (addIds.length + removeIds.length === 0) return
+      await organizationService.bulkUpdateNoteTags(noteIds, addIds, removeIds)
     } catch (error) {
-      logger.error('Failed to add tags to notes:', error)
+      logger.error('Failed to update tags on notes:', error)
       throw error
     }
+    const ids = new Set(noteIds)
+    const retag = (tags: string[]) => [
+      ...new Set([...tags.filter((tag) => !remove.includes(tag)), ...add]),
+    ]
+    set((state) => ({
+      notes: state.notes.map((note) =>
+        ids.has(note.id) ? { ...note, tags: retag(note.tags) } : note
+      ),
+      selectedNote:
+        state.selectedNote && ids.has(state.selectedNote.id)
+          ? { ...state.selectedNote, tags: retag(state.selectedNote.tags) }
+          : state.selectedNote,
+    }))
   },
 
-  removeTagsFromNotes: async (noteIds: string[], tagNames: string[]) => {
-    try {
-      const tagIds = await resolveTagIds(get, tagNames, false)
-      await Promise.all(
-        noteIds.flatMap((noteId) =>
-          tagIds.map((tagId) => organizationService.removeTagFromNote(noteId, tagId))
-        )
-      )
+  addTagsToNotes: (noteIds: string[], tagNames: string[]) =>
+    get().updateNotesTags(noteIds, tagNames, []),
 
-      set((state) => ({
-        notes: state.notes.map((note) =>
-          noteIds.includes(note.id)
-            ? { ...note, tags: note.tags.filter((tag) => !tagNames.includes(tag)) }
-            : note
-        ),
-      }))
-    } catch (error) {
-      logger.error('Failed to remove tags from notes:', error)
-      throw error
-    }
-  },
+  removeTagsFromNotes: (noteIds: string[], tagNames: string[]) =>
+    get().updateNotesTags(noteIds, [], tagNames),
 
   initializeDefaultNote: async () => {
     const { notes, selectedNote } = get()

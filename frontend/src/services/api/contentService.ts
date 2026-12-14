@@ -346,6 +346,17 @@ class ContentService extends ApiClient {
     )
   }
 
+  /** Move notes into a folder, or out of any folder with null. One request. */
+  async bulkMoveNotesToFolder(
+    noteIds: string[],
+    folderId: string | null
+  ): Promise<{ updated: number }> {
+    return this.request<{ updated: number }>('/notes/bulk/folder', {
+      method: 'POST',
+      body: JSON.stringify({ note_ids: noteIds, folder_id: folderId }),
+    })
+  }
+
   async bulkRestoreNotes(
     noteIds: string[]
   ): Promise<{ successful: number; failed: number; errors: string[] }> {

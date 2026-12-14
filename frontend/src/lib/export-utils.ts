@@ -133,22 +133,21 @@ export async function exportToMarkdown(
   return markdown
 }
 
-/**
- * Export note to HTML format
- */
-export async function exportToHTML(
-  note: Note,
-  options: ExportOptions = { format: 'html' }
-): Promise<string> {
-  const title = await decryptTextWithStoredKey(note.title)
-  const content = await decryptTextWithStoredKey(note.content)
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
 
-  let html = `<!DOCTYPE html>
+function htmlDocument(pageTitle: string, body: string): string {
+  return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${title}</title>
+  <title>${escapeHtml(pageTitle)}</title>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -215,27 +214,45 @@ export async function exportToHTML(
   </style>
 </head>
 <body>
-`
+${body}
+</body>
+</html>`
+}
 
+async function noteHtmlBody(
+  note: Note,
+  options: ExportOptions
+): Promise<{ title: string; body: string }> {
+  const title = await decryptTextWithStoredKey(note.title)
+  const content = await decryptTextWithStoredKey(note.content)
+
+  let body = ''
   if (options.includeMetadata) {
     const date = new Date(note.createdAt).toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'long',
       day: 'numeric',
     })
-    html += `  <div class="metadata">
+    body += `  <div class="metadata">
     <strong>Created:</strong> ${date}<br>
     <strong>Modified:</strong> ${new Date(note.updatedAt).toLocaleDateString('en-US')}
   </div>
 `
   }
+  body += `  <h1>${escapeHtml(title)}</h1>
+  ${content}`
+  return { title, body }
+}
 
-  html += `  <h1>${title}</h1>
-  ${content}
-</body>
-</html>`
-
-  return html
+/**
+ * Export note to HTML format
+ */
+export async function exportToHTML(
+  note: Note,
+  options: ExportOptions = { format: 'html' }
+): Promise<string> {
+  const { title, body } = await noteHtmlBody(note, options)
+  return htmlDocument(title, body)
 }
 
 /**
@@ -332,46 +349,32 @@ export async function exportNote(note: Note, options: ExportOptions): Promise<vo
  * Batch export multiple notes
  */
 export async function exportNotes(notes: Note[], options: ExportOptions): Promise<void> {
-  const exports = await Promise.all(
-    notes.map(async (note) => {
-      const title = await decryptTextWithStoredKey(note.title)
-      let content: string
-
-      switch (options.format) {
-        case 'markdown':
-          content = await exportToMarkdown(note, options)
-          break
-        case 'html':
-          content = await exportToHTML(note, options)
-          break
-        case 'txt':
-          content = await exportToText(note, options)
-          break
-        default:
-          throw new Error(`Unsupported format: ${options.format}`)
-      }
-
-      return { title, content }
-    })
-  )
-
-  // Combine all exports into a single file with separators
-  const combined = exports
-    .map((exp, i) => {
-      const separator = '\n\n' + '='.repeat(80) + '\n\n'
-      return i === 0 ? exp.content : separator + exp.content
-    })
-    .join('')
-
   const filename = options.filename || `notes_export_${Date.now()}`
-  const extension =
-    options.format === 'markdown' ? 'md' : options.format === 'html' ? 'html' : 'txt'
-  const mimeType =
-    options.format === 'markdown'
-      ? 'text/markdown'
-      : options.format === 'html'
-        ? 'text/html'
-        : 'text/plain'
 
-  downloadExport(combined, `${filename}.${extension}`, mimeType)
+  if (options.format === 'html') {
+    const bodies = []
+    for (const note of notes) bodies.push((await noteHtmlBody(note, options)).body)
+    const doc = htmlDocument(`${notes.length} notes`, bodies.join('\n  <hr>\n'))
+    downloadExport(doc, `${filename}.html`, 'text/html')
+    return
+  }
+
+  const parts: string[] = []
+  for (const note of notes) {
+    switch (options.format) {
+      case 'markdown':
+        parts.push(await exportToMarkdown(note, options))
+        break
+      case 'txt':
+        parts.push(await exportToText(note, options))
+        break
+      default:
+        throw new Error(`Unsupported format: ${options.format}`)
+    }
+  }
+
+  const separator = options.format === 'markdown' ? '\n\n***\n\n' : '\n\n' + '='.repeat(80) + '\n\n'
+  const extension = options.format === 'markdown' ? 'md' : 'txt'
+  const mimeType = options.format === 'markdown' ? 'text/markdown' : 'text/plain'
+  downloadExport(parts.join(separator), `${filename}.${extension}`, mimeType)
 }
