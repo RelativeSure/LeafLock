@@ -82,6 +82,7 @@ import { EncryptionUnlockDialog } from './encryption-unlock-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 // Temporarily disable version history dialog to isolate post-login crash
 import { RichTextEditor } from './rich-text-editor'
+import { NoteBacklinks } from './note-link/note-backlinks'
 import { logger } from '@/lib/logger'
 
 interface SaveSnapshot {
@@ -741,7 +742,7 @@ export function NoteEditor() {
                 }
               }
             }}
-            placeholder="Start writing your note..."
+            placeholder="Start writing your note... Type [[ to link another note."
             disabled={isCreatingNote}
           />
         </div>
@@ -751,8 +752,7 @@ export function NoteEditor() {
           <NoteStats content={displayContent} />
         </div> */}
 
-        {/* BacklinksSection temporarily disabled to isolate update loop */}
-        {/* <BacklinksSection currentNoteId={selectedNote.id} onNoteSelect={selectNote} /> */}
+        {!isDraft && <NoteBacklinks noteId={selectedNote.id} />}
       </div>
 
       {/* Save Template Dialog */}

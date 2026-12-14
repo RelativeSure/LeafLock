@@ -87,6 +87,7 @@ Health: `GET /api/v1/health/live` (process up) and `/api/v1/health/ready` (templ
 - `logger.debug`/`info` print only in dev builds; `warn`/`error` always print. Never log note content, keys, salts, tokens or user details. Show user-facing failures with a toast.
 - Changes to many notes go through one `/notes/bulk/*` request (`handlers/notes_bulk.go`), never one request per note: the CRUD limit is 100 requests a minute per IP. Register new `/notes/bulk/...` routes before the `/notes/:id/...` ones, or `:id` matches `bulk`.
 - Phones (under 768px, `useIsMobile`): the sidebar is a slide-in drawer (a `Sheet`, `data-mobile="true"`) with swipe gestures (`hooks/use-swipe-drawer.ts`), and `app-layout.tsx` drops the resizable panels. Global CSS aimed at `[data-sidebar='sidebar']` must skip `[data-mobile='true']`, or it can push the drawer under its own overlay. Dialogs keep a margin on phones: widen them with `sm:max-w-*`, never a bare `max-w-*`. `tests/e2e/mobile.spec.ts` checks this.
+- Note links (`[[Title]]`) live only in the encrypted note HTML as `<a data-note-link="<id>">`. Backlinks and the graph are computed in the browser from `noteIndexStore` (decrypted, in memory, emptied on lock). Never send links or titles to the server; the old `/notes/:id/links` API stores link text in plaintext and is unused.
 - Check `backend/routes.go` and the handler's request/response structs before calling an endpoint. Several list endpoints wrap results (`{notes}`, `{versions}`, `{collaborators}`).
 
 ## Hard rules (enforced)

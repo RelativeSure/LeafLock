@@ -54,6 +54,7 @@ import { useEffect } from 'react'
 import { Outlet, useRouterState } from '@tanstack/react-router'
 import { useNotesStore } from '@/stores/notesStore'
 import { useSwipeDrawer } from '@/hooks/use-swipe-drawer'
+import { useNoteIndexSync } from '@/hooks/use-note-index'
 import { Separator } from '@/components/ui/separator'
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable'
 import { useSidebarResize } from '@/hooks/use-sidebar-resize'
@@ -85,6 +86,7 @@ function AppLayoutContent() {
   }, [selectedNoteId, pathname, setOpenMobile])
 
   useSwipeDrawer(isMobile, openMobile, setOpenMobile)
+  useNoteIndexSync()
 
   // Phones: the sidebar is a slide-in drawer (Sheet), so the main area gets
   // the full width. No resizable panels, which would reserve empty space.

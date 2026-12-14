@@ -214,7 +214,12 @@ vi.mock('../sidebar-note-list', () => ({
   SidebarNoteList: () => <div data-testid="sidebar-note-list">Note List</div>,
 }))
 
+vi.mock('../../dashboard/note-link/note-graph-dialog', () => ({
+  NoteGraphDialog: () => null,
+}))
+
 vi.mock('lucide-react', () => ({
+  Network: () => <span data-testid="icon-network">graph</span>,
   Home: () => <span data-testid="icon-home">home</span>,
   Settings: () => <span data-testid="icon-settings">settings</span>,
   Shield: () => <span data-testid="icon-shield">shield</span>,
