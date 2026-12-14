@@ -283,7 +283,7 @@ func (suite *NotesHandlerTestSuite) TestGetNotesSuccess() {
 	now := time.Now()
 
 	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID
 		}
@@ -312,6 +312,13 @@ func (suite *NotesHandlerTestSuite) TestGetNotesSuccess() {
 			*pinnedOrder = 0
 		}
 	}).Return(nil)
+
+	// Tag names query: no tags
+	tagRows := &MockRows{}
+	tagRows.On("Next").Return(false)
+	suite.mockDB.On("Query", mock.Anything, mock.MatchedBy(func(sql string) bool {
+		return contains(sql, "FROM note_tags")
+	}), mock.Anything, mock.Anything).Return(tagRows, nil)
 
 	app.Get("/notes", func(c *fiber.Ctx) error {
 		c.Locals("user_id", suite.userID)

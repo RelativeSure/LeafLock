@@ -217,6 +217,9 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	protected.Post("/notes/bulk/delete", rateLimits.StandardCRUDLimiter, notesHandler.BulkDeleteNotes)
 	protected.Post("/notes/bulk/restore", rateLimits.StandardCRUDLimiter, notesHandler.BulkRestoreNotes)
 	protected.Post("/notes/bulk/permanent-delete", rateLimits.StandardCRUDLimiter, notesHandler.BulkPermanentlyDeleteNotes)
+	// Registered before /notes/:id/folder and /notes/:id/tags, which would match "bulk" as an id
+	protected.Post("/notes/bulk/folder", rateLimits.StandardCRUDLimiter, foldersHandler.BulkMoveNotesToFolder)
+	protected.Post("/notes/bulk/tags", rateLimits.StandardCRUDLimiter, tagsHandler.BulkUpdateNoteTags)
 	protected.Post("/notes", rateLimits.StandardCRUDLimiter, notesHandler.CreateNote)
 	protected.Get("/notes/:id", rateLimits.StandardCRUDLimiter, notesHandler.GetNote)
 	protected.Put("/notes/:id", rateLimits.StandardCRUDLimiter, notesHandler.UpdateNote)

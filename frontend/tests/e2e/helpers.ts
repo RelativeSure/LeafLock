@@ -84,16 +84,25 @@ export async function writeNote(page: Page, title: string, body: string) {
 export const toast = (page: Page, text: string | RegExp) =>
   page.locator('[data-sonner-toast]', { hasText: text })
 
-/** Call the API as the signed-in user (token from the persisted auth store). */
-export async function api<T>(page: Page, path: string): Promise<T> {
+const authHeader = async (page: Page) => {
   const token = await page.evaluate(() => {
     const raw = localStorage.getItem('leaflock-auth')
     return raw ? (JSON.parse(raw).state?.token as string | undefined) : undefined
   })
-  const res = await page.request.get(`/api/v1${path}`, {
-    headers: { authorization: `Bearer ${token}` },
-  })
+  return { authorization: `Bearer ${token}` }
+}
+
+/** Call the API as the signed-in user (token from the persisted auth store). */
+export async function api<T>(page: Page, path: string): Promise<T> {
+  const res = await page.request.get(`/api/v1${path}`, { headers: await authHeader(page) })
   expect(res.ok(), `GET ${path} -> ${res.status()}`).toBe(true)
+  return (await res.json()) as T
+}
+
+/** POST JSON to the API as the signed-in user. */
+export async function apiPost<T>(page: Page, path: string, data: unknown): Promise<T> {
+  const res = await page.request.post(`/api/v1${path}`, { headers: await authHeader(page), data })
+  expect(res.ok(), `POST ${path} -> ${res.status()}`).toBe(true)
   return (await res.json()) as T
 }
 

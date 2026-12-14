@@ -78,7 +78,7 @@ func (suite *NotesHandlerTestSuite) TestGetNotesSuccess() {
 	now := time.Now()
 
 	// First note scan (9 args: id, title, content, createdAt, updatedAt, isPinned, isLocked, lockedBy, pinnedOrder)
-	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID1
 		}
@@ -107,7 +107,7 @@ func (suite *NotesHandlerTestSuite) TestGetNotesSuccess() {
 	}).Return(nil).Once()
 
 	// Second note scan
-	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID2
 		}
@@ -136,6 +136,15 @@ func (suite *NotesHandlerTestSuite) TestGetNotesSuccess() {
 	}).Return(nil).Once()
 
 	mockRows.On("Close").Return()
+
+	// Tag names query: no tags
+	tagRows := &MockRows{}
+	tagRows.On("Next").Return(false)
+	tagRows.On("Close").Return()
+	tagRows.On("Err").Return(nil)
+	suite.mockDB.On("Query", mock.Anything, mock.MatchedBy(func(sql string) bool {
+		return strings.Contains(sql, "FROM note_tags")
+	}), mock.Anything, mock.Anything).Return(tagRows, nil)
 
 	// Create test request with user context
 	app.Get("/notes", func(c *fiber.Ctx) error {

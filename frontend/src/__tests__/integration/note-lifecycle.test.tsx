@@ -18,6 +18,7 @@ vi.mock('@/services/api', () => ({
     compareNoteVersions: vi.fn(),
     getFolders: vi.fn(),
     moveNoteToFolder: vi.fn(),
+    bulkMoveNotesToFolder: vi.fn(),
     bulkDeleteNotes: vi.fn(),
   },
   organizationService: {
@@ -25,6 +26,7 @@ vi.mock('@/services/api', () => ({
     createTag: vi.fn(),
     assignTagToNote: vi.fn(),
     removeTagFromNote: vi.fn(),
+    bulkUpdateNoteTags: vi.fn(),
   },
   socialService: {
     togglePin: vi.fn(),
@@ -136,7 +138,7 @@ describe('Integration: Complete Note Lifecycle', () => {
 
       await useNotesStore.getState().addTagsToNotes(['note-1'], ['important'])
 
-      expect(organizationService.assignTagToNote).toHaveBeenCalledWith('note-1', 'tag-1')
+      expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledWith(['note-1'], ['tag-1'], [])
       expect(useNotesStore.getState().notes[0].tags).toContain('important')
 
       // Step 4: Share note
@@ -353,7 +355,12 @@ describe('Integration: Complete Note Lifecycle', () => {
 
       await useNotesStore.getState().addTagsToNotes(['note-1', 'note-2'], ['work', 'urgent'])
 
-      expect(organizationService.assignTagToNote).toHaveBeenCalledTimes(4)
+      expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledTimes(1)
+      expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledWith(
+        ['note-1', 'note-2'],
+        ['tag-work', 'tag-urgent'],
+        []
+      )
 
       expect(useNotesStore.getState().notes[0].tags).toContain('work')
       expect(useNotesStore.getState().notes[1].tags).toContain('urgent')

@@ -73,7 +73,7 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 	// Get notes from workspace (pinned notes first, then by update time)
 	rows, err := h.db.Query(ctx, `
 		SELECT id, title_encrypted, content_encrypted, created_at, updated_at,
-		       is_pinned, is_locked, locked_by, pinned_order
+		       is_pinned, is_locked, locked_by, pinned_order, folder_id
 		FROM notes
 		WHERE workspace_id = $1 AND deleted_at IS NULL
 		ORDER BY is_pinned DESC, pinned_order DESC, updated_at DESC`,
@@ -85,6 +85,7 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 	defer rows.Close()
 
 	notes := []fiber.Map{}
+	byID := map[uuid.UUID]fiber.Map{}
 	for rows.Next() {
 		var id uuid.UUID
 		var titleEnc, contentEnc []byte
@@ -92,8 +93,9 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 		var isPinned, isLocked bool
 		var lockedBy *uuid.UUID
 		var pinnedOrder int
+		var folderID *uuid.UUID
 
-		if err := rows.Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt, &isPinned, &isLocked, &lockedBy, &pinnedOrder); err != nil {
+		if err := rows.Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt, &isPinned, &isLocked, &lockedBy, &pinnedOrder, &folderID); err != nil {
 			continue
 		}
 
@@ -107,6 +109,8 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 			"is_pinned":          isPinned,
 			"is_locked":          isLocked,
 			"pinned_order":       pinnedOrder,
+			"folder_id":          folderID,
+			"tags":               []string{},
 		}
 
 		if lockedBy != nil {
@@ -114,9 +118,53 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 		}
 
 		notes = append(notes, noteMap)
+		byID[id] = noteMap
+	}
+	rows.Close()
+
+	if len(byID) > 0 {
+		h.attachTagNames(ctx, workspaceID, userID, byID)
 	}
 
 	return c.JSON(fiber.Map{"notes": notes})
+}
+
+// attachTagNames sets "tags" (decrypted tag names) on each note in byID.
+// Tag names are encrypted with the server key; a tag that fails to decrypt is
+// left out rather than failing the whole list.
+func (h *NotesHandler) attachTagNames(ctx context.Context, workspaceID, userID uuid.UUID, byID map[uuid.UUID]fiber.Map) {
+	rows, err := h.db.Query(ctx, `
+		SELECT nt.note_id, t.id, t.name_encrypted
+		FROM note_tags nt
+		JOIN tags t ON t.id = nt.tag_id
+		JOIN notes n ON n.id = nt.note_id
+		WHERE n.workspace_id = $1 AND n.deleted_at IS NULL AND t.user_id = $2`,
+		workspaceID, userID)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	names := map[uuid.UUID]string{}
+	for rows.Next() {
+		var noteID, tagID uuid.UUID
+		var nameEnc []byte
+		if err := rows.Scan(&noteID, &tagID, &nameEnc); err != nil {
+			continue
+		}
+		name, ok := names[tagID]
+		if !ok {
+			plain, err := h.crypto.Decrypt(nameEnc)
+			if err != nil {
+				continue
+			}
+			name = string(plain)
+			names[tagID] = name
+		}
+		if note, ok := byID[noteID]; ok {
+			note["tags"] = append(note["tags"].([]string), name)
+		}
+	}
 }
 
 // GetNote godoc

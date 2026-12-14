@@ -174,6 +174,16 @@ func (h *TagsHandler) AssignTagToNote(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"error": "Tag not found"})
 	}
 
+	var noteExists bool
+	err = h.db.QueryRow(ctx, `
+        SELECT true FROM notes n
+        JOIN workspaces w ON n.workspace_id = w.id
+        WHERE n.id = $1 AND w.owner_id = $2`,
+		noteID, userID).Scan(&noteExists)
+	if err != nil {
+		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
+	}
+
 	_, err = h.db.Exec(ctx, `
         INSERT INTO note_tags (note_id, tag_id)
         VALUES ($1, $2)

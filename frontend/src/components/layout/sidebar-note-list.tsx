@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { useNotesStore } from '@/stores/notesStore'
 import { useDecryptedNotes } from '@/hooks/use-decrypted-notes'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -23,7 +23,9 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
-import { FileText, Lock, Pin, ArrowUpDown, Trash2, Search, X } from 'lucide-react'
+import { FileText, Lock, Pin, ArrowUpDown, Trash2, Search, X, ListChecks } from 'lucide-react'
+import { Checkbox } from '@/components/ui/checkbox'
+import { BulkActionsBar } from './bulk-actions-bar'
 import { formatDistanceToNow } from 'date-fns'
 import { logger } from '@/lib/logger'
 import { toast } from 'sonner'
@@ -36,6 +38,8 @@ export function SidebarNoteList() {
 
   const [sortBy, setSortBy] = useState<SortOption>('updated')
   const [searchQuery, setSearchQuery] = useState('')
+  const [selecting, setSelecting] = useState(false)
+  const [picked, setPicked] = useState<string[]>([])
 
   const activeNotes = useMemo(() => (notes || []).filter((note) => !note.isTrashed), [notes])
   const { decryptedNotes, isUnlocked, isDecrypting } = useDecryptedNotes(activeNotes)
@@ -56,6 +60,42 @@ export function SidebarNoteList() {
       toast.error('Failed to move note to trash')
     }
   }
+
+  // Notes that left the list (trashed, deleted) drop out of the selection
+  const selectedIds = useMemo(
+    () => picked.filter((id) => activeNotes.some((note) => note.id === id)),
+    [picked, activeNotes]
+  )
+
+  const startSelecting = (noteId?: string) => {
+    setSelecting(true)
+    setPicked(noteId ? [noteId] : [])
+  }
+
+  const stopSelecting = () => {
+    setSelecting(false)
+    setPicked([])
+  }
+
+  const togglePicked = (noteId: string) => {
+    setPicked((prev) =>
+      prev.includes(noteId) ? prev.filter((id) => id !== noteId) : [...prev, noteId]
+    )
+  }
+
+  useEffect(() => {
+    if (!selecting) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      // Escape in an open dialog or menu closes that, not selection mode
+      const layerOpen = document.querySelector(
+        '[role="dialog"], [role="alertdialog"], [role="menu"]'
+      )
+      if (e.key === 'Escape' && !layerOpen) stopSelecting()
+    }
+    // Capture phase: runs before an open dialog handles Escape and unmounts
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [selecting])
 
   const filteredNotes = useMemo(() => {
     let filtered = activeNotes
@@ -134,13 +174,13 @@ export function SidebarNoteList() {
         )}
       </div>
 
-      <div className="px-2 group-data-[collapsible=icon]:hidden">
+      <div className="flex items-center gap-1 px-2 group-data-[collapsible=icon]:hidden">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
               size="sm"
-              className="w-full justify-start gap-2 h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+              className="flex-1 justify-start gap-2 h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
             >
               <ArrowUpDown className="h-3 w-3" />
               {sortBy === 'updated'
@@ -156,7 +196,37 @@ export function SidebarNoteList() {
             <DropdownMenuItem onClick={() => setSortBy('title')}>Title</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <Button
+          variant={selecting ? 'secondary' : 'ghost'}
+          size="sm"
+          className="h-7 gap-1 px-2 text-xs"
+          aria-pressed={selecting}
+          onClick={() => (selecting ? stopSelecting() : startSelecting())}
+        >
+          <ListChecks className="h-3 w-3" />
+          {selecting ? 'Done' : 'Select'}
+        </Button>
       </div>
+
+      {selecting && (
+        <div className="flex items-center gap-2 px-4 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
+          <Checkbox
+            id="select-all-notes"
+            aria-label="Select all notes in the list"
+            checked={
+              sortedNotes.length > 0 && sortedNotes.every((n) => selectedIds.includes(n.id))
+                ? true
+                : selectedIds.length > 0
+                  ? 'indeterminate'
+                  : false
+            }
+            onCheckedChange={(checked) =>
+              setPicked(checked === true ? sortedNotes.map((n) => n.id) : [])
+            }
+          />
+          <span aria-live="polite">{selectedIds.length} selected</span>
+        </div>
+      )}
 
       <ScrollArea className="flex-1 max-h-[40vh]">
         {/* Compact note count for collapsed state */}
@@ -196,13 +266,23 @@ export function SidebarNoteList() {
                 : ''
 
               return (
-                <SidebarMenuItem key={note.id}>
+                <SidebarMenuItem
+                  key={note.id}
+                  className={selecting ? 'flex items-center gap-2 pl-2' : undefined}
+                >
+                  {selecting && (
+                    <Checkbox
+                      aria-label={`Select ${title ?? 'note'}`}
+                      checked={selectedIds.includes(note.id)}
+                      onCheckedChange={() => togglePicked(note.id)}
+                    />
+                  )}
                   <ContextMenu>
                     <ContextMenuTrigger asChild>
                       <SidebarMenuButton
-                        isActive={isSelected}
-                        onClick={() => selectNote(note.id)}
-                        className="flex flex-col items-start gap-0.5 h-auto py-2"
+                        isActive={selecting ? selectedIds.includes(note.id) : isSelected}
+                        onClick={() => (selecting ? togglePicked(note.id) : selectNote(note.id))}
+                        className="flex min-w-0 flex-1 flex-col items-start gap-0.5 h-auto py-2"
                       >
                         <div className="flex items-center gap-1.5 w-full">
                           {note.pinned && (
@@ -226,6 +306,12 @@ export function SidebarNoteList() {
                     </ContextMenuTrigger>
                     <ContextMenuContent>
                       <ContextMenuItem onClick={() => selectNote(note.id)}>Open</ContextMenuItem>
+                      {!selecting && (
+                        <ContextMenuItem onClick={() => startSelecting(note.id)}>
+                          <ListChecks className="h-4 w-4 mr-2" />
+                          Select
+                        </ContextMenuItem>
+                      )}
                       <ContextMenuSeparator />
                       <ContextMenuItem
                         onClick={() => handleTogglePin(note.id, Boolean(note.pinned))}
@@ -249,6 +335,8 @@ export function SidebarNoteList() {
           )}
         </SidebarMenu>
       </ScrollArea>
+
+      {selecting && <BulkActionsBar selectedIds={selectedIds} onDone={stopSelecting} />}
     </div>
   )
 }

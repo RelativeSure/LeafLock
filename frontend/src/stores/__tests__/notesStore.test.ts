@@ -28,6 +28,7 @@ vi.mock('@/services/api', () => ({
     bulkDeleteNotes: vi.fn(),
     bulkRestoreNotes: vi.fn(),
     bulkPermanentlyDeleteNotes: vi.fn(),
+    bulkMoveNotesToFolder: vi.fn(),
   },
   organizationService: {
     getTags: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock('@/services/api', () => ({
     deleteTag: vi.fn(),
     assignTagToNote: vi.fn(),
     removeTagFromNote: vi.fn(),
+    bulkUpdateNoteTags: vi.fn(),
   },
   socialService: {
     togglePin: vi.fn(),
@@ -647,8 +649,11 @@ describe('notesStore', () => {
     it('moves notes to folder and updates state', async () => {
       await useNotesStore.getState().moveNotesToFolder(['note-1', 'note-2'], 'folder-x')
 
-      expect(contentService.moveNoteToFolder).toHaveBeenCalledWith('note-1', 'folder-x')
-      expect(contentService.moveNoteToFolder).toHaveBeenCalledWith('note-2', 'folder-x')
+      expect(contentService.bulkMoveNotesToFolder).toHaveBeenCalledWith(
+        ['note-1', 'note-2'],
+        'folder-x'
+      )
+      expect(contentService.moveNoteToFolder).not.toHaveBeenCalled()
       const notes = useNotesStore.getState().notes
       expect(notes.every((note) => note.folderId === 'folder-x')).toBe(true)
     })
@@ -664,8 +669,11 @@ describe('notesStore', () => {
 
       await useNotesStore.getState().addTagsToNotes(['note-1', 'note-2'], ['beta'])
 
-      expect(organizationService.assignTagToNote).toHaveBeenCalledWith('note-1', 'tag-beta')
-      expect(organizationService.assignTagToNote).toHaveBeenCalledWith('note-2', 'tag-beta')
+      expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledWith(
+        ['note-1', 'note-2'],
+        ['tag-beta'],
+        []
+      )
 
       const second = useNotesStore.getState().notes.find((note) => note.id === 'note-2')
       expect(second?.tags).toEqual(expect.arrayContaining(['alpha', 'beta']))
@@ -678,10 +686,32 @@ describe('notesStore', () => {
 
       await useNotesStore.getState().removeTagsFromNotes(['note-2'], ['alpha'])
 
-      expect(organizationService.removeTagFromNote).toHaveBeenCalledWith('note-2', 'tag-alpha')
+      expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledWith(
+        ['note-2'],
+        [],
+        ['tag-alpha']
+      )
 
       const second = useNotesStore.getState().notes.find((note) => note.id === 'note-2')
       expect(second?.tags).toEqual([])
+    })
+
+    it('keeps the open note in step after bulk changes', async () => {
+      useNotesStore.setState({
+        selectedNote: { ...mockNote, id: 'note-2', tags: ['alpha'], folderId: 'folder-a' },
+        tags: [{ id: 'tag-alpha', name: 'alpha', color: '#000000', userId: '123' }],
+      })
+
+      await useNotesStore.getState().moveNotesToFolder(['note-2'], '')
+      await useNotesStore.getState().updateNotesTags(['note-2'], [], ['alpha'])
+
+      expect(contentService.bulkMoveNotesToFolder).toHaveBeenCalledWith(['note-2'], null)
+      expect(useNotesStore.getState().selectedNote).toMatchObject({ folderId: null, tags: [] })
+    })
+
+    it('makes no request when no tag resolves', async () => {
+      await useNotesStore.getState().removeTagsFromNotes(['note-1'], ['unknown'])
+      expect(organizationService.bulkUpdateNoteTags).not.toHaveBeenCalled()
     })
 
     it('performs bulk delete and reloads data', async () => {
@@ -1243,8 +1273,11 @@ describe('notesStore', () => {
       it('should move notes to a folder', async () => {
         await useNotesStore.getState().moveNotesToFolder(['note-1', 'note-2'], 'folder-1')
 
-        expect(contentService.moveNoteToFolder).toHaveBeenCalledTimes(2)
-        expect(contentService.moveNoteToFolder).toHaveBeenCalledWith('note-1', 'folder-1')
+        expect(contentService.bulkMoveNotesToFolder).toHaveBeenCalledTimes(1)
+        expect(contentService.bulkMoveNotesToFolder).toHaveBeenCalledWith(
+          ['note-1', 'note-2'],
+          'folder-1'
+        )
         expect(useNotesStore.getState().notes[0].folderId).toBe('folder-1')
         expect(useNotesStore.getState().notes[1].folderId).toBe('folder-1')
       })
@@ -1266,8 +1299,11 @@ describe('notesStore', () => {
       it('should add tags to notes', async () => {
         await useNotesStore.getState().addTagsToNotes(['note-1', 'note-2'], ['new-tag'])
 
-        expect(organizationService.assignTagToNote).toHaveBeenCalledWith('note-1', 'tag-new')
-        expect(organizationService.assignTagToNote).toHaveBeenCalledWith('note-2', 'tag-new')
+        expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledWith(
+          ['note-1', 'note-2'],
+          ['tag-new'],
+          []
+        )
         expect(organizationService.createTag).not.toHaveBeenCalled()
         expect(useNotesStore.getState().notes[0].tags).toContain('new-tag')
         expect(useNotesStore.getState().notes[1].tags).toContain('new-tag')
@@ -1294,8 +1330,11 @@ describe('notesStore', () => {
       it('should remove tags from notes', async () => {
         await useNotesStore.getState().removeTagsFromNotes(['note-1', 'note-2'], ['tag1'])
 
-        expect(organizationService.removeTagFromNote).toHaveBeenCalledWith('note-1', 'tag-1')
-        expect(organizationService.removeTagFromNote).toHaveBeenCalledWith('note-2', 'tag-1')
+        expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledWith(
+          ['note-1', 'note-2'],
+          [],
+          ['tag-1']
+        )
         expect(useNotesStore.getState().notes[0].tags).not.toContain('tag1')
         expect(useNotesStore.getState().notes[1].tags).not.toContain('tag1')
       })
