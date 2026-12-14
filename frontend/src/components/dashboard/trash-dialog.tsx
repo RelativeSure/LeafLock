@@ -162,7 +162,7 @@ export function TrashDialog({ open, onOpenChange }: TrashDialogProps = {}) {
           </Button>
         </DialogTrigger>
       )}
-      <DialogContent className="max-w-2xl mx-auto">
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Trash</DialogTitle>
           <DialogDescription>

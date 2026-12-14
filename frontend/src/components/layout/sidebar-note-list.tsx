@@ -9,6 +9,7 @@ import {
   SidebarMenuItem,
   SidebarMenuButton,
   SidebarInput,
+  useSidebar,
 } from '@/components/ui/sidebar'
 import {
   DropdownMenu,
@@ -38,6 +39,7 @@ export function SidebarNoteList() {
 
   const [sortBy, setSortBy] = useState<SortOption>('updated')
   const [searchQuery, setSearchQuery] = useState('')
+  const { isMobile, setOpenMobile } = useSidebar()
   const [selecting, setSelecting] = useState(false)
   const [picked, setPicked] = useState<string[]>([])
 
@@ -281,7 +283,12 @@ export function SidebarNoteList() {
                     <ContextMenuTrigger asChild>
                       <SidebarMenuButton
                         isActive={selecting ? selectedIds.includes(note.id) : isSelected}
-                        onClick={() => (selecting ? togglePicked(note.id) : selectNote(note.id))}
+                        onClick={() => {
+                          if (selecting) return togglePicked(note.id)
+                          selectNote(note.id)
+                          // On a phone the list is a drawer over the note: get it out of the way
+                          if (isMobile) setOpenMobile(false)
+                        }}
                         className="flex min-w-0 flex-1 flex-col items-start gap-0.5 h-auto py-2"
                       >
                         <div className="flex items-center gap-1.5 w-full">

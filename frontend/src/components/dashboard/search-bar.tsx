@@ -88,7 +88,7 @@ export function SearchBar() {
       </div>
 
       <Dialog open={isOpen && query.length > 0} onOpenChange={setIsOpen}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Search Results</DialogTitle>
           </DialogHeader>
