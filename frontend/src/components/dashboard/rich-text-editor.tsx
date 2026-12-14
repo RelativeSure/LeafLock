@@ -29,6 +29,7 @@ import {
   CodeIcon,
 } from 'lucide-react'
 import { useEffect } from 'react'
+import { NoteLink } from './note-link/note-link-extension'
 
 interface RichTextEditorProps {
   content: string
@@ -59,6 +60,7 @@ export function RichTextEditor({ content, onChange, placeholder, disabled }: Ric
       TaskItem.configure({
         nested: true,
       }),
+      NoteLink,
     ],
     content,
     editorProps: {

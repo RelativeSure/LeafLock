@@ -34,6 +34,9 @@ const createFocusResult = () => {
   }
 }
 
+// The [[link]] extension is tested on its own (note-link/__tests__)
+vi.mock('../note-link/note-link-extension', () => ({ NoteLink: { name: 'noteLink' } }))
+
 // Mock Tiptap editor
 vi.mock('@tiptap/react', () => {
   const useEditor = vi.fn((config: any) => {

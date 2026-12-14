@@ -1,0 +1,45 @@
+---
+title: Note links, backlinks and graph
+description: How [[Note Title]] links work in LeafLock and why the server never sees them
+sidebar:
+  order: 2
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Type `[[` in a note to link to another one. Links, backlinks and the graph are all worked out in the browser from notes it has already decrypted, so the server learns nothing new: not the link text, and not which notes link to which.
+
+## Using links
+
+| Action | How |
+| --- | --- |
+| Insert a link | Type `[[`, then part of a title. Arrow keys and Enter (or a click) pick a note; a `]]` typed after the query is swallowed. |
+| Follow a link | Click it. |
+| Preview | Hover over a link for the start of the note. |
+| Backlinks | The **Linked from** section under the editor lists notes that link to the open one. |
+| Graph | Sidebar **More Actions > Note graph**. Dots are notes, lines are links; click a dot (or focus it and press Enter) to open the note. **Only notes with links** hides notes with no links. |
+
+A link shows the target's current title, so renaming a note updates every link to it. A link to a note that was deleted keeps the title it was saved with and is struck through.
+
+## How it's stored
+
+A link is part of the note HTML, which is encrypted before it leaves the browser:
+
+```html
+<a data-note-link="<target note id>" data-title="Plan" href="#note-<target note id>" class="note-link">Plan</a>
+```
+
+| Piece | File |
+| --- | --- |
+| Editor node, `[[` autocomplete (`@tiptap/suggestion`) | `frontend/src/components/dashboard/note-link/note-link-extension.ts` |
+| Link in the editor, hover preview | `note-link/note-link-view.tsx` |
+| Backlinks section | `note-link/note-backlinks.tsx` |
+| Graph dialog, layout | `note-link/note-graph-dialog.tsx`, `src/lib/note-graph-layout.ts` |
+| Link parsing, backlinks, graph data | `frontend/src/lib/note-links.ts` |
+| In-memory index of decrypted notes | `src/stores/noteIndexStore.ts`, filled by `src/hooks/use-note-index.ts` in `app-layout.tsx` |
+
+The index lives in memory only and is emptied when the vault locks. Backlinks for other notes come from their saved content, so a link appears in the target's **Linked from** list once the linking note has autosaved.
+
+<Aside type="caution">
+The older `/api/v1/notes/:id/links` endpoints and the `note_links` table store link text in plaintext and are not used by the app. Don't build on them; links belong in the encrypted note content.
+</Aside>

@@ -12,6 +12,7 @@ import {
   MoreHorizontal,
   User,
   SunMoon,
+  Network,
 } from 'lucide-react'
 import { Link, useNavigate, useLocation } from '@tanstack/react-router'
 
@@ -64,6 +65,7 @@ import { authService } from '@/services/api/authService'
 import { useNotesStore } from '@/stores/notesStore'
 import { TemplatesDialog } from '../dashboard/templates-dialog'
 import { TrashDialog } from '../dashboard/trash-dialog'
+import { NoteGraphDialog } from '../dashboard/note-link/note-graph-dialog'
 import { useTheme } from '@/context/ThemeContext'
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
@@ -86,6 +88,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const [newFolderColor, setNewFolderColor] = React.useState('#3b82f6')
   const [isTemplatesDialogOpen, setIsTemplatesDialogOpen] = React.useState(false)
   const [isTrashOpen, setIsTrashOpen] = React.useState(false)
+  const [isGraphOpen, setIsGraphOpen] = React.useState(false)
   const { theme, setTheme } = useTheme()
 
   const handleCreateFolder = async () => {
@@ -176,6 +179,10 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                         <Tag className="mr-2 h-4 w-4" />
                         Tags
                       </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setIsGraphOpen(true)}>
+                      <Network className="mr-2 h-4 w-4" />
+                      Note graph
                     </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => setIsTrashOpen(true)}>
                       <Trash2 className="mr-2 h-4 w-4" />
@@ -421,6 +428,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       {/* Templates Dialog for Quick Actions */}
       <TemplatesDialog open={isTemplatesDialogOpen} onOpenChange={setIsTemplatesDialogOpen} />
       <TrashDialog open={isTrashOpen} onOpenChange={setIsTrashOpen} />
+      <NoteGraphDialog open={isGraphOpen} onOpenChange={setIsGraphOpen} />
     </>
   )
 }
