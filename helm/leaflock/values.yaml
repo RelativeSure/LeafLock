@@ -347,7 +347,8 @@ config:
     # Expose /metrics for the ServiceMonitor
     enableMetrics: true
     logLevel: "info"
-    rateLimitMode: "progressive"
+    # standard, or relaxed (10x every limit; tests only, refused when APP_ENV=production)
+    rateLimitMode: "standard"
     maxLoginAttempts: 5
     lockoutMinutes: 15
     maxIpLoginAttempts: 15

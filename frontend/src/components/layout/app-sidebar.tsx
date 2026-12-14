@@ -65,8 +65,6 @@ import { useNotesStore } from '@/stores/notesStore'
 import { TemplatesDialog } from '../dashboard/templates-dialog'
 import { TrashDialog } from '../dashboard/trash-dialog'
 import { useTheme } from '@/context/ThemeContext'
-import { EncryptionLockedError } from '@/lib/encryption-utils'
-import { logger } from '@/lib/logger'
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const navigate = useNavigate()
@@ -78,7 +76,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     selectFolder,
     selectTag,
     createFolder,
-    createNote,
+    openDraftNote,
     selectedFolder,
     isLoading,
   } = useNotesStore()
@@ -104,17 +102,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     navigate({ to: '/login' })
   }
 
-  const handleCreateNote = async () => {
-    try {
-      const note = await createNote({})
-      if (note?.id) {
-        navigate({ to: '/' })
-      }
-    } catch (error) {
-      // The user closed the unlock prompt; nothing was saved
-      if (error instanceof EncryptionLockedError) return
-      logger.error('Failed to create note:', error)
-    }
+  // Opens an unsaved draft; the editor stores it once it has content (#807)
+  // and asks to unlock first if this tab has no key.
+  const handleCreateNote = () => {
+    openDraftNote()
+    navigate({ to: '/' })
   }
 
   return (

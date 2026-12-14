@@ -42,3 +42,8 @@ next-env.d.ts
 
 # Lighthouse CI reports
 .lighthouseci/
+
+# Playwright
+/test-results/
+/playwright-report/
+/tests/e2e/.auth/

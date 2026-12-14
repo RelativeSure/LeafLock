@@ -94,6 +94,15 @@ description: Complete reference for all LeafLock environment variables
 
 ---
 
+#### RATE_LIMIT_MODE
+**Required**: No
+**Type**: `standard` or `relaxed`
+**Default**: `standard`
+**Example**: `relaxed`
+**Description**: `standard` applies the per-IP limits in `backend/middleware/rate_limit.go`. `relaxed` multiplies every limit by 10 for the end-to-end tests (`RATE_LIMIT_MODE=relaxed make up`), which send far more requests from one IP than a real user. The backend refuses to start with `relaxed` when `APP_ENV=production`, and with any other value. `progressive`, the old Helm default, still means `standard`.
+
+---
+
 ### Performance & Optimization
 
 #### SKIP_MIGRATION_CHECK

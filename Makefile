@@ -1,4 +1,4 @@
-.PHONY: help up down restart logs ps clean rm clean-caches
+.PHONY: help up down restart logs ps clean rm clean-caches e2e
 
 COMPOSE ?= docker compose
 
@@ -12,6 +12,7 @@ help:
 	@echo "  make clean    # down + remove volumes"
 	@echo "  make rm       # remove stopped containers created by compose"
 	@echo "  make clean-caches # remove local build/tool caches"
+	@echo "  make e2e      # Playwright end-to-end tests against the running stack (run make up first)"
 
 up:
 	$(COMPOSE) up --build
@@ -34,6 +35,21 @@ clean:
 
 rm:
 	$(COMPOSE) rm -sf
+
+# Runs in the Playwright image on the frontend container's network, so nothing is installed locally.
+# Reports land in frontend/test-results and frontend/playwright-report. The whole run is capped at 15 minutes.
+PLAYWRIGHT_IMAGE ?= mcr.microsoft.com/playwright:v1.57.0-noble
+e2e:
+	docker run --rm --network container:leaflock-frontend -e CI \
+		-v "$(CURDIR)/frontend:/src:ro" \
+		-v "$(CURDIR)/frontend/test-results:/out/test-results" \
+		-v "$(CURDIR)/frontend/playwright-report:/out/playwright-report" \
+		-e PLAYWRIGHT_HTML_OUTPUT_DIR=/out/playwright-report \
+		$(PLAYWRIGHT_IMAGE) timeout 900 sh -c '\
+			mkdir /w && cd /src && tar cf - --exclude=./node_modules --exclude=./test-results \
+				--exclude=./playwright-report --exclude=./tests/e2e/.auth . | tar xf - -C /w && cd /w && \
+			npx -y pnpm@10.24.0 install --frozen-lockfile >/dev/null && \
+			PLAYWRIGHT_BASE_URL=http://localhost:80 npx -y pnpm@10.24.0 test:e2e --output=/out/test-results'
 
 clean-caches:
 	@echo "Cleaning local caches (Playwright, pnpm, go, npm, docker, apt)..."

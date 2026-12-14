@@ -1,33 +1,35 @@
 import { defineConfig, devices } from '@playwright/test'
 
-const E2E_PORT = Number.parseInt(process.env.E2E_PORT ?? '4173', 10)
-const HOST = '127.0.0.1'
+// End-to-end tests run against a running stack (`docker compose up --build`).
+// Set PLAYWRIGHT_BASE_URL to point elsewhere; see tests/e2e/README in AGENTS.md.
+const baseURL = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000'
+const authFile = 'tests/e2e/.auth/user.json'
 
 export default defineConfig({
   testDir: './tests/e2e',
-  fullyParallel: true,
-  retries: process.env.CI ? 2 : 0,
-  timeout: 60 * 1000,
+  // One account is shared by every test, and the backend rate-limits sign-ups,
+  // so tests run one at a time and use unique note titles.
+  workers: 1,
+  fullyParallel: false,
+  retries: process.env.CI ? 1 : 0,
+  // Hard limits so a hung run fails fast instead of stalling
+  globalTimeout: 5 * 60_000,
+  timeout: 30_000,
+  expect: { timeout: 10_000 },
+  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
-    baseURL: process.env.PLAYWRIGHT_BASE_URL || 'https://frontend-leaflock-pr-363.up.railway.app',
-    trace: 'on-first-retry',
-    video: 'retain-on-failure',
+    baseURL,
+    actionTimeout: 10_000,
+    navigationTimeout: 10_000,
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
   },
-  // Disable webServer for deployed testing
-  // webServer: {
-  //   command: `pnpm dev -- --host ${HOST} --port ${E2E_PORT}`,
-  //   port: E2E_PORT,
-  //   reuseExistingServer: !process.env.CI,
-  //   timeout: 120 * 1000,
-  // },
   projects: [
+    { name: 'setup', testMatch: /global\.setup\.ts/ },
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      name: 'mobile-chrome',
-      use: { ...devices['Pixel 5'] },
+      use: { ...devices['Desktop Chrome'], storageState: authFile },
+      dependencies: ['setup'],
     },
   ],
 })

@@ -11,6 +11,8 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"leaflock/utils"
+
+	"leaflock/config"
 )
 
 // RateLimitConfig manages multiple rate limiting strategies for different endpoint categories
@@ -44,14 +46,24 @@ func tierKey(tier string) func(*fiber.Ctx) string {
 	}
 }
 
-// NewRateLimitConfig creates all rate limiters using Redis storage
-func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
+// RelaxedLimitFactor multiplies every limit in config.RateLimitModeRelaxed.
+const RelaxedLimitFactor = 10
+
+// NewRateLimitConfig creates all rate limiters using Redis storage.
+// mode is config.RateLimitModeStandard or config.RateLimitModeRelaxed.
+func NewRateLimitConfig(rdb *redis.Client, mode string) *RateLimitConfig {
 	// Create Redis storage instance for distributed rate limiting from existing client
 	storage := redisstorage.NewFromConnection(rdb)
 
+	factor := 1
+	if mode == config.RateLimitModeRelaxed {
+		factor = RelaxedLimitFactor
+	}
+	limit := func(n int) int { return n * factor }
+
 	// Tier 1: Auth Endpoints (Strictest - Prevent brute force)
 	authLimiter := limiter.New(limiter.Config{
-		Max:          10,
+		Max:          limit(10),
 		Expiration:   5 * time.Minute,
 		KeyGenerator: tierKey("auth"),
 		Storage:      storage,
@@ -63,7 +75,7 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	registerLimiter := limiter.New(limiter.Config{
-		Max:          5,
+		Max:          limit(5),
 		Expiration:   15 * time.Minute,
 		KeyGenerator: tierKey("register"),
 		Storage:      storage,
@@ -75,7 +87,7 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	mfaVerifyLimiter := limiter.New(limiter.Config{
-		Max:          10,
+		Max:          limit(10),
 		Expiration:   5 * time.Minute,
 		KeyGenerator: tierKey("mfaVerify"),
 		Storage:      storage,
@@ -87,7 +99,7 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	adminRecoveryLimiter := limiter.New(limiter.Config{
-		Max:          3,
+		Max:          limit(3),
 		Expiration:   15 * time.Minute,
 		KeyGenerator: tierKey("adminRecovery"),
 		Storage:      storage,
@@ -100,7 +112,7 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 
 	// Tier 2: Public Share Links (Aggressive - Prevent abuse)
 	shareLinkPublicLimiter := limiter.New(limiter.Config{
-		Max:          20,
+		Max:          limit(20),
 		Expiration:   5 * time.Minute,
 		KeyGenerator: tierKey("shareLinkPublic"),
 		Storage:      storage,
@@ -112,7 +124,7 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	shareLinkCreateLimiter := limiter.New(limiter.Config{
-		Max:          10,
+		Max:          limit(10),
 		Expiration:   15 * time.Minute,
 		KeyGenerator: tierKey("shareLinkCreate"),
 		Storage:      storage,
@@ -125,7 +137,7 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 
 	// Tier 3: Heavy Operations (Resource intensive)
 	searchLimiter := limiter.New(limiter.Config{
-		Max:          30,
+		Max:          limit(30),
 		Expiration:   time.Minute,
 		KeyGenerator: tierKey("search"),
 		Storage:      storage,
@@ -137,7 +149,7 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	importExportLimiter := limiter.New(limiter.Config{
-		Max:          10,
+		Max:          limit(10),
 		Expiration:   5 * time.Minute,
 		KeyGenerator: tierKey("importExport"),
 		Storage:      storage,
@@ -149,7 +161,7 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	bulkImportLimiter := limiter.New(limiter.Config{
-		Max:          5,
+		Max:          limit(5),
 		Expiration:   15 * time.Minute,
 		KeyGenerator: tierKey("bulkImport"),
 		Storage:      storage,
@@ -161,7 +173,7 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	attachmentUploadLimiter := limiter.New(limiter.Config{
-		Max:          20,
+		Max:          limit(20),
 		Expiration:   5 * time.Minute,
 		KeyGenerator: tierKey("attachmentUpload"),
 		Storage:      storage,
@@ -174,7 +186,7 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 
 	// Tier 4: Standard CRUD (Normal usage)
 	standardCRUDLimiter := limiter.New(limiter.Config{
-		Max:          100,
+		Max:          limit(100),
 		Expiration:   time.Minute,
 		KeyGenerator: tierKey("standardCRUD"),
 		Storage:      storage,
@@ -186,7 +198,7 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	})
 
 	collaborationLimiter := limiter.New(limiter.Config{
-		Max:          50,
+		Max:          limit(50),
 		Expiration:   time.Minute,
 		KeyGenerator: tierKey("collaboration"),
 		Storage:      storage,
@@ -199,7 +211,7 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 
 	// Tier 5: Read-Only/Lightweight (Liberal)
 	lightweightLimiter := limiter.New(limiter.Config{
-		Max:          200,
+		Max:          limit(200),
 		Expiration:   time.Minute,
 		KeyGenerator: tierKey("lightweight"),
 		Storage:      storage,
@@ -213,7 +225,7 @@ func NewRateLimitConfig(rdb *redis.Client) *RateLimitConfig {
 	// Counts only failed responses (>= 400). 60 failures/min per IP is far
 	// above what a real client produces, but stops junk-token floods.
 	authFailureLimiter := limiter.New(limiter.Config{
-		Max:                    60,
+		Max:                    limit(60),
 		Expiration:             time.Minute,
 		KeyGenerator:           tierKey("authFailure"),
 		Storage:                storage,
