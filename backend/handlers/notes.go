@@ -10,7 +10,6 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"golang.org/x/crypto/argon2"
 
 	"leaflock/crypto"
 	"leaflock/database"
@@ -281,7 +280,7 @@ func (h *NotesHandler) CreateNote(c *fiber.Ctx) error {
 	}
 
 	// Create content hash for integrity
-	contentHash := argon2.IDKey(contentEnc, []byte("integrity"), 1, 64*1024, 4, 32)
+	contentHash := contentDigest(contentEnc)
 
 	// Create note
 	var (
@@ -449,7 +448,7 @@ func (h *NotesHandler) UpdateNote(c *fiber.Ctx) error {
 	}
 
 	// Create content hash for integrity
-	contentHash := argon2.IDKey(contentEnc, []byte("integrity"), 1, 64*1024, 4, 32)
+	contentHash := contentDigest(contentEnc)
 
 	// Start transaction for version history
 	tx, err := h.db.Begin(ctx)
@@ -485,13 +484,10 @@ func (h *NotesHandler) UpdateNote(c *fiber.Ctx) error {
 		return c.Status(403).JSON(fiber.Map{"error": "Note is locked and cannot be edited"})
 	}
 
-	// Save current version to history before updating
-	_, err = tx.Exec(ctx, `
-		INSERT INTO note_versions (note_id, version_number, title_encrypted, content_encrypted, content_hash, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6)`,
-		noteID, currentVersion, currentTitle, currentContent, currentHash, userID)
-
-	if err != nil {
+	// Keep the state before this save as a version, unless one was taken in
+	// the last versionSnapshotInterval: autosave sends a save every few
+	// seconds, and one checkpoint per burst of editing keeps history useful.
+	if err := snapshotNoteVersion(ctx, tx, noteID, userID, currentVersion, currentTitle, currentContent, currentHash, false); err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to save version history"})
 	}
 
@@ -750,7 +746,12 @@ func (h *NotesHandler) GetNoteVersions(c *fiber.Ctx) error {
 		})
 	}
 
-	return c.JSON(fiber.Map{"versions": versions})
+	retention := defaultVersionRetention
+	if err := h.db.QueryRow(ctx, `SELECT COALESCE(retention_policy, $2) FROM notes WHERE id = $1`, noteID, defaultVersionRetention).Scan(&retention); err != nil {
+		utils.LogError("Failed to read version retention", err)
+	}
+
+	return c.JSON(fiber.Map{"versions": versions, "retention_policy": retention})
 }
 
 // RestoreNoteVersion godoc
@@ -817,13 +818,8 @@ func (h *NotesHandler) RestoreNoteVersion(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
 	}
 
-	// Save current version to history
-	_, err = tx.Exec(ctx, `
-		INSERT INTO note_versions (note_id, version_number, title_encrypted, content_encrypted, content_hash, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6)`,
-		noteID, currentVersion, currentTitle, currentContent, currentContentHash, userID)
-
-	if err != nil {
+	// Always keep the state being replaced, so a restore can be undone
+	if err := snapshotNoteVersion(ctx, tx, noteID, userID, currentVersion, currentTitle, currentContent, currentContentHash, true); err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to save current version"})
 	}
 
@@ -1029,18 +1025,8 @@ func (h *NotesHandler) UpdateRetentionPolicy(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
 	}
 
-	// Clean up excess versions if needed
-	_, err = h.db.Exec(ctx, `
-		DELETE FROM note_versions
-		WHERE note_id = $1 AND id NOT IN (
-			SELECT id FROM note_versions
-			WHERE note_id = $1
-			ORDER BY created_at DESC
-			LIMIT $2
-		)`,
-		noteID, req.RetentionPolicy)
-
-	if err != nil {
+	// Drop versions beyond the new limit
+	if err := pruneNoteVersions(ctx, h.db, noteID); err != nil {
 		utils.LogError("Failed to clean old note versions", err)
 	}
 

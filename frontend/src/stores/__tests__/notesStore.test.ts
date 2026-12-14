@@ -609,6 +609,19 @@ describe('notesStore', () => {
       expect(useNotesStore.getState().selectedNote?.title).toBe('restored title')
     })
 
+    it('makes the editor decrypt again after restoring the open note', async () => {
+      useNotesStore.setState({ selectedNote: mockNote, noteReloadToken: 4 })
+      vi.mocked(contentService.restoreNoteVersion).mockResolvedValue('Note restored')
+      vi.mocked(contentService.getNote).mockResolvedValue({ ...mockNote, title: 'restored' })
+
+      await useNotesStore.getState().restoreNoteVersion(mockNote.id, 3)
+      expect(useNotesStore.getState().noteReloadToken).toBe(5)
+
+      // Restoring a note that isn't open leaves the editor alone
+      await useNotesStore.getState().restoreNoteVersion('other-note', 1)
+      expect(useNotesStore.getState().noteReloadToken).toBe(5)
+    })
+
     it('updates retention policy locally', async () => {
       vi.mocked(contentService.updateRetentionPolicy).mockResolvedValue(undefined as never)
 

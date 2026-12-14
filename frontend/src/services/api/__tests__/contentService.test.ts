@@ -371,6 +371,34 @@ describe('contentService', () => {
       ])
     })
 
+    it('returns the retention policy with the version list', async () => {
+      const { contentService, requestSpy } = await setupContentService()
+      requestSpy.mockResolvedValue({ versions: [], retention_policy: 50 })
+
+      await expect(contentService.getNoteVersionHistory('note-1')).resolves.toEqual({
+        versions: [],
+        retentionPolicy: 50,
+      })
+    })
+
+    it('fetches one version with its encrypted content', async () => {
+      const { contentService, requestSpy } = await setupContentService()
+      requestSpy.mockResolvedValue({
+        version_number: 4,
+        title_encrypted: 'enc-title',
+        content_encrypted: 'enc-content',
+        created_at: '2026-12-14T09:00:00Z',
+        created_by: 'u-1',
+      })
+
+      const version = await contentService.getNoteVersion('note-1', 4)
+
+      expect(requestSpy).toHaveBeenCalledWith('/notes/note-1/versions/4')
+      expect(version).toEqual(
+        expect.objectContaining({ versionNumber: 4, title: 'enc-title', content: 'enc-content' })
+      )
+    })
+
     it('treats a null versions list as empty', async () => {
       const { contentService, requestSpy } = await setupContentService()
       requestSpy.mockResolvedValue({ versions: null })

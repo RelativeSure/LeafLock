@@ -592,6 +592,18 @@ func TestNotesHandler_GetNoteVersionsSuccess(t *testing.T) {
 		Return(rows, nil).
 		Once()
 
+	retentionRow := new(MockRow)
+	retentionRow.On("Scan", mock.AnythingOfType("*int")).
+		Run(func(args mock.Arguments) { *args[0].(*int) = 10 }).
+		Return(nil).Once()
+	mockDB.
+		On("QueryRow", mock.Anything,
+			mock.MatchedBy(func(query string) bool { return strings.Contains(query, "retention_policy") }),
+			noteID, defaultVersionRetention,
+		).
+		Return(retentionRow).
+		Once()
+
 	app := fiber.New()
 	app.Get("/:id/versions", func(c *fiber.Ctx) error {
 		c.Locals("user_id", userID)
@@ -603,10 +615,15 @@ func TestNotesHandler_GetNoteVersionsSuccess(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
 
-	var body map[string][]map[string]interface{}
+	var body struct {
+		Versions        []map[string]interface{} `json:"versions"`
+		RetentionPolicy int                      `json:"retention_policy"`
+	}
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	require.Len(t, body["versions"], 1)
-	assert.Equal(t, "test@example.com", body["versions"][0]["created_by"])
+	require.Len(t, body.Versions, 1)
+	assert.Equal(t, "test@example.com", body.Versions[0]["created_by"])
+	assert.Equal(t, 10, body.RetentionPolicy)
+	retentionRow.AssertExpectations(t)
 
 	mockDB.AssertExpectations(t)
 	rows.AssertExpectations(t)
@@ -645,6 +662,12 @@ func TestNotesHandler_RestoreNoteVersionSuccess(t *testing.T) {
 	tx.On("Exec", mock.Anything, mock.Anything,
 		noteID, mock.AnythingOfType("int"), mock.Anything, mock.Anything, mock.Anything, userID,
 	).Return(int64(1), nil).Once()
+
+	// The replaced state is always kept, then history is pruned to the retention policy
+	tx.On("Exec", mock.Anything,
+		mock.MatchedBy(func(query string) bool { return strings.Contains(query, "DELETE FROM note_versions") }),
+		noteID, defaultVersionRetention,
+	).Return(int64(0), nil).Once()
 
 	tx.On("Exec", mock.Anything, mock.Anything,
 		mock.Anything, mock.Anything, mock.Anything, noteID, userID,
@@ -721,7 +744,10 @@ func TestNotesHandler_UpdateRetentionPolicySuccess(t *testing.T) {
 	noteID := uuid.New()
 
 	mockDB.On("Exec", mock.Anything, mock.Anything, 20, noteID, userID).Return(int64(1), nil).Once()
-	mockDB.On("Exec", mock.Anything, mock.Anything, noteID, 20).Return(int64(1), nil).Maybe()
+	mockDB.On("Exec", mock.Anything,
+		mock.MatchedBy(func(query string) bool { return strings.Contains(query, "DELETE FROM note_versions") }),
+		noteID, defaultVersionRetention,
+	).Return(int64(1), nil).Once()
 
 	app := fiber.New()
 	app.Put("/notes/:id/retention", func(c *fiber.Ctx) error {

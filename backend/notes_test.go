@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -359,9 +360,21 @@ func (suite *NotesHandlerTestSuite) TestUpdateNoteSuccess() {
 		}
 	}).Return(nil)
 
+	// No version yet, so this save keeps the current state as one
+	lastVersionRow := &MockRow{}
+	lastVersionRow.On("Scan", mock.Anything).Return(nil)
+	mockTx.On("QueryRow", mock.Anything, mock.MatchedBy(func(q string) bool {
+		return strings.Contains(q, "MAX(created_at)")
+	}), noteID).Return(lastVersionRow)
+
 	mockHistoryResult := &MockResult{tag: "INSERT 1"}
 	mockTx.On("Exec", mock.Anything, mock.AnythingOfType("string"), mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return(mockHistoryResult, nil).Once()
+
+	// Then history is pruned to the retention policy
+	mockTx.On("Exec", mock.Anything, mock.MatchedBy(func(q string) bool {
+		return strings.Contains(q, "DELETE FROM note_versions")
+	}), noteID, 20).Return(&MockResult{tag: "DELETE 0"}, nil).Once()
 
 	// Mock successful update
 	mockResult := &MockResult{}
@@ -439,9 +452,21 @@ func (suite *NotesHandlerTestSuite) TestUpdateNoteNotFound() {
 		}
 	}).Return(nil)
 
+	// No version yet, so this save keeps the current state as one
+	lastVersionRow := &MockRow{}
+	lastVersionRow.On("Scan", mock.Anything).Return(nil)
+	mockTx.On("QueryRow", mock.Anything, mock.MatchedBy(func(q string) bool {
+		return strings.Contains(q, "MAX(created_at)")
+	}), noteID).Return(lastVersionRow)
+
 	mockHistoryResult := &MockResult{tag: "INSERT 1"}
 	mockTx.On("Exec", mock.Anything, mock.AnythingOfType("string"), mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return(mockHistoryResult, nil).Once()
+
+	// Then history is pruned to the retention policy
+	mockTx.On("Exec", mock.Anything, mock.MatchedBy(func(q string) bool {
+		return strings.Contains(q, "DELETE FROM note_versions")
+	}), noteID, 20).Return(&MockResult{tag: "DELETE 0"}, nil).Once()
 
 	// Mock no rows affected (note not found or not owned by user)
 	mockResult := &MockResult{}

@@ -58,7 +58,7 @@ import {
   Plus,
   ShieldCheck,
   Pin,
-  // History,
+  History,
 } from 'lucide-react'
 import {
   DropdownMenu,
@@ -76,6 +76,7 @@ import {
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { SaveTemplateDialog } from './save-template-dialog'
+import { VersionHistoryDialog } from './version-history-dialog'
 // Temporarily disable collaboration bar to isolate post-login crash
 import { EncryptionUnlockDialog } from './encryption-unlock-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -102,6 +103,7 @@ export function NoteEditor() {
     isCreatingNote,
     saveDraftNote,
     createNote,
+    noteReloadToken,
   } = useNotesStore()
   // A draft exists only in memory until its first autosave (#807).
   const isDraft = isDraftNoteId(selectedNote?.id)
@@ -114,6 +116,7 @@ export function NoteEditor() {
   const [isAddingTag, setIsAddingTag] = useState(false)
   const [newTagName, setNewTagName] = useState('')
   const [isSaveTemplateOpen, setIsSaveTemplateOpen] = useState(false)
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false)
   const [isUnlockDialogOpen, setIsUnlockDialogOpen] = useState(false)
   const [isDecrypting, setIsDecrypting] = useState(false)
   const [decryptError, setDecryptError] = useState('')
@@ -162,6 +165,19 @@ export function NoteEditor() {
     if (!pending) return
     pendingSaveRef.current = null
     void runSaveRef.current?.(pending, true)
+  }
+
+  /** Save pending edits now and wait until no save is in flight (5 s at most). */
+  const settleSaves = async () => {
+    const pending = pendingSaveRef.current
+    if (pending) {
+      pendingSaveRef.current = null
+      await runSaveRef.current?.(pending, true)
+    }
+    const deadline = Date.now() + 5_000
+    while (savesInFlightRef.current > 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
   }
 
   const handleDelete = () => {
@@ -344,7 +360,7 @@ export function NoteEditor() {
       // Don't automatically leave collaboration session
       // Only leave when explicitly sharing or closing
     }
-  }, [selectedNote?.id, isUnlocked])
+  }, [selectedNote?.id, isUnlocked, noteReloadToken])
 
   // Set default title with timestamp if title is empty and content exists
   useEffect(() => {
@@ -640,6 +656,17 @@ export function NoteEditor() {
                 <FileText className="h-4 w-4 mr-2" />
                 Save as Template
               </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={isDraft}
+                onClick={() => {
+                  // Let pending saves land first: the latest edit may be what
+                  // turns the previous text into a version
+                  void settleSaves().then(() => setIsHistoryOpen(true))
+                }}
+              >
+                <History className="h-4 w-4 mr-2" />
+                Version history
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={handleDelete} className="text-danger">
                 <Trash2 className="h-4 w-4 mr-2" />
@@ -725,6 +752,15 @@ export function NoteEditor() {
         content={displayContent}
         tags={noteTags}
       />
+
+      {selectedNote && !isDraft && (
+        <VersionHistoryDialog
+          noteId={selectedNote.id}
+          open={isHistoryOpen}
+          onOpenChange={setIsHistoryOpen}
+          current={{ title, content: displayContent }}
+        />
+      )}
 
       <EncryptionUnlockDialog
         open={isUnlockDialogOpen}

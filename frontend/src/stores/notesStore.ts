@@ -125,6 +125,11 @@ interface NotesState {
    * landing on (and being lost with) the wrong note.
    */
   isCreatingNote: boolean
+  /**
+   * Bumped when the selected note's content changes outside the editor (a
+   * version restore), so the editor decrypts it again. Its own saves don't.
+   */
+  noteReloadToken: number
 
   /**
    * Create new note with encryption support
@@ -376,6 +381,14 @@ interface NotesState {
    * - Does not include current state (only snapshots)
    */
   getNoteVersions: (noteId: string) => Promise<NoteVersion[]>
+
+  /** Version list plus the note's retention policy (10, 20 or 50). */
+  getNoteVersionHistory: (
+    noteId: string
+  ) => Promise<{ versions: NoteVersion[]; retentionPolicy: number }>
+
+  /** One version with its encrypted title and content. */
+  getNoteVersion: (noteId: string, versionNumber: number) => Promise<NoteVersion>
 
   /**
    * Restore note to previous version state
@@ -683,6 +696,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
   selectedFolder: null,
   isLoading: false,
   isCreatingNote: false,
+  noteReloadToken: 0,
 
   loadData: async () => {
     // Get user from localStorage to avoid circular dependency
@@ -1149,6 +1163,11 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     }
   },
 
+  getNoteVersionHistory: (noteId: string) => contentService.getNoteVersionHistory(noteId),
+
+  getNoteVersion: (noteId: string, versionNumber: number) =>
+    contentService.getNoteVersion(noteId, versionNumber),
+
   restoreNoteVersion: async (noteId: string, versionNumber: number) => {
     try {
       // The server answers { message }; reload the note to pick up the restored content.
@@ -1175,6 +1194,8 @@ export const useNotesStore = create<NotesState>((set, get) => ({
                 updatedAt: restored.updatedAt,
               }
             : state.selectedNote,
+        noteReloadToken:
+          state.selectedNote?.id === noteId ? state.noteReloadToken + 1 : state.noteReloadToken,
       }))
     } catch (error) {
       logger.error('Failed to restore note version:', error)
