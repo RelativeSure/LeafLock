@@ -416,7 +416,7 @@ export function SettingsPage() {
         value={activeTab}
         onValueChange={(value) => navigate({ to: '/settings', search: { tab: value } })}
       >
-        <TabsList className="grid w-full grid-cols-5 mb-6">
+        <TabsList className="mb-6 flex h-auto w-full flex-wrap md:grid md:grid-cols-5">
           <TabsTrigger value="profile">Profile</TabsTrigger>
           <TabsTrigger value="backup">Backup</TabsTrigger>
           <TabsTrigger value="security">Security</TabsTrigger>

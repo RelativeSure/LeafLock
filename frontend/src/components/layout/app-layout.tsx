@@ -50,26 +50,52 @@
 
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import { AppSidebar } from './app-sidebar'
-import { Outlet } from '@tanstack/react-router'
+import { useEffect } from 'react'
+import { Outlet, useRouterState } from '@tanstack/react-router'
+import { useNotesStore } from '@/stores/notesStore'
+import { useSwipeDrawer } from '@/hooks/use-swipe-drawer'
 import { Separator } from '@/components/ui/separator'
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable'
 import { useSidebarResize } from '@/hooks/use-sidebar-resize'
 
+function MainArea() {
+  return (
+    <SidebarInset className="min-w-0">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b bg-background px-2 md:px-4">
+        <SidebarTrigger className="size-11 md:size-7 md:-ml-1" />
+        <Separator orientation="vertical" className="mr-2 h-4" />
+      </header>
+      <div className="flex flex-1 flex-col min-h-0 overflow-hidden bg-background">
+        <Outlet />
+      </div>
+    </SidebarInset>
+  )
+}
+
 function AppLayoutContent() {
-  const { state, isMobile } = useSidebar()
+  const { state, isMobile, openMobile, setOpenMobile } = useSidebar()
   const { widthPercentage, setWidth } = useSidebarResize()
   const isCollapsed = state === 'collapsed'
+  const selectedNoteId = useNotesStore((s) => s.selectedNote?.id)
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
 
-  /**
-   * Responsive Behavior Control
-   *
-   * Purpose: Disables resize functionality on mobile devices or when
-   * sidebar is collapsed to prevent layout issues and improve touch UX.
-   *
-   * Mobile Experience: Uses overlay sidebar instead of resize
-   * Desktop Experience: Full resize capabilities with visual handles
-   */
-  const resizeDisabled = isMobile || isCollapsed
+  // On a phone the drawer covers the page: close it once a note or page opens
+  useEffect(() => {
+    setOpenMobile(false)
+  }, [selectedNoteId, pathname, setOpenMobile])
+
+  useSwipeDrawer(isMobile, openMobile, setOpenMobile)
+
+  // Phones: the sidebar is a slide-in drawer (Sheet), so the main area gets
+  // the full width. No resizable panels, which would reserve empty space.
+  if (isMobile) {
+    return (
+      <div className="flex h-dvh w-full overflow-hidden">
+        <AppSidebar />
+        <MainArea />
+      </div>
+    )
+  }
 
   return (
     <ResizablePanelGroup direction="horizontal" className="h-screen">
@@ -79,27 +105,15 @@ function AppLayoutContent() {
         maxSize={40} // Allow more space for notes
         onResize={setWidth}
         collapsible={false}
-        className={resizeDisabled ? 'pointer-events-none' : ''}
+        className={isCollapsed ? 'pointer-events-none' : ''}
       >
         <AppSidebar />
       </ResizablePanel>
 
-      {!resizeDisabled && (
-        <ResizableHandle withHandle className="hover:bg-accent transition-colors" />
-      )}
+      {!isCollapsed && <ResizableHandle withHandle className="hover:bg-accent transition-colors" />}
 
       <ResizablePanel defaultSize={100 - widthPercentage} minSize={30}>
-        <SidebarInset>
-          <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4 bg-background">
-            <div className="flex items-center gap-2">
-              <SidebarTrigger className="-ml-1" />
-              <Separator orientation="vertical" className="mr-2 h-4" />
-            </div>
-          </header>
-          <div className="flex flex-1 flex-col min-h-0 overflow-hidden bg-background">
-            <Outlet />
-          </div>
-        </SidebarInset>
+        <MainArea />
       </ResizablePanel>
     </ResizablePanelGroup>
   )

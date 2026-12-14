@@ -512,8 +512,16 @@
   position: relative;
 }
 
-/* Ensure proper z-index for sidebar */
-[data-sidebar='sidebar'] {
+/* Touch screens: sidebar rows big enough to tap (44px) */
+@media (pointer: coarse) {
+  [data-sidebar='menu-button'] {
+    min-height: 2.75rem;
+  }
+}
+
+/* Ensure proper z-index for the desktop sidebar. Not the mobile drawer: that
+   sits in a Sheet at z-50, above its own overlay. */
+[data-sidebar='sidebar']:not([data-mobile='true']) {
   z-index: 30;
 }
 

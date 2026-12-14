@@ -183,15 +183,17 @@ export function SettingsLayout({ children, title, description, onBack }: Setting
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col overflow-hidden">
         <header className="border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-          <div className="flex h-14 items-center px-4">
-            <h1 className="text-xl font-semibold">{title}</h1>
+          <div className="flex h-14 min-w-0 items-center px-4">
+            <h1 className="shrink-0 text-xl font-semibold">{title}</h1>
             {description && (
-              <span className="ml-2 text-sm text-muted-foreground">{description}</span>
+              <span className="ml-2 hidden truncate text-sm text-muted-foreground sm:inline">
+                {description}
+              </span>
             )}
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-6">
+        <main className="flex-1 overflow-y-auto p-4 md:p-6">
           <div className="mx-auto max-w-4xl">{children}</div>
         </main>
       </div>

@@ -63,7 +63,10 @@ vi.mock('@/components/ui/sidebar', () => ({
     </button>
   ),
   SidebarInput: (props: any) => <input data-testid="sidebar-input" {...props} />,
+  useSidebar: () => sidebarState,
 }))
+
+const sidebarState = { isMobile: false, setOpenMobile: vi.fn() }
 
 vi.mock('@/components/ui/dropdown-menu', () => ({
   DropdownMenu: ({ children }: any) => <div data-testid="dropdown-menu">{children}</div>,
@@ -863,6 +866,26 @@ describe('SidebarNoteList', () => {
       enterSelect()
       fireEvent.click(screen.getByText('bulk done'))
       expect(screen.queryByTestId('bulk-bar')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('On a phone', () => {
+    afterEach(() => {
+      sidebarState.isMobile = false
+    })
+
+    it('closes the drawer when a note is opened', () => {
+      sidebarState.isMobile = true
+      render(<SidebarNoteList />)
+      fireEvent.click(screen.getByText('Second Note'))
+      expect(selectNoteMock).toHaveBeenCalledWith('note-2')
+      expect(sidebarState.setOpenMobile).toHaveBeenCalledWith(false)
+    })
+
+    it('leaves the drawer open on desktop', () => {
+      render(<SidebarNoteList />)
+      fireEvent.click(screen.getByText('Second Note'))
+      expect(sidebarState.setOpenMobile).not.toHaveBeenCalled()
     })
   })
 })

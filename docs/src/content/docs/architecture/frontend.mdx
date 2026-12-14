@@ -77,7 +77,7 @@ CryptoService (services/cryptoService.ts)
 
 <CardGrid columns={2}>
   <Card title="Workspace Shell" icon="layout-grid">
-    `features/app/components/NotesWorkspace.tsx` arranges the note list, editor, and responsive mobile toggles. State derives from `stores/authStore.ts` and `stores/shareLinksStore.ts`.
+    `components/layout/app-layout.tsx` puts the sidebar (`app-sidebar.tsx`, note list in `sidebar-note-list.tsx`) beside the editor in resizable panels. Under 768px the sidebar becomes a slide-in drawer that opens with the menu button or a swipe from the left edge (`hooks/use-swipe-drawer.ts`) and closes when a note opens. Note state lives in `stores/notesStore.ts`.
   </Card>
   <Card title="Editors" icon="pencil">
     `components/RichTextEditor.tsx` wraps Lexical with Markdown + attachment support. `features/app/components/TemplateSelectorModal.tsx` lazy-loads templates to keep initial bundle small.
