@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"leaflock/database"
+	"leaflock/utils"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
@@ -96,6 +97,7 @@ func (h *ProfileHandler) GetProfile(c *fiber.Ctx) error {
 
 	profile, err := scanProfile(h.db.QueryRow(ctx, query, userID))
 	if err != nil {
+		utils.LogRequestError(c, "GetProfile: failed to fetch profile", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to fetch profile",
 		})
@@ -173,6 +175,7 @@ func (h *ProfileHandler) UpdateProfile(c *fiber.Ctx) error {
 
 	profile, err := scanProfile(h.db.QueryRow(ctx, query, userID, req.DisplayName, req.Bio, req.AvatarURL))
 	if err != nil {
+		utils.LogRequestError(c, "UpdateProfile: failed to update profile", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to update profile",
 		})
@@ -222,6 +225,7 @@ func (h *ProfileHandler) SetAvatarType(c *fiber.Ctx) error {
 
 	_, err := h.db.Exec(ctx, query, userID, req.Type)
 	if err != nil {
+		utils.LogRequestError(c, "SetAvatarType: failed to update avatar type", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to update avatar type",
 		})

@@ -326,7 +326,6 @@ func TestIsSupportedLogLevel(t *testing.T) {
 }
 
 func TestLoadConfigUsesDefaults(t *testing.T) {
-	// Zero-knowledge: SERVER_ENCRYPTION_KEY no longer used
 	t.Setenv("DATABASE_URL", "postgres://user:StrongPass321!@localhost:5432/leaflock?sslmode=require") // secretlint-disable-line
 	t.Setenv("LOG_LEVEL", "")
 	t.Setenv("LOGLEVEL", "")
@@ -391,7 +390,6 @@ func TestLoadConfigUsesDefaults(t *testing.T) {
 }
 
 func TestLoadConfigBuildsDatabaseURLFromEnv(t *testing.T) {
-	// Zero-knowledge: SERVER_ENCRYPTION_KEY no longer used
 	t.Setenv("DATABASE_URL", "")
 	t.Setenv("POSTGRESQL_HOST", "db.internal.local")
 	t.Setenv("POSTGRESQL_USER", "appuser")

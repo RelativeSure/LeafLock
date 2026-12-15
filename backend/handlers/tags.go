@@ -46,6 +46,7 @@ func (h *TagsHandler) GetTags(c *fiber.Ctx) error {
         ORDER BY name_encrypted ASC`,
 		userID)
 	if err != nil {
+		utils.LogRequestError(c, "GetTags: failed to fetch tags", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch tags"})
 	}
 	defer rows.Close()
@@ -102,6 +103,7 @@ func (h *TagsHandler) CreateTag(c *fiber.Ctx) error {
 
 	encryptedName, err := h.crypto.Encrypt([]byte(normalizedName))
 	if err != nil {
+		utils.LogRequestError(c, "CreateTag: failed to encrypt tag name", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to encrypt tag name"})
 	}
 
@@ -117,6 +119,7 @@ func (h *TagsHandler) CreateTag(c *fiber.Ctx) error {
 	        RETURNING id`,
 		userID, encryptedName, nameHash[:], req.Color).Scan(&tagID)
 	if err != nil {
+		utils.LogRequestError(c, "CreateTag: failed to create tag", err)
 		if strings.Contains(err.Error(), "idx_tags_name_hash_unique") || strings.Contains(err.Error(), "duplicate") {
 			return c.Status(409).JSON(fiber.Map{"error": "Tag with this name already exists"})
 		}
@@ -139,6 +142,7 @@ func (h *TagsHandler) DeleteTag(c *fiber.Ctx) error {
         WHERE id = $1 AND user_id = $2`,
 		tagID, userID)
 	if err != nil {
+		utils.LogRequestError(c, "DeleteTag: failed to delete tag", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete tag"})
 	}
 	if result.RowsAffected() == 0 {
@@ -190,6 +194,7 @@ func (h *TagsHandler) AssignTagToNote(c *fiber.Ctx) error {
         ON CONFLICT (note_id, tag_id) DO NOTHING`,
 		noteID, tagID)
 	if err != nil {
+		utils.LogRequestError(c, "AssignTagToNote: failed to assign tag", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to assign tag"})
 	}
 
@@ -221,6 +226,7 @@ func (h *TagsHandler) RemoveTagFromNote(c *fiber.Ctx) error {
           AND t.user_id = $3`,
 		noteID, tagID, userID)
 	if err != nil {
+		utils.LogRequestError(c, "RemoveTagFromNote: failed to remove tag", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to remove tag"})
 	}
 	if result.RowsAffected() == 0 {
@@ -248,6 +254,7 @@ func (h *TagsHandler) GetNotesByTag(c *fiber.Ctx) error {
         ORDER BY n.updated_at DESC`,
 		tagID, userID)
 	if err != nil {
+		utils.LogRequestError(c, "GetNotesByTag: failed to fetch notes", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch notes"})
 	}
 	defer rows.Close()

@@ -9,6 +9,7 @@ import (
 
 	"leaflock/crypto"
 	"leaflock/database"
+	"leaflock/utils"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
@@ -201,6 +202,7 @@ func (h *SearchHandler) SearchNotes(c *fiber.Ctx) error {
 	var total int
 	err := h.db.QueryRow(ctx, countQuery, args...).Scan(&total)
 	if err != nil {
+		utils.LogRequestError(c, "SearchNotes: failed to count notes", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to count notes",
 		})
@@ -214,6 +216,7 @@ func (h *SearchHandler) SearchNotes(c *fiber.Ctx) error {
 	// Execute query
 	rows, err := h.db.Query(ctx, query, args...)
 	if err != nil {
+		utils.LogRequestError(c, "SearchNotes: failed to search notes", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to search notes",
 		})

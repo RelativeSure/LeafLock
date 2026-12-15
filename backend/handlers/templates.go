@@ -12,6 +12,7 @@ import (
 
 	"leaflock/crypto"
 	"leaflock/database"
+	"leaflock/utils"
 )
 
 // Templates Handler
@@ -59,6 +60,7 @@ func (h *TemplatesHandler) GetTemplates(c *fiber.Ctx) error {
 		ORDER BY created_at DESC
 	`, userID)
 	if err != nil {
+		utils.LogRequestError(c, "GetTemplates: failed to fetch templates", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch templates"})
 	}
 	defer rows.Close()
@@ -147,6 +149,7 @@ func (h *TemplatesHandler) GetTemplate(c *fiber.Ctx) error {
 	// Decrypt template data
 	nameBytes, err := h.crypto.Decrypt(nameEncrypted)
 	if err != nil {
+		utils.LogRequestError(c, "GetTemplate: failed to decrypt template name", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to decrypt template name"})
 	}
 	name := string(nameBytes)
@@ -161,6 +164,7 @@ func (h *TemplatesHandler) GetTemplate(c *fiber.Ctx) error {
 
 	contentBytes, err := h.crypto.Decrypt(contentEncrypted)
 	if err != nil {
+		utils.LogRequestError(c, "GetTemplate: failed to decrypt template content", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to decrypt template content"})
 	}
 	content := string(contentBytes)
@@ -198,6 +202,7 @@ func (h *TemplatesHandler) CreateTemplate(c *fiber.Ctx) error {
 	// Encrypt template data
 	nameEncrypted, err := h.crypto.Encrypt([]byte(req.Name))
 	if err != nil {
+		utils.LogRequestError(c, "CreateTemplate: failed to encrypt template name", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to encrypt template name"})
 	}
 
@@ -205,12 +210,14 @@ func (h *TemplatesHandler) CreateTemplate(c *fiber.Ctx) error {
 	if req.Description != "" {
 		descriptionEncrypted, err = h.crypto.Encrypt([]byte(req.Description))
 		if err != nil {
+			utils.LogRequestError(c, "CreateTemplate: failed to encrypt template description", err)
 			return c.Status(500).JSON(fiber.Map{"error": "Failed to encrypt template description"})
 		}
 	}
 
 	contentEncrypted, err := h.crypto.Encrypt([]byte(req.Content))
 	if err != nil {
+		utils.LogRequestError(c, "CreateTemplate: failed to encrypt template content", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to encrypt template content"})
 	}
 
@@ -231,6 +238,7 @@ func (h *TemplatesHandler) CreateTemplate(c *fiber.Ctx) error {
 		RETURNING id, created_at, updated_at, usage_count
 	`, userID, nameEncrypted, descriptionEncrypted, contentEncrypted, req.Tags, icon, req.IsPublic).Scan(&templateID, &createdAt, &updatedAt, &usageCount)
 	if err != nil {
+		utils.LogRequestError(c, "CreateTemplate: failed to create template", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to create template"})
 	}
 
@@ -264,6 +272,7 @@ func (h *TemplatesHandler) UpdateTemplate(c *fiber.Ctx) error {
 	// Encrypt template data
 	nameEncrypted, err := h.crypto.Encrypt([]byte(req.Name))
 	if err != nil {
+		utils.LogRequestError(c, "UpdateTemplate: failed to encrypt template name", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to encrypt template name"})
 	}
 
@@ -271,12 +280,14 @@ func (h *TemplatesHandler) UpdateTemplate(c *fiber.Ctx) error {
 	if req.Description != "" {
 		descriptionEncrypted, err = h.crypto.Encrypt([]byte(req.Description))
 		if err != nil {
+			utils.LogRequestError(c, "UpdateTemplate: failed to encrypt template description", err)
 			return c.Status(500).JSON(fiber.Map{"error": "Failed to encrypt template description"})
 		}
 	}
 
 	contentEncrypted, err := h.crypto.Encrypt([]byte(req.Content))
 	if err != nil {
+		utils.LogRequestError(c, "UpdateTemplate: failed to encrypt template content", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to encrypt template content"})
 	}
 
@@ -293,6 +304,7 @@ func (h *TemplatesHandler) UpdateTemplate(c *fiber.Ctx) error {
 		WHERE id = $1 AND user_id = $2
 	`, templateID, userID, nameEncrypted, descriptionEncrypted, contentEncrypted, req.Tags, icon, req.IsPublic)
 	if err != nil {
+		utils.LogRequestError(c, "UpdateTemplate: failed to update template", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to update template"})
 	}
 
@@ -308,6 +320,7 @@ func (h *TemplatesHandler) UpdateTemplate(c *fiber.Ctx) error {
 		WHERE id = $1
 	`, templateID).Scan(&usageCount, &createdAt, &updatedAt)
 	if err != nil {
+		utils.LogRequestError(c, "UpdateTemplate: failed to load updated template", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to load updated template"})
 	}
 
@@ -336,6 +349,7 @@ func (h *TemplatesHandler) DeleteTemplate(c *fiber.Ctx) error {
 	ctx := context.Background()
 	result, err := h.db.Exec(ctx, `DELETE FROM templates WHERE id = $1 AND user_id = $2`, templateID, userID)
 	if err != nil {
+		utils.LogRequestError(c, "DeleteTemplate: failed to delete template", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete template"})
 	}
 
@@ -374,6 +388,7 @@ func (h *TemplatesHandler) UseTemplate(c *fiber.Ctx) error {
 	// Decrypt template content
 	contentBytes, err := h.crypto.Decrypt(contentEncrypted)
 	if err != nil {
+		utils.LogRequestError(c, "UseTemplate: failed to decrypt template content", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to decrypt template content"})
 	}
 	content := string(contentBytes)

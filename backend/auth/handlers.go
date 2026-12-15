@@ -383,6 +383,7 @@ func (h *Handler) GetMFAStatus(c *fiber.Ctx) error {
 
 	enabled, remainingCodes, err := h.service.mfa.GetMFAStatus(c.Context(), userID)
 	if err != nil {
+		utils.LogRequestError(c, "GetMFAStatus: failed to get MFA status", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(ErrorResponse{
 			Error: "Failed to get MFA status",
 			Code:  ErrCodeInternalError,
@@ -412,6 +413,7 @@ func (h *Handler) BeginMFASetup(c *fiber.Ctx) error {
 	query := `SELECT email_plaintext FROM users WHERE id = $1`
 	err := h.service.db.QueryRow(c.Context(), query, userID).Scan(&email)
 	if err != nil {
+		utils.LogRequestError(c, "BeginMFASetup: failed to get user info", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(ErrorResponse{
 			Error: "Failed to get user info",
 			Code:  ErrCodeInternalError,
@@ -421,6 +423,7 @@ func (h *Handler) BeginMFASetup(c *fiber.Ctx) error {
 	// Generate TOTP secret
 	key, err := h.service.mfa.GenerateTOTPSecret(email)
 	if err != nil {
+		utils.LogRequestError(c, "BeginMFASetup: failed to generate TOTP secret", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(ErrorResponse{
 			Error: "Failed to generate TOTP secret",
 			Code:  ErrCodeInternalError,

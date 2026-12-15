@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"leaflock/database"
+	"leaflock/utils"
 )
 
 // SettingsHandler handles user settings requests
@@ -113,6 +114,7 @@ func (h *SettingsHandler) GetSettings(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "User not found"})
 	}
 	if err != nil {
+		utils.LogRequestError(c, "GetSettings: failed to fetch settings", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch settings"})
 	}
 
@@ -275,6 +277,7 @@ func (h *SettingsHandler) UpdateSettings(c *fiber.Ctx) error {
 	_, err := h.db.Exec(ctx, query, args...)
 
 	if err != nil {
+		utils.LogRequestError(c, "UpdateSettings: failed to update settings", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update settings"})
 	}
 

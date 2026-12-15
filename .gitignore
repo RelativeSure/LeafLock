@@ -44,6 +44,8 @@ docs/node_modules/
 *.out
 coverage.out
 coverage.html
+*coverage*.out
+coverage_func.txt
 coverage/
 *.test
 *.cov

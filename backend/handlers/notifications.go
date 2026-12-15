@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"leaflock/database"
+	"leaflock/utils"
 	"leaflock/websocket"
 
 	"github.com/gofiber/fiber/v2"
@@ -94,6 +95,7 @@ func (h *NotificationsHandler) GetNotifications(c *fiber.Ctx) error {
 
 	rows, err := h.db.Query(ctx, query, args...)
 	if err != nil {
+		utils.LogRequestError(c, "GetNotifications: failed to fetch notifications", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to fetch notifications",
 		})
@@ -203,6 +205,7 @@ func (h *NotificationsHandler) CreateNotification(c *fiber.Ctx) error {
 		targetUserID, req.Type, req.Title, req.Message, req.ActionURL, req.Metadata).Scan(&notificationID)
 
 	if err != nil {
+		utils.LogRequestError(c, "CreateNotification: failed to create notification", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to create notification",
 		})
@@ -268,6 +271,7 @@ func (h *NotificationsHandler) MarkAsRead(c *fiber.Ctx) error {
 		notificationID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "MarkAsRead: failed to mark notification as read", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to mark notification as read",
 		})
@@ -304,6 +308,7 @@ func (h *NotificationsHandler) MarkAllAsRead(c *fiber.Ctx) error {
 		userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "MarkAllAsRead: failed to mark all notifications as read", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to mark all notifications as read",
 		})
@@ -337,6 +342,7 @@ func (h *NotificationsHandler) DeleteNotification(c *fiber.Ctx) error {
 		notificationID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "DeleteNotification: failed to delete notification", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to delete notification",
 		})
@@ -373,6 +379,7 @@ func (h *NotificationsHandler) GetUnreadCount(c *fiber.Ctx) error {
 	`, userID).Scan(&unreadCount)
 
 	if err != nil {
+		utils.LogRequestError(c, "GetUnreadCount: failed to get unread count", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to get unread count",
 		})

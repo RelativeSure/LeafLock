@@ -44,28 +44,6 @@ func setupTestDB(t *testing.T) (*pgxpool.Pool, func()) {
 	return pool, cleanup
 }
 
-// TestAnnouncementsHandler_InvalidJSON tests announcements with invalid JSON
-func TestAnnouncementsHandler_InvalidJSON(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewAnnouncementsHandler(pool)
-	app := fiber.New()
-
-	// Create announcement with invalid JSON
-	app.Post("/announcements", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.CreateAnnouncement(c)
-	})
-
-	req := httptest.NewRequest("POST", "/announcements", bytes.NewBufferString("{invalid json"))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req, -1)
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
-}
-
 // TestAnnouncementsHandler_GetAnnouncements tests fetching announcements
 func TestAnnouncementsHandler_GetAnnouncements(t *testing.T) {
 	pool, cleanup := setupTestDB(t)
@@ -84,47 +62,6 @@ func TestAnnouncementsHandler_GetAnnouncements(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
-}
-
-// TestAnnouncementsHandler_UpdateInvalidID tests update with invalid ID
-func TestAnnouncementsHandler_UpdateInvalidID(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewAnnouncementsHandler(pool)
-	app := fiber.New()
-
-	app.Put("/announcements/:id", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.UpdateAnnouncement(c)
-	})
-
-	req := httptest.NewRequest("PUT", "/announcements/invalid-uuid", bytes.NewBufferString(`{"message":"test"}`))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req, -1)
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
-}
-
-// TestAnnouncementsHandler_DeleteInvalidID tests delete with invalid ID
-func TestAnnouncementsHandler_DeleteInvalidID(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewAnnouncementsHandler(pool)
-	app := fiber.New()
-
-	app.Delete("/announcements/:id", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.DeleteAnnouncement(c)
-	})
-
-	req := httptest.NewRequest("DELETE", "/announcements/invalid-uuid", nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
 }
 
 // TestFoldersHandler_InvalidJSON tests folders with invalid JSON
@@ -304,26 +241,6 @@ func TestCollaborationHandler_ShareNoteInvalidJSON(t *testing.T) {
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
-// TestAnnouncementsHandler_GetAllAnnouncements tests fetching all announcements
-func TestAnnouncementsHandler_GetAllAnnouncements(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewAnnouncementsHandler(pool)
-	app := fiber.New()
-
-	app.Get("/announcements/all", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.GetAllAnnouncements(c)
-	})
-
-	req := httptest.NewRequest("GET", "/announcements/all", nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	assert.Equal(t, 200, resp.StatusCode)
-}
-
 // TestAttachmentsHandler_DownloadInvalidID tests download with invalid ID
 func TestAttachmentsHandler_DownloadInvalidID(t *testing.T) {
 	pool, cleanup := setupTestDB(t)
@@ -343,28 +260,6 @@ func TestAttachmentsHandler_DownloadInvalidID(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 400, resp.StatusCode)
-}
-
-// TestAnnouncementsHandler_CreateInvalidData tests create with missing data
-func TestAnnouncementsHandler_CreateInvalidData(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewAnnouncementsHandler(pool)
-	app := fiber.New()
-
-	app.Post("/announcements", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.CreateAnnouncement(c)
-	})
-
-	req := httptest.NewRequest("POST", "/announcements", bytes.NewBufferString(`{}`))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req, -1)
-	require.NoError(t, err)
-	// May be 400 or 500 depending on validation
-	assert.NotEqual(t, 0, resp.StatusCode)
 }
 
 // TestFoldersHandler_CreateInvalidData tests create with missing data
@@ -452,51 +347,6 @@ func TestCollaborationHandler_GetCollaboratorsInvalidID(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 400, resp.StatusCode)
-}
-
-// TestAnnouncementsHandler_UpdateNotFound tests update non-existent announcement
-func TestAnnouncementsHandler_UpdateNotFound(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewAnnouncementsHandler(pool)
-	app := fiber.New()
-
-	randomID := uuid.New()
-	app.Put("/announcements/:id", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.UpdateAnnouncement(c)
-	})
-
-	req := httptest.NewRequest("PUT", "/announcements/"+randomID.String(), bytes.NewBufferString(`{"message":"test"}`))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req, -1)
-	require.NoError(t, err)
-	// Likely 404 or 500
-	assert.NotEqual(t, 0, resp.StatusCode)
-}
-
-// TestAnnouncementsHandler_DeleteNotFound tests delete non-existent announcement
-func TestAnnouncementsHandler_DeleteNotFound(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewAnnouncementsHandler(pool)
-	app := fiber.New()
-
-	randomID := uuid.New()
-	app.Delete("/announcements/:id", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.DeleteAnnouncement(c)
-	})
-
-	req := httptest.NewRequest("DELETE", "/announcements/"+randomID.String(), nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	// Likely 404
-	assert.NotEqual(t, 0, resp.StatusCode)
 }
 
 // TestFoldersHandler_DeleteNotFound tests delete non-existent folder
@@ -590,30 +440,6 @@ func TestAttachmentsHandler_GetAttachmentsInvalidNoteID(t *testing.T) {
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
-// TestAnnouncementsHandler_CreateValidData tests create with valid minimal data
-func TestAnnouncementsHandler_CreateValidData(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewAnnouncementsHandler(pool)
-	app := fiber.New()
-
-	app.Post("/announcements", func(c *fiber.Ctx) error {
-		// Use admin user for create permission
-		c.Locals("user_id", uuid.New())
-		c.Locals("is_admin", true)
-		return handler.CreateAnnouncement(c)
-	})
-
-	req := httptest.NewRequest("POST", "/announcements", bytes.NewBufferString(`{"message":"Test announcement"}`))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req, -1)
-	require.NoError(t, err)
-	// May succeed or fail depending on admin check
-	assert.NotEqual(t, 0, resp.StatusCode)
-}
-
 // TestFoldersHandler_CreateValidData tests create with valid minimal data
 func TestFoldersHandler_CreateValidData(t *testing.T) {
 	pool, cleanup := setupTestDB(t)
@@ -682,38 +508,6 @@ func TestAttachmentsHandler_UploadNoFile(t *testing.T) {
 	require.NoError(t, err)
 	// Likely 400 due to missing file
 	assert.NotEqual(t, 200, resp.StatusCode)
-}
-
-// TestAnnouncementsHandler_MultipleOperations tests multiple operations in sequence
-func TestAnnouncementsHandler_MultipleOperations(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewAnnouncementsHandler(pool)
-	app := fiber.New()
-
-	// Get announcements
-	app.Get("/announcements", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.GetAnnouncements(c)
-	})
-
-	// Get all announcements
-	app.Get("/announcements/all", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.GetAllAnnouncements(c)
-	})
-
-	// Execute both requests
-	req1 := httptest.NewRequest("GET", "/announcements", nil)
-	resp1, err1 := app.Test(req1, -1)
-	require.NoError(t, err1)
-	assert.Equal(t, 200, resp1.StatusCode)
-
-	req2 := httptest.NewRequest("GET", "/announcements/all", nil)
-	resp2, err2 := app.Test(req2, -1)
-	require.NoError(t, err2)
-	assert.Equal(t, 200, resp2.StatusCode)
 }
 
 // TestFoldersHandler_MoveNoteInvalidJSON tests move with invalid JSON

@@ -67,6 +67,7 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 	var workspaceID uuid.UUID
 	err := h.db.QueryRow(ctx, `SELECT id FROM workspaces WHERE owner_id = $1 LIMIT 1`, userID).Scan(&workspaceID)
 	if err != nil {
+		utils.LogRequestError(c, "GetNotes: failed to get workspace", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to get workspace"})
 	}
 
@@ -80,6 +81,7 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 		workspaceID)
 
 	if err != nil {
+		utils.LogRequestError(c, "GetNotes: failed to fetch notes", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch notes"})
 	}
 	defer rows.Close()
@@ -313,6 +315,7 @@ func (h *NotesHandler) CreateNote(c *fiber.Ctx) error {
 	var workspaceID uuid.UUID
 	err := h.db.QueryRow(ctx, `SELECT id FROM workspaces WHERE owner_id = $1 LIMIT 1`, userID).Scan(&workspaceID)
 	if err != nil {
+		utils.LogRequestError(c, "CreateNote: failed to get workspace", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to get workspace"})
 	}
 
@@ -344,6 +347,7 @@ func (h *NotesHandler) CreateNote(c *fiber.Ctx) error {
 		workspaceID, titleEnc, contentEnc, contentHash, userID, req.IsPinned, req.PinnedOrder).Scan(&noteID, &createdAt, &updatedAt)
 
 	if err != nil {
+		utils.LogRequestError(c, "CreateNote: failed to create note", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to create note"})
 	}
 
@@ -501,6 +505,7 @@ func (h *NotesHandler) UpdateNote(c *fiber.Ctx) error {
 	// Start transaction for version history
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
+		utils.LogRequestError(c, "UpdateNote: database transaction failed", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Database transaction failed"})
 	}
 	defer func() {
@@ -536,6 +541,7 @@ func (h *NotesHandler) UpdateNote(c *fiber.Ctx) error {
 	// the last versionSnapshotInterval: autosave sends a save every few
 	// seconds, and one checkpoint per burst of editing keeps history useful.
 	if err := snapshotNoteVersion(ctx, tx, noteID, userID, currentVersion, currentTitle, currentContent, currentHash, false); err != nil {
+		utils.LogRequestError(c, "UpdateNote: failed to save version history", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to save version history"})
 	}
 
@@ -565,6 +571,7 @@ func (h *NotesHandler) UpdateNote(c *fiber.Ctx) error {
 	err = tx.QueryRow(ctx, updateQuery, queryArgs...).Scan(&updatedAt)
 
 	if err != nil {
+		utils.LogRequestError(c, "UpdateNote: failed to update note", err)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
 		}
@@ -574,6 +581,7 @@ func (h *NotesHandler) UpdateNote(c *fiber.Ctx) error {
 	// Commit transaction
 	err = tx.Commit(ctx)
 	if err != nil {
+		utils.LogRequestError(c, "UpdateNote: failed to commit version history", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to commit version history"})
 	}
 
@@ -628,6 +636,7 @@ func (h *NotesHandler) DeleteNote(c *fiber.Ctx) error {
 		noteID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "DeleteNote: failed to delete note", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete note"})
 	}
 
@@ -659,6 +668,7 @@ func (h *NotesHandler) GetTrash(c *fiber.Ctx) error {
 	var workspaceID uuid.UUID
 	err := h.db.QueryRow(ctx, `SELECT id FROM workspaces WHERE owner_id = $1 LIMIT 1`, userID).Scan(&workspaceID)
 	if err != nil {
+		utils.LogRequestError(c, "GetTrash: failed to get workspace", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to get workspace"})
 	}
 
@@ -671,6 +681,7 @@ func (h *NotesHandler) GetTrash(c *fiber.Ctx) error {
 		workspaceID)
 
 	if err != nil {
+		utils.LogRequestError(c, "GetTrash: failed to fetch trash", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch trash"})
 	}
 	defer rows.Close()
@@ -728,6 +739,7 @@ func (h *NotesHandler) RestoreNote(c *fiber.Ctx) error {
 		noteID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "RestoreNote: failed to restore note", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to restore note"})
 	}
 
@@ -770,6 +782,7 @@ func (h *NotesHandler) GetNoteVersions(c *fiber.Ctx) error {
 		noteID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "GetNoteVersions: failed to fetch version history", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch version history"})
 	}
 	defer rows.Close()
@@ -783,6 +796,7 @@ func (h *NotesHandler) GetNoteVersions(c *fiber.Ctx) error {
 
 		err := rows.Scan(&versionID, &versionNumber, &createdAt, &createdByEmail)
 		if err != nil {
+			utils.LogRequestError(c, "GetNoteVersions: failed to read version data", err)
 			return c.Status(500).JSON(fiber.Map{"error": "Failed to read version data"})
 		}
 
@@ -832,6 +846,7 @@ func (h *NotesHandler) RestoreNoteVersion(c *fiber.Ctx) error {
 	// Start transaction
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
+		utils.LogRequestError(c, "RestoreNoteVersion: database transaction failed", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Database transaction failed"})
 	}
 	defer func() {
@@ -868,6 +883,7 @@ func (h *NotesHandler) RestoreNoteVersion(c *fiber.Ctx) error {
 
 	// Always keep the state being replaced, so a restore can be undone
 	if err := snapshotNoteVersion(ctx, tx, noteID, userID, currentVersion, currentTitle, currentContent, currentContentHash, true); err != nil {
+		utils.LogRequestError(c, "RestoreNoteVersion: failed to save current version", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to save current version"})
 	}
 
@@ -880,6 +896,7 @@ func (h *NotesHandler) RestoreNoteVersion(c *fiber.Ctx) error {
 		titleEnc, contentEnc, contentHash, noteID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "RestoreNoteVersion: failed to restore version", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to restore version"})
 	}
 
@@ -890,6 +907,7 @@ func (h *NotesHandler) RestoreNoteVersion(c *fiber.Ctx) error {
 	// Commit transaction
 	err = tx.Commit(ctx)
 	if err != nil {
+		utils.LogRequestError(c, "RestoreNoteVersion: failed to commit version restore", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to commit version restore"})
 	}
 
@@ -941,6 +959,7 @@ func (h *NotesHandler) CompareNoteVersions(c *fiber.Ctx) error {
 		noteID, v1, v2, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "CompareNoteVersions: failed to fetch versions", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch versions"})
 	}
 	defer rows.Close()
@@ -954,6 +973,7 @@ func (h *NotesHandler) CompareNoteVersions(c *fiber.Ctx) error {
 
 		err := rows.Scan(&versionNumber, &titleEnc, &contentEnc, &createdAt, &createdByEmail)
 		if err != nil {
+			utils.LogRequestError(c, "CompareNoteVersions: failed to read version data", err)
 			return c.Status(500).JSON(fiber.Map{"error": "Failed to read version data"})
 		}
 
@@ -1012,6 +1032,7 @@ func (h *NotesHandler) DeleteNoteVersion(c *fiber.Ctx) error {
 		versionID, noteID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "DeleteNoteVersion: failed to delete version", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete version"})
 	}
 
@@ -1066,6 +1087,7 @@ func (h *NotesHandler) UpdateRetentionPolicy(c *fiber.Ctx) error {
 		req.RetentionPolicy, noteID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "UpdateRetentionPolicy: failed to update retention policy", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to update retention policy"})
 	}
 
@@ -1354,6 +1376,7 @@ func (h *NotesHandler) PermanentlyDeleteNote(c *fiber.Ctx) error {
 		noteID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "PermanentlyDeleteNote: failed to permanently delete note", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to permanently delete note"})
 	}
 
@@ -1413,6 +1436,7 @@ func (h *NotesHandler) TogglePin(c *fiber.Ctx) error {
 		req.IsPinned, pinnedOrder, noteID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "TogglePin: failed to update pin status", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to update pin status"})
 	}
 
@@ -1480,6 +1504,7 @@ func (h *NotesHandler) ToggleLock(c *fiber.Ctx) error {
 		req.IsLocked, lockedBy, lockedAt, noteID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "ToggleLock: failed to update lock status", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to update lock status"})
 	}
 

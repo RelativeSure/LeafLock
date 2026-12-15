@@ -5,9 +5,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/redis/go-redis/v9"
 
-	"leaflock/auth"
 	appconfig "leaflock/config"
 	appcrypto "leaflock/crypto"
 	appdb "leaflock/database"
@@ -28,8 +26,6 @@ func (m *MockEmailServiceCompat) SendPasswordResetEmail(toEmail string, resetTok
 type Config = appconfig.Config
 
 type CryptoService = appcrypto.CryptoService
-
-var regEnabled = &appconfig.RegEnabled
 
 func NewCryptoService(key []byte) *appcrypto.CryptoService {
 	return appcrypto.NewCryptoService(key)
@@ -66,12 +62,6 @@ func VerifyPassword(password, encodedHash string) bool {
 	return appcrypto.VerifyPassword(password, encodedHash)
 }
 
-func seedDefaultAdminUser(db appdb.Database, crypto *appcrypto.CryptoService, cfg *appconfig.Config) error {
-	// Admin service removed - admin users must be created manually or via registration
-	// See CLAUDE.md for instructions on creating admin users
-	return nil
-}
-
 func LoadConfig() *appconfig.Config {
 	// Server-side encryption keys are derived from AUTH_SECRET
 	return appconfig.LoadConfig()
@@ -87,43 +77,6 @@ func isValidHexColor(color string) bool {
 
 func runCleanupTasks(ctx context.Context, db appdb.Database) {
 	services.RunCleanupTasks(ctx, db)
-}
-
-// AuthHandler wraps auth.Handler for the package-level tests.
-type AuthHandler struct {
-	db     appdb.Database
-	redis  *redis.Client
-	crypto *appcrypto.CryptoService
-	config *appconfig.Config
-}
-
-func (h *AuthHandler) handler() *auth.Handler {
-	// Type assert database.Database to *pgxpool.Pool for auth.NewService
-	db, ok := h.db.(*pgxpool.Pool)
-	if !ok {
-		panic("AuthHandler requires *pgxpool.Pool, not database.Database interface")
-	}
-	authService := auth.NewService(db, h.redis, h.config.AuthSecret)
-	return auth.NewHandler(authService, &MockEmailServiceCompat{}, auth.LoadConfig())
-}
-
-func (h *AuthHandler) Register(c *fiber.Ctx) error {
-	// Check if registration is enabled (for backward compatibility with tests)
-	if regEnabled.Load() != 1 {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Registration is currently disabled"})
-	}
-	return h.handler().Register(c)
-}
-
-func (h *AuthHandler) Login(c *fiber.Ctx) error {
-	return h.handler().Login(c)
-}
-
-func (h *AuthHandler) AdminRecovery(c *fiber.Ctx) error {
-	// AdminRecovery removed - no longer supported
-	return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-		"error": "Admin recovery endpoint no longer available",
-	})
 }
 
 // NotesHandler compatibility wrapper.
