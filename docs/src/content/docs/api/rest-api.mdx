@@ -155,29 +155,9 @@ The sidebar's Select mode sends one request per action, whatever the number of n
 
 Handlers: `handlers/notes_bulk.go` (folder, tags) and `handlers/notes.go` (delete, restore). `GET /notes` includes each note's `folder_id` and decrypted tag names (`tags`).
 
-## Attachments
+## Search, import and export
 
-Attachments are stored encrypted in PostgreSQL (`attachments.content_encrypted`). Uploads stream via multipart/form-data.
-
-<Code
-  code={`POST /api/v1/notes/:noteId/attachments
-Authorization: Bearer <session_token>
-Content-Type: multipart/form-data
-
-file=@contract.pdf
-name=Encrypted title`}
-  language="http"
-/>
-
-Handler: `handlers/attachments.go:UploadAttachment` enforces size limits and updates `users.storage_used`.
-
-## Import, Export & Search
-
-- `POST /notes/import` and `POST /notes/bulk-import` accept encrypted JSON exports produced by the frontend.
-- `POST /notes/:id/export` returns decrypted data for the caller.
-- `POST /search` queries the encrypted keyword index (see `/architecture/database-schema`).
-
-All above implemented in `handlers/import_export.go` and `handlers/search.go`. Rate limiting tier: `ImportExportLimiter` or `SearchLimiter`.
+These run in the browser. The server can't read note content, so it has no search, import, export or attachment endpoints; they were removed in #861. Search filters the decrypted notes in the sidebar, and export is `lib/export-utils.ts`. Account-level export (`GET /account/export`) returns ciphertext.
 
 ## Health & Diagnostics
 
@@ -227,12 +207,9 @@ Implementation references:
     `backend/auth/handlers.go`, `backend/auth/session_middleware.go`, `backend/auth/middleware.go`
   </Card>
   <Card title="Notes" icon="document">
-    `backend/handlers/notes.go`, `handlers/templates.go`, `handlers/attachments.go`
+    `backend/handlers/notes.go`, `handlers/templates.go`
   </Card>
   <Card title="Collaboration" icon="users">
     `handlers/collaboration.go`, `websocket/hub.go`
-  </Card>
-  <Card title="Search & Export" icon="search">
-    `handlers/search.go`, `handlers/import_export.go`
   </Card>
 </CardGrid>

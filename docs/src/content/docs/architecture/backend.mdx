@@ -82,7 +82,7 @@ setupRoutes(app, ...)`}
 
 - **Tier 1** (`AuthLimiter`, `RegisterLimiter`, `MFAVerifyLimiter`): brute-force protection, 10 or fewer attempts per five minutes.
 - **Tier 2** (`ShareLinkPublicLimiter`, `ShareLinkCreateLimiter`): throttles token enumeration and creation abuse.
-- **Tier 3** (`SearchLimiter`, `ImportExportLimiter`, `AttachmentUploadLimiter`): resource-heavy endpoints.
+- **Tier 3** (`ImportExportLimiter`): account deletion and account export.
 - **Tier 4** (`StandardCRUDLimiter`, `CollaborationLimiter`): note CRUD and collaborator management.
 - **Tier 5** (`LightweightLimiter`): profile reads and MFA status checks.
 

@@ -130,7 +130,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	emailService := services.NewEmailService(config)
 	notificationService := services.NewNotificationService(db, emailService)
 
-	// Server-managed encryption (share links, attachments, templates) is keyed
+	// Server-managed encryption (share links, templates) is keyed
 	// from AUTH_SECRET. User notes remain E2E encrypted with password-derived keys.
 	handlerKey := sha256.Sum256(append([]byte(config.AuthSecret), []byte("-handler-encryption")...))
 	handlerCrypto := appcrypto.NewCryptoService(handlerKey[:])
@@ -148,9 +148,6 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	templatesHandler := handlers.NewTemplatesHandler(db, handlerCrypto)
 	settingsHandler := handlers.NewSettingsHandler(db)
 	collabHandler := handlers.NewCollaborationHandler(db, handlerCrypto, notificationService)
-	attachmentsHandler := handlers.NewAttachmentsHandler(db, handlerCrypto)
-	searchHandler := handlers.NewSearchHandler(db, handlerCrypto)
-	importExportHandler := handlers.NewImportExportHandler(db, handlerCrypto)
 	shareLinksHandler := handlers.NewShareLinksHandler(db, handlerCrypto, rdb)
 	announcementsHandler := handlers.NewAnnouncementsHandler(db)
 
@@ -272,19 +269,6 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 
 	// Public share link route (no authentication required) - Tier 2: Aggressive limiting
 	api.Get("/share/:token", rateLimits.ShareLinkPublicLimiter, middleware.ShareLinkMiddleware(db, handlerCrypto, rdb), shareLinksHandler.GetSharedNote)
-
-	// Attachments routes - Tier 3: Heavy operations
-	protected.Post("/notes/:noteId/attachments", rateLimits.AttachmentUploadLimiter, attachmentsHandler.UploadAttachment)
-	protected.Get("/notes/:noteId/attachments", rateLimits.StandardCRUDLimiter, attachmentsHandler.GetAttachments)
-	protected.Get("/notes/:noteId/attachments/:attachmentId", rateLimits.StandardCRUDLimiter, attachmentsHandler.DownloadAttachment)
-	protected.Delete("/notes/:noteId/attachments/:attachmentId", rateLimits.StandardCRUDLimiter, attachmentsHandler.DeleteAttachment)
-
-	// Search and Import/Export routes - Tier 3: Heavy operations
-	protected.Post("/search", rateLimits.SearchLimiter, searchHandler.SearchNotes)
-	protected.Get("/storage", rateLimits.LightweightLimiter, importExportHandler.GetStorageInfo)
-	protected.Post("/notes/import", rateLimits.ImportExportLimiter, importExportHandler.ImportNote)
-	protected.Post("/notes/:id/export", rateLimits.ImportExportLimiter, importExportHandler.ExportNote)
-	protected.Post("/notes/bulk-import", rateLimits.BulkImportLimiter, importExportHandler.BulkImport)
 
 	// Settings routes - Tier 5: Lightweight
 	protected.Get("/settings", rateLimits.LightweightLimiter, settingsHandler.GetSettings)

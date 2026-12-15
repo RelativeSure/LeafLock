@@ -19,7 +19,7 @@ import { Card, CardGrid, Code, Tabs, TabItem } from '@astrojs/starlight/componen
     `ShareLinkPublicLimiter`, `ShareLinkCreateLimiter` — guards anonymous share-link traffic and token creation.
   </Card>
   <Card title="Tier 3 – Heavy Ops" icon="database">
-    `SearchLimiter`, `ImportExportLimiter`, `BulkImportLimiter`, `AttachmentUploadLimiter` — expensive operations touching PostgreSQL or large payloads.
+    `ImportExportLimiter`: account deletion and account export (`DELETE /account`, `GET /account/export`).
   </Card>
   <Card title="Tier 4 – CRUD & Collaboration" icon="pencil">
     `StandardCRUDLimiter`, `CollaborationLimiter` — day-to-day note operations and collaborator management.
@@ -51,11 +51,8 @@ Adjust numbers in `middleware/rate_limit.go` if your deployment demands differen
   <TabItem label="Notes & Metadata">
     `GET/POST/PUT/DELETE /notes*`, `tags`, `folders`, `templates` use Tier 4.
 </TabItem>
-  <TabItem label="Attachments">
-    Upload/download routes (`/notes/:id/attachments`) use the Tier 3 `AttachmentUploadLimiter`.
-</TabItem>
-  <TabItem label="Search & Exports">
-    `/search`, `/notes/import`, `/notes/:id/export`, `/notes/bulk-import` map to Tier 3 limiters.
+  <TabItem label="Account">
+    `DELETE /account` and `GET /account/export` use the Tier 3 `ImportExportLimiter`.
 </TabItem>
   <TabItem label="Share Links">
     `POST /notes/:id/share-links` → Tier 2 (create), `GET /share/:token` → Tier 2 (public).

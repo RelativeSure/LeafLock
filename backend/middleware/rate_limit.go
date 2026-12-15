@@ -19,19 +19,16 @@ import (
 // Provides granular control over request throttling based on operation sensitivity and resource usage
 // Thread-safe configuration for high-concurrency environments
 type RateLimitConfig struct {
-	AuthLimiter             fiber.Handler
-	RegisterLimiter         fiber.Handler
-	MFAVerifyLimiter        fiber.Handler
-	AdminRecoveryLimiter    fiber.Handler
-	ShareLinkPublicLimiter  fiber.Handler
-	ShareLinkCreateLimiter  fiber.Handler
-	SearchLimiter           fiber.Handler
-	ImportExportLimiter     fiber.Handler
-	BulkImportLimiter       fiber.Handler
-	AttachmentUploadLimiter fiber.Handler
-	StandardCRUDLimiter     fiber.Handler
-	CollaborationLimiter    fiber.Handler
-	LightweightLimiter      fiber.Handler
+	AuthLimiter            fiber.Handler
+	RegisterLimiter        fiber.Handler
+	MFAVerifyLimiter       fiber.Handler
+	AdminRecoveryLimiter   fiber.Handler
+	ShareLinkPublicLimiter fiber.Handler
+	ShareLinkCreateLimiter fiber.Handler
+	ImportExportLimiter    fiber.Handler
+	StandardCRUDLimiter    fiber.Handler
+	CollaborationLimiter   fiber.Handler
+	LightweightLimiter     fiber.Handler
 	// AuthFailureLimiter runs before session validation on protected routes
 	// and counts only failed requests, so junk tokens are throttled per IP
 	// without counting normal traffic.
@@ -136,18 +133,6 @@ func NewRateLimitConfig(rdb *redis.Client, mode string) *RateLimitConfig {
 	})
 
 	// Tier 3: Heavy Operations (Resource intensive)
-	searchLimiter := limiter.New(limiter.Config{
-		Max:          limit(30),
-		Expiration:   time.Minute,
-		KeyGenerator: tierKey("search"),
-		Storage:      storage,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"error": "Too many search requests. Please try again later.",
-			})
-		},
-	})
-
 	importExportLimiter := limiter.New(limiter.Config{
 		Max:          limit(10),
 		Expiration:   5 * time.Minute,
@@ -156,30 +141,6 @@ func NewRateLimitConfig(rdb *redis.Client, mode string) *RateLimitConfig {
 		LimitReached: func(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 				"error": "Too many import/export requests. Please try again later.",
-			})
-		},
-	})
-
-	bulkImportLimiter := limiter.New(limiter.Config{
-		Max:          limit(5),
-		Expiration:   15 * time.Minute,
-		KeyGenerator: tierKey("bulkImport"),
-		Storage:      storage,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"error": "Too many bulk import requests. Please try again later.",
-			})
-		},
-	})
-
-	attachmentUploadLimiter := limiter.New(limiter.Config{
-		Max:          limit(20),
-		Expiration:   5 * time.Minute,
-		KeyGenerator: tierKey("attachmentUpload"),
-		Storage:      storage,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"error": "Too many attachment upload requests. Please try again later.",
 			})
 		},
 	})
@@ -238,19 +199,16 @@ func NewRateLimitConfig(rdb *redis.Client, mode string) *RateLimitConfig {
 	})
 
 	return &RateLimitConfig{
-		AuthFailureLimiter:      authFailureLimiter,
-		AuthLimiter:             authLimiter,
-		RegisterLimiter:         registerLimiter,
-		MFAVerifyLimiter:        mfaVerifyLimiter,
-		AdminRecoveryLimiter:    adminRecoveryLimiter,
-		ShareLinkPublicLimiter:  shareLinkPublicLimiter,
-		ShareLinkCreateLimiter:  shareLinkCreateLimiter,
-		SearchLimiter:           searchLimiter,
-		ImportExportLimiter:     importExportLimiter,
-		BulkImportLimiter:       bulkImportLimiter,
-		AttachmentUploadLimiter: attachmentUploadLimiter,
-		StandardCRUDLimiter:     standardCRUDLimiter,
-		CollaborationLimiter:    collaborationLimiter,
-		LightweightLimiter:      lightweightLimiter,
+		AuthFailureLimiter:     authFailureLimiter,
+		AuthLimiter:            authLimiter,
+		RegisterLimiter:        registerLimiter,
+		MFAVerifyLimiter:       mfaVerifyLimiter,
+		AdminRecoveryLimiter:   adminRecoveryLimiter,
+		ShareLinkPublicLimiter: shareLinkPublicLimiter,
+		ShareLinkCreateLimiter: shareLinkCreateLimiter,
+		ImportExportLimiter:    importExportLimiter,
+		StandardCRUDLimiter:    standardCRUDLimiter,
+		CollaborationLimiter:   collaborationLimiter,
+		LightweightLimiter:     lightweightLimiter,
 	}
 }

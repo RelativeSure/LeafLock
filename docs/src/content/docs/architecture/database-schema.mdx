@@ -29,9 +29,6 @@ Run `psql -d leaflock -f schema.sql` with the exported `DatabaseSchema` string t
   <Card title="notes & note_versions" icon="document">
     Notes keep encrypted title/content + integrity hash. Version table tracks every edit for rollback.
   </Card>
-  <Card title="search_index" icon="search">
-    Stores HMAC keyword hashes so the backend performs blind search without seeing plaintext.
-  </Card>
   <Card title="share_links" icon="link">
     Share links: a SHA-256 of each token (never the token), permission, optional Argon2id password, usage counter and expiry.
   </Card>
@@ -62,14 +59,13 @@ CREATE INDEX idx_users_email_search_hash
 />
 
 - Deterministic `email_search_hash` enables login lookup without exposing email.
-- `storage_used` is updated by attachments service to enforce workspace quotas.
+- `storage_used` and `storage_limit` are left over from server-side attachments (removed in #861); nothing updates them.
 - Partial indexes (`idx_users_count_fast`, `idx_users_admin_flag`) keep health checks and admin dashboards fast.
 
 ## Encrypted Relationships
 
 - `notes.folder_id`, `notes.template_id`, and `notes.parent_id` are nullable but preserve referential integrity with `ON DELETE SET NULL`.
 - `collaborations` stores note keys encrypted with collaborator public keys; this table is the source of truth for WebSocket authorization.
-- `attachments` keeps encrypted binary data in Postgres for simplified backup/restore; checksums ensure tamper detection.
 
 <Code
   code={`CREATE TABLE collaborations (
@@ -95,7 +91,6 @@ Do not remove triggers—background jobs and the readiness probe assume `updated
 ## Operational Queries
 
 - Monitor MFA adoption: `SELECT COUNT(*) FILTER (WHERE mfa_enabled) * 100.0 / COUNT(*) FROM users WHERE deleted_at IS NULL;`
-- Inspect note search footprint: `SELECT COUNT(*) FROM search_index WHERE created_at > NOW() - INTERVAL '1 day';`
 - Trim expired share links: handled automatically, but manual cleanup uses `UPDATE share_links SET is_active = false WHERE expires_at < NOW();`
 
 <Aside type="note">

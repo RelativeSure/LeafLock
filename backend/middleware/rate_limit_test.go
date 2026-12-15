@@ -21,7 +21,7 @@ func TestNewRateLimitConfig(t *testing.T) {
 	require.NotNil(t, cfg)
 	require.NotNil(t, cfg.AuthLimiter)
 	require.NotNil(t, cfg.RegisterLimiter)
-	require.NotNil(t, cfg.AttachmentUploadLimiter)
+	require.NotNil(t, cfg.ImportExportLimiter)
 
 	app := fiber.New()
 	app.Use(cfg.AuthLimiter)
