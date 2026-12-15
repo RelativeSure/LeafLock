@@ -1,3 +1,6 @@
+/* Contrast (#815): muted text 4.5:1 on muted surfaces; --input (control borders,
+   switch track) 3:1; --ring 3:1 even at the 50% opacity components draw it with.
+   --border stays soft: it only draws decorative dividers. */
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @plugin '@tailwindcss/typography';
@@ -16,14 +19,14 @@
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  --muted-foreground: oklch(0.54 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.577 0.245 27.325);
   --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --input: oklch(0.64 0 0);
+  --ring: oklch(0.26 0 0);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
@@ -37,7 +40,7 @@
   --sidebar-accent: oklch(0.97 0 0);
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar-ring: oklch(0.26 0 0);
 }
 
 .dark {
@@ -58,8 +61,8 @@
   --destructive: oklch(0.704 0.191 22.216);
   --destructive-foreground: oklch(0.637 0.237 25.331);
   --border: oklch(0.269 0 0);
-  --input: oklch(0.269 0 0);
-  --ring: oklch(0.439 0 0);
+  --input: oklch(0.55 0 0);
+  --ring: oklch(0.79 0 0);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
@@ -72,7 +75,7 @@
   --sidebar-accent: oklch(0.269 0 0);
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(0.269 0 0);
-  --sidebar-ring: oklch(0.439 0 0);
+  --sidebar-ring: oklch(0.79 0 0);
 }
 
 @theme inline {
@@ -135,6 +138,42 @@
 @media (pointer: coarse) {
   [data-sidebar='menu-button'] {
     min-height: 2.75rem;
+  }
+
+  /* Touch targets at least 44px (#815); desktop keeps shadcn's compact sizes */
+  /* Not tabs: a min-width would replace their min-width: auto and stop them wrapping */
+  [data-slot='button'],
+  button[data-slot$='-trigger']:not([role='tab']) {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+
+  [role='tab'],
+  [role='combobox'],
+  [data-sidebar='group-label'],
+  [data-slot='input'],
+  [role='menuitem'],
+  [role='menuitemradio'],
+  [role='menuitemcheckbox'] {
+    min-height: 2.75rem;
+  }
+
+  /* Small controls keep their look; an invisible margin takes the tap */
+  [role='checkbox'],
+  [role='switch'] {
+    position: relative;
+  }
+
+  [role='checkbox']::after,
+  [role='switch']::after {
+    content: '';
+    position: absolute;
+    inset: -0.875rem;
+  }
+
+  /* The sidebar's small + buttons: shadcn widens their tap area to 36px; make it 44px */
+  [data-sidebar='group-action']::after {
+    inset: -0.75rem;
   }
 
   /* Keep counts centred on the taller rows */

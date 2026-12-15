@@ -91,6 +91,8 @@ Health: `GET /api/v1/health/live` (process up) and `/api/v1/health/ready` (templ
 - Settings is one page (`components/settings/settings-page-new.tsx`) inside the normal layout, with the tab in `?tab=`. `/account` only redirects there. The sidebar filters the notes list by `selectedFolder` or `selectedTag` (tag names, as in `note.tags`), never both; All Notes clears both. Move one note with `moveNoteToFolder()` (`stores/moveToFolder.ts`), many with the bulk bar.
 - Keyboard shortcuts, all of them: Cmd/Ctrl+B toggles the sidebar, except in the editor or a text field, where it means bold (`ui/sidebar.tsx`). Cmd/Ctrl+S is swallowed in a note because autosave covers it. Escape leaves note selection mode. `[[` starts a note link. The editor also has TipTap's default formatting keys. Don't take over browser shortcuts such as Cmd/Ctrl+P or Cmd/Ctrl+D.
 - Theme: one token system, shadcn's `:root` / `.dark` variables mapped in `@theme inline` (`src/index.css`); no `tailwind.config.ts`. Animations come from `tw-animate-css`. Use Tailwind 4 syntax for CSS variables: `w-(--sidebar-width)`, not `w-[--sidebar-width]`, which Tailwind 4 silently drops. Copy new shadcn components from the Tailwind 4 docs.
+- Accessibility (#815): `tests/e2e/a11y.spec.ts` runs axe (WCAG 2.1 A/AA) on the main screens in both themes and must stay clean. Icon-only buttons need an `aria-label` that contains any visible text; toggles report `aria-pressed`. Colour choices use `ColorPicker` (`components/color-picker.tsx`). Theme tokens are tuned for contrast (comment at the top of `index.css`): keep muted text at 4.5:1, `--input` and `--ring` at 3:1. Touch targets of 44px come from the `pointer: coarse` rules in `index.css` (checked in `mobile.spec.ts`). Links in notes go through `LinkDialog`, which allows only http(s), mailto and tel.
+- Lock notes (sidebar footer) calls `lockNow()` (`stores/unlockStore.ts`), which runs `onBeforeLock()` hooks (the editor's pending save) before clearing the key. Anything holding unsaved encrypted work registers one.
 - Note links (`[[Title]]`) live only in the encrypted note HTML as `<a data-note-link="<id>">`. Backlinks and the graph are computed in the browser from `noteIndexStore` (decrypted, in memory, emptied on lock). Never send links or titles to the server; the old `/notes/:id/links` API stores link text in plaintext and is unused.
 - Check `backend/routes.go` and the handler's request/response structs before calling an endpoint. Several list endpoints wrap results (`{notes}`, `{versions}`, `{collaborators}`).
 
@@ -132,4 +134,4 @@ Run checks for what you touched, and report real output:
 
 ## Known gaps
 
-Open issues worth knowing before you build on these areas: #810 (no MFA setup UI), #814-#816 (UI, accessibility and cleanup), #823-#826 (test coverage gaps).
+Open issues worth knowing before you build on these areas: #810 (no MFA setup UI), #823-#826 (test coverage gaps).

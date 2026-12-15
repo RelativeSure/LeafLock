@@ -88,3 +88,42 @@ test('dialogs and settings fit the screen', async ({ page }) => {
     }
   }
 })
+
+// #815: every control on a touch screen is at least 44px; small checkboxes,
+// switches and the sidebar's + buttons count their invisible tap area
+const smallTargets = (page: Page) =>
+  page.evaluate(() => {
+    const out: string[] = []
+    const controls = document.querySelectorAll<HTMLElement>(
+      'button, a[href], input, [role="tab"], [role="checkbox"], [role="switch"], [role="combobox"]'
+    )
+    controls.forEach((el) => {
+      const r = el.getBoundingClientRect()
+      if (!r.width || !r.height) return
+      const after = getComputedStyle(el, '::after')
+      const grow =
+        after.content !== 'none' && after.position === 'absolute'
+          ? -2 * parseFloat(after.top || '0')
+          : 0
+      if (r.width + grow < 43.5 || r.height + grow < 43.5) {
+        const name = el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 30)
+        out.push(`${Math.round(r.width + grow)}x${Math.round(r.height + grow)} ${name}`)
+      }
+    })
+    return out
+  })
+
+test('touch targets are at least 44px', async ({ page }) => {
+  await openUnlocked(page)
+  await page.getByRole('button', { name: 'Toggle Sidebar' }).click()
+  await expect(drawer(page)).toBeVisible()
+  expect(await smallTargets(page)).toEqual([])
+
+  await drawer(page).getByRole('button', { name: 'New Note' }).click()
+  await writeNote(page, unique('Targets'), 'tap')
+  expect(await smallTargets(page)).toEqual([])
+
+  await page.goto('/settings?tab=preferences')
+  await expect(page.getByRole('tab', { selected: true })).toBeVisible()
+  expect(await smallTargets(page)).toEqual([])
+})

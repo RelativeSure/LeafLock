@@ -77,6 +77,7 @@ export function SaveTemplateDialog({ open, onOpenChange, content, tags }: SaveTe
                       size="sm"
                       className="h-5 w-5 p-0 ml-1 hover:text-destructive"
                       onClick={() => handleRemoveTag(tag)}
+                      aria-label={`Remove tag ${tag}`}
                     >
                       <X className="h-3 w-3" />
                     </Button>

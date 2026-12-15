@@ -5,6 +5,7 @@ import { useNotesStore } from '../../stores/notesStore'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ColorPicker } from '@/components/color-picker'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
@@ -112,21 +113,6 @@ export function FoldersTagsPage() {
     }
   }
 
-  const colorOptions = [
-    '#3b82f6',
-    '#8b5cf6',
-    '#10b981',
-    '#f59e0b',
-    '#ef4444',
-    '#6366f1',
-    '#ec4899',
-    '#06b6d4',
-    '#84cc16',
-    '#f97316',
-    '#8b5cf6',
-    '#64748b',
-  ]
-
   return (
     <div className="container mx-auto p-6 max-w-6xl">
       <div className="mb-8">
@@ -171,23 +157,12 @@ export function FoldersTagsPage() {
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label>Color</Label>
-                      <div className="flex gap-2 flex-wrap">
-                        {colorOptions.map((color, index) => (
-                          <Button
-                            key={`${color}-${index}`}
-                            variant="ghost"
-                            size="sm"
-                            className={`w-8 h-8 rounded-full p-0 border-2 transition-all ${
-                              newFolderColor === color
-                                ? 'border-foreground scale-110'
-                                : 'border-transparent hover:scale-105'
-                            }`}
-                            style={{ backgroundColor: color }}
-                            onClick={() => setNewFolderColor(color)}
-                          />
-                        ))}
-                      </div>
+                      <Label>Colour</Label>
+                      <ColorPicker
+                        label="Folder colour"
+                        value={newFolderColor}
+                        onChange={setNewFolderColor}
+                      />
                     </div>
                   </div>
                   <DialogFooter>
@@ -288,22 +263,12 @@ export function FoldersTagsPage() {
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label>Color</Label>
-                      <div className="flex gap-2 flex-wrap">
-                        {colorOptions.map((color, index) => (
-                          <Button
-                            key={`${color}-${index}`}
-                            variant="ghost"
-                            size="sm"
-                            className={`w-8 h-8 rounded-full p-0 border-2 transition-all ${
-                              newTagColor === color
-                                ? 'border-foreground scale-110'
-                                : 'border-transparent hover:scale-105'
-                            }`}
-                            style={{ backgroundColor: color }}
-                          />
-                        ))}
-                      </div>
+                      <Label>Colour</Label>
+                      <ColorPicker
+                        label="Tag colour"
+                        value={newTagColor}
+                        onChange={setNewTagColor}
+                      />
                     </div>
                   </div>
                   <DialogFooter>

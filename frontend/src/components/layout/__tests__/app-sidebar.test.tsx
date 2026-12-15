@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, within, fireEvent, waitFor } from '@testing-library/react'
 import React from 'react'
 import { AppSidebar } from '../app-sidebar'
 import { useNotesStore } from '@/stores/notesStore'
@@ -45,6 +45,24 @@ vi.mock('@tanstack/react-router', () => ({
   ),
   useNavigate: () => mockNavigate,
   useLocation: () => ({ pathname: '/' }),
+}))
+
+const clearEncryptionKeyMock = vi.fn()
+const encryptionState = { isUnlocked: true }
+vi.mock('@/lib/encryption-context', () => ({
+  useEncryption: () => ({
+    isUnlocked: encryptionState.isUnlocked,
+    clearEncryptionKey: clearEncryptionKeyMock,
+  }),
+}))
+
+const { lockNowMock, ensureUnlockedMock } = vi.hoisted(() => ({
+  lockNowMock: vi.fn(),
+  ensureUnlockedMock: vi.fn(),
+}))
+vi.mock('@/stores/unlockStore', () => ({
+  lockNow: lockNowMock,
+  ensureUnlocked: ensureUnlockedMock,
 }))
 
 vi.mock('@/components/ui/sidebar', () => ({
@@ -213,6 +231,7 @@ vi.mock('../../dashboard/note-link/note-graph-dialog', () => ({
 
 vi.mock('lucide-react', () => ({
   Network: () => <span data-testid="icon-network">graph</span>,
+  LockOpen: () => <span data-testid="icon-lockopen">lockopen</span>,
   Home: () => <span data-testid="icon-home">home</span>,
   Settings: () => <span data-testid="icon-settings">settings</span>,
   Shield: () => <span data-testid="icon-shield">shield</span>,
@@ -497,27 +516,19 @@ describe('AppSidebar', () => {
 
     it('should render color picker buttons', () => {
       render(<AppSidebar />)
-      const colorButtons = screen.getAllByRole('button').filter((btn) => {
-        const style = btn.getAttribute('style')
-        return style && style.includes('background-color')
-      })
-      expect(colorButtons.length).toBe(6)
+      const group = screen.getByRole('radiogroup', { name: 'Folder colour' })
+      expect(within(group).getAllByRole('radio')).toHaveLength(6)
+      expect(within(group).getByRole('radio', { name: 'Blue' })).toHaveAttribute(
+        'aria-checked',
+        'true'
+      )
     })
 
     it('should change color when clicking a color picker button', async () => {
       render(<AppSidebar />)
-      const colorButtons = screen.getAllByRole('button').filter((btn) => {
-        const style = btn.getAttribute('style')
-        return style && style.includes('background-color')
-      })
-
-      // Click a different color (purple - #8b5cf6)
-      const purpleButton = colorButtons.find((btn) =>
-        btn.getAttribute('style')?.includes('rgb(139, 92, 246)')
-      )
-      if (purpleButton) {
-        fireEvent.click(purpleButton)
-      }
+      // Pick violet (#8b5cf6)
+      fireEvent.click(screen.getByRole('radio', { name: 'Violet' }))
+      expect(screen.getByRole('radio', { name: 'Violet' })).toHaveAttribute('aria-checked', 'true')
 
       // Now create a folder to verify the color was changed
       const input = screen.getAllByTestId('input')[0]
@@ -639,6 +650,31 @@ describe('AppSidebar', () => {
 
       render(<AppSidebar />)
       expect(screen.getByText('No folders')).toBeInTheDocument()
+    })
+  })
+
+  // #815: the lock control in the footer
+  describe('Lock notes', () => {
+    afterEach(() => {
+      encryptionState.isUnlocked = true
+    })
+
+    it('locks through lockNow, which drops the key after pending saves', async () => {
+      lockNowMock.mockResolvedValue(undefined)
+      render(<AppSidebar />)
+      fireEvent.click(screen.getByText('Lock notes').closest('button')!)
+      await waitFor(() => expect(lockNowMock).toHaveBeenCalledWith(clearEncryptionKeyMock))
+      expect(screen.getByRole('status')).toHaveTextContent('Notes unlocked')
+    })
+
+    it('offers to unlock when locked, and treats a cancelled prompt as a quiet no', async () => {
+      encryptionState.isUnlocked = false
+      ensureUnlockedMock.mockRejectedValue(new Error('cancelled'))
+      render(<AppSidebar />)
+      expect(screen.getByRole('status')).toHaveTextContent('Notes locked')
+      fireEvent.click(screen.getByText('Unlock notes').closest('button')!)
+      await waitFor(() => expect(ensureUnlockedMock).toHaveBeenCalled())
+      expect(lockNowMock).not.toHaveBeenCalled()
     })
   })
 })

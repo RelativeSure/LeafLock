@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { EncryptionLockedError } from '@/lib/encryption-utils'
 import * as encryptionUtils from '@/lib/encryption-utils'
-import { ensureUnlocked, useUnlockStore } from '../unlockStore'
+import { ensureUnlocked, lockNow, onBeforeLock, useUnlockStore } from '../unlockStore'
 
 vi.mock('@/lib/encryption-utils', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/encryption-utils')>()
@@ -58,5 +58,24 @@ describe('unlockStore', () => {
     unregister()
 
     await expect(pending).rejects.toBeInstanceOf(EncryptionLockedError)
+  })
+})
+
+describe('lockNow', () => {
+  it('waits for pending work before dropping the key, and keeps going if it fails', async () => {
+    const order: string[] = []
+    const offSave = onBeforeLock(async () => {
+      await new Promise((r) => setTimeout(r, 10))
+      order.push('saved')
+    })
+    const offBroken = onBeforeLock(() => Promise.reject(new Error('offline')))
+    await lockNow(() => order.push('key cleared'))
+    expect(order).toEqual(['saved', 'key cleared'])
+
+    offSave()
+    offBroken()
+    order.length = 0
+    await lockNow(() => order.push('key cleared'))
+    expect(order).toEqual(['key cleared'])
   })
 })

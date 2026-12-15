@@ -1,6 +1,6 @@
 'use client'
 
-import { useEditor, EditorContent } from '@tiptap/react'
+import { useEditor, useEditorState, EditorContent, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import Link from '@tiptap/extension-link'
@@ -10,6 +10,8 @@ import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { LinkDialog } from './link-dialog'
 import {
   Bold,
   Italic,
@@ -28,8 +30,163 @@ import {
   CheckSquare,
   CodeIcon,
 } from 'lucide-react'
-import { useEffect } from 'react'
+import { Fragment, useEffect, useState, type ComponentType } from 'react'
 import { NoteLink } from './note-link/note-link-extension'
+
+const mod =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
+
+interface Tool {
+  label: string
+  shortcut?: string
+  icon: ComponentType<{ className?: string }>
+  run: (editor: Editor) => void
+  /** Toggles report their state with aria-pressed */
+  active?: (editor: Editor) => boolean
+}
+
+// Groups, separated in the toolbar. Shortcuts are TipTap's defaults.
+const TOOLS: Tool[][] = [
+  [
+    {
+      label: 'Bold',
+      shortcut: `${mod}B`,
+      icon: Bold,
+      run: (e) => e.chain().focus().toggleBold().run(),
+      active: (e) => e.isActive('bold'),
+    },
+    {
+      label: 'Italic',
+      shortcut: `${mod}I`,
+      icon: Italic,
+      run: (e) => e.chain().focus().toggleItalic().run(),
+      active: (e) => e.isActive('italic'),
+    },
+    {
+      label: 'Strikethrough',
+      shortcut: `${mod}Shift+S`,
+      icon: Strikethrough,
+      run: (e) => e.chain().focus().toggleStrike().run(),
+      active: (e) => e.isActive('strike'),
+    },
+    {
+      label: 'Inline code',
+      shortcut: `${mod}E`,
+      icon: Code,
+      run: (e) => e.chain().focus().toggleCode().run(),
+      active: (e) => e.isActive('code'),
+    },
+    {
+      label: 'Highlight',
+      shortcut: `${mod}Shift+H`,
+      icon: Highlighter,
+      run: (e) => e.chain().focus().toggleHighlight().run(),
+      active: (e) => e.isActive('highlight'),
+    },
+  ],
+  [
+    {
+      label: 'Heading 1',
+      shortcut: `${mod}Alt+1`,
+      icon: Heading1,
+      run: (e) => e.chain().focus().toggleHeading({ level: 1 }).run(),
+      active: (e) => e.isActive('heading', { level: 1 }),
+    },
+    {
+      label: 'Heading 2',
+      shortcut: `${mod}Alt+2`,
+      icon: Heading2,
+      run: (e) => e.chain().focus().toggleHeading({ level: 2 }).run(),
+      active: (e) => e.isActive('heading', { level: 2 }),
+    },
+    {
+      label: 'Heading 3',
+      shortcut: `${mod}Alt+3`,
+      icon: Heading3,
+      run: (e) => e.chain().focus().toggleHeading({ level: 3 }).run(),
+      active: (e) => e.isActive('heading', { level: 3 }),
+    },
+  ],
+  [
+    {
+      label: 'Bullet list',
+      shortcut: `${mod}Shift+8`,
+      icon: List,
+      run: (e) => e.chain().focus().toggleBulletList().run(),
+      active: (e) => e.isActive('bulletList'),
+    },
+    {
+      label: 'Numbered list',
+      shortcut: `${mod}Shift+7`,
+      icon: ListOrdered,
+      run: (e) => e.chain().focus().toggleOrderedList().run(),
+      active: (e) => e.isActive('orderedList'),
+    },
+    {
+      label: 'Task list',
+      shortcut: `${mod}Shift+9`,
+      icon: CheckSquare,
+      run: (e) => e.chain().focus().toggleTaskList().run(),
+      active: (e) => e.isActive('taskList'),
+    },
+  ],
+  [
+    {
+      label: 'Quote',
+      shortcut: `${mod}Shift+B`,
+      icon: Quote,
+      run: (e) => e.chain().focus().toggleBlockquote().run(),
+      active: (e) => e.isActive('blockquote'),
+    },
+    {
+      label: 'Code block',
+      shortcut: `${mod}Alt+C`,
+      icon: CodeIcon,
+      run: (e) => e.chain().focus().toggleCodeBlock().run(),
+      active: (e) => e.isActive('codeBlock'),
+    },
+  ],
+]
+
+function ToolButton({
+  label,
+  shortcut,
+  icon: Icon,
+  pressed,
+  disabled,
+  onClick,
+}: {
+  label: string
+  shortcut?: string
+  icon: ComponentType<{ className?: string }>
+  pressed?: boolean
+  disabled?: boolean
+  onClick: () => void
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={label}
+          aria-pressed={pressed}
+          aria-keyshortcuts={shortcut?.replace('⌘', 'Meta+')}
+          onClick={onClick}
+          disabled={disabled}
+          className={`size-8 shrink-0 pointer-coarse:size-11 ${pressed ? 'bg-accent' : ''}`}
+        >
+          <Icon className="h-4 w-4" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {label}
+        {shortcut && <span className="ml-2 opacity-70">{shortcut}</span>}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
 
 interface RichTextEditorProps {
   content: string
@@ -65,6 +222,7 @@ export function RichTextEditor({ content, onChange, placeholder, disabled }: Ric
     content,
     editorProps: {
       attributes: {
+        'aria-label': 'Note body',
         class:
           'prose prose-sm dark:prose-invert max-w-none focus:outline-none min-h-[400px] px-0 py-4 text-base leading-relaxed',
       },
@@ -74,6 +232,21 @@ export function RichTextEditor({ content, onChange, placeholder, disabled }: Ric
     },
     editable: !disabled,
   })
+
+  // useEditor doesn't re-render on selection changes, so read the active marks here
+  const active = useEditorState({
+    editor,
+    selector: ({ editor: e }) =>
+      e && !e.isDestroyed
+        ? Object.fromEntries(TOOLS.flat().map((t) => [t.label, t.active?.(e) ?? false]))
+        : {},
+  })
+  const history = useEditorState({
+    editor,
+    selector: ({ editor: e }) =>
+      e && !e.isDestroyed ? { undo: e.can().undo(), redo: e.can().redo() } : null,
+  })
+  const [linkOpen, setLinkOpen] = useState(false)
 
   useEffect(() => {
     // A destroyed editor has a null schema, so getHTML() would throw.
@@ -88,166 +261,58 @@ export function RichTextEditor({ content, onChange, placeholder, disabled }: Ric
     return null
   }
 
-  const addLink = () => {
-    const url = window.prompt('Enter URL:')
-    if (url) {
-      editor.chain().focus().setLink({ href: url }).run()
-    }
-  }
-
   return (
     <div className="rounded-lg overflow-hidden h-full flex flex-col bg-background">
-      {/* Toolbar */}
-      <div className="border-b border-border bg-muted/30 p-1 sm:p-2 flex items-center gap-1 overflow-x-auto flex-shrink-0">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => editor.chain().focus().toggleBold().run()}
-          className={editor.isActive('bold') ? 'bg-accent' : ''}
-          disabled={disabled}
-        >
-          <Bold className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => editor.chain().focus().toggleItalic().run()}
-          className={editor.isActive('italic') ? 'bg-accent' : ''}
-          disabled={disabled}
-        >
-          <Italic className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => editor.chain().focus().toggleStrike().run()}
-          className={editor.isActive('strike') ? 'bg-accent' : ''}
-          disabled={disabled}
-        >
-          <Strikethrough className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => editor.chain().focus().toggleCode().run()}
-          className={editor.isActive('code') ? 'bg-accent' : ''}
-          disabled={disabled}
-        >
-          <Code className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => editor.chain().focus().toggleHighlight().run()}
-          className={editor.isActive('highlight') ? 'bg-accent' : ''}
-          disabled={disabled}
-        >
-          <Highlighter className="h-4 w-4" />
-        </Button>
+      <div
+        role="toolbar"
+        aria-label="Formatting"
+        className="border-b border-border bg-muted/30 p-1 sm:p-2 flex items-center gap-1 overflow-x-auto flex-shrink-0"
+      >
+        {TOOLS.map((group, i) => (
+          <Fragment key={i}>
+            {i > 0 && <Separator orientation="vertical" className="h-6 mx-1" />}
+            {group.map((tool) => (
+              <ToolButton
+                key={tool.label}
+                label={tool.label}
+                shortcut={tool.shortcut}
+                icon={tool.icon}
+                pressed={tool.active ? Boolean(active?.[tool.label]) : undefined}
+                onClick={() => tool.run(editor)}
+                disabled={disabled}
+              />
+            ))}
+            {i === TOOLS.length - 1 && (
+              <ToolButton
+                label="Link"
+                icon={Link2}
+                pressed={editor.isActive('link')}
+                onClick={() => setLinkOpen(true)}
+                disabled={disabled}
+              />
+            )}
+          </Fragment>
+        ))}
 
         <Separator orientation="vertical" className="h-6 mx-1" />
 
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
-          className={editor.isActive('heading', { level: 1 }) ? 'bg-accent' : ''}
-          disabled={disabled}
-        >
-          <Heading1 className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
-          className={editor.isActive('heading', { level: 2 }) ? 'bg-accent' : ''}
-          disabled={disabled}
-        >
-          <Heading2 className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
-          className={editor.isActive('heading', { level: 3 }) ? 'bg-accent' : ''}
-          disabled={disabled}
-        >
-          <Heading3 className="h-4 w-4" />
-        </Button>
-
-        <Separator orientation="vertical" className="h-6 mx-1" />
-
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => editor.chain().focus().toggleBulletList().run()}
-          className={editor.isActive('bulletList') ? 'bg-accent' : ''}
-          disabled={disabled}
-        >
-          <List className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => editor.chain().focus().toggleOrderedList().run()}
-          className={editor.isActive('orderedList') ? 'bg-accent' : ''}
-          disabled={disabled}
-        >
-          <ListOrdered className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => editor.chain().focus().toggleTaskList().run()}
-          className={editor.isActive('taskList') ? 'bg-accent' : ''}
-          disabled={disabled}
-        >
-          <CheckSquare className="h-4 w-4" />
-        </Button>
-
-        <Separator orientation="vertical" className="h-6 mx-1" />
-
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => editor.chain().focus().toggleBlockquote().run()}
-          className={editor.isActive('blockquote') ? 'bg-accent' : ''}
-          disabled={disabled}
-        >
-          <Quote className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => editor.chain().focus().toggleCodeBlock().run()}
-          className={editor.isActive('codeBlock') ? 'bg-accent' : ''}
-          disabled={disabled}
-        >
-          <CodeIcon className="h-4 w-4" />
-        </Button>
-        <Button variant="ghost" size="sm" onClick={addLink} disabled={disabled}>
-          <Link2 className="h-4 w-4" />
-        </Button>
-
-        <Separator orientation="vertical" className="h-6 mx-1" />
-
-        <Button
-          variant="ghost"
-          size="sm"
+        <ToolButton
+          label="Undo"
+          shortcut={`${mod}Z`}
+          icon={Undo}
           onClick={() => editor.chain().focus().undo().run()}
-          disabled={!editor.can().undo() || disabled}
-        >
-          <Undo className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
+          disabled={!history?.undo || disabled}
+        />
+        <ToolButton
+          label="Redo"
+          shortcut={`${mod}Shift+Z`}
+          icon={Redo}
           onClick={() => editor.chain().focus().redo().run()}
-          disabled={!editor.can().redo() || disabled}
-        >
-          <Redo className="h-4 w-4" />
-        </Button>
+          disabled={!history?.redo || disabled}
+        />
       </div>
+
+      <LinkDialog editor={editor} open={linkOpen} onOpenChange={setLinkOpen} />
 
       {/* Editor - Responsive */}
       <div className="flex-1 overflow-auto">

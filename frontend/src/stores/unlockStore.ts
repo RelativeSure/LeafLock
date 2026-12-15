@@ -67,3 +67,21 @@ export async function ensureUnlocked(): Promise<void> {
   if (getStoredKey() !== null) return
   await useUnlockStore.getState().requestUnlock()
 }
+
+// Work that must finish while the key is still loaded, e.g. the editor saving
+// an edit typed a moment before the user locks.
+const beforeLock = new Set<() => Promise<void>>()
+
+/** Run `fn` (and wait for it) before the key is dropped. Returns an unregister function. */
+export function onBeforeLock(fn: () => Promise<void>): () => void {
+  beforeLock.add(fn)
+  return () => {
+    beforeLock.delete(fn)
+  }
+}
+
+/** Lock now: let pending saves land, then drop the key from this tab. */
+export async function lockNow(clearKey: () => void): Promise<void> {
+  await Promise.allSettled([...beforeLock].map((fn) => fn()))
+  clearKey()
+}

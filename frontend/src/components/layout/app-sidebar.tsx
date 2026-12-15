@@ -12,6 +12,8 @@ import {
   MoreHorizontal,
   SunMoon,
   Network,
+  Lock,
+  LockOpen,
 } from 'lucide-react'
 import { Link, useNavigate, useLocation } from '@tanstack/react-router'
 
@@ -58,6 +60,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { UserAvatar } from '@/components/ui/user-avatar'
+import { ColorPicker } from '@/components/color-picker'
 
 import { useAuthStore } from '@/stores/authStore'
 import { authService } from '@/services/api/authService'
@@ -66,6 +69,9 @@ import { TemplatesDialog } from '../dashboard/templates-dialog'
 import { TrashDialog } from '../dashboard/trash-dialog'
 import { NoteGraphDialog } from '../dashboard/note-link/note-graph-dialog'
 import { useTheme } from '@/context/ThemeContext'
+import { useEncryption } from '@/lib/encryption-context'
+import { ensureUnlocked, lockNow } from '@/stores/unlockStore'
+import { toast } from 'sonner'
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const navigate = useNavigate()
@@ -94,6 +100,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const [isTrashOpen, setIsTrashOpen] = React.useState(false)
   const [isGraphOpen, setIsGraphOpen] = React.useState(false)
   const { theme, setTheme } = useTheme()
+  const { isUnlocked, clearEncryptionKey } = useEncryption()
 
   const handleCreateFolder = async () => {
     if (newFolderName.trim()) {
@@ -102,6 +109,19 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       setNewFolderColor('#3b82f6')
       setIsCreateFolderOpen(false)
     }
+  }
+
+  const handleLockToggle = async () => {
+    if (!isUnlocked) {
+      try {
+        await ensureUnlocked()
+      } catch {
+        // Cancelling the prompt rejects with EncryptionLockedError: a quiet no
+      }
+      return
+    }
+    await lockNow(clearEncryptionKey)
+    toast.success('Notes locked. Unlock with your password to read them again.')
   }
 
   const handleLogout = async () => {
@@ -131,7 +151,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
                     <Leaf className="size-4" />
                   </div>
-                  <div className="grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:hidden">
+                  <div className="grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:sr-only">
                     <span className="truncate font-semibold">LeafLock</span>
                     <span className="truncate text-xs">Secure Notes</span>
                   </div>
@@ -206,171 +226,167 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             </SidebarMenu>
           </SidebarGroup>
 
-          {/* The list takes the free height and scrolls inside it; the rail hides it */}
-          <SidebarGroup className="min-h-48 flex-1 group-data-[collapsible=icon]:hidden">
+          {/* The list takes the free height and scrolls inside it; on short screens
+              it keeps 16rem and the sidebar scrolls instead. The rail hides it. */}
+          <SidebarGroup className="min-h-64 flex-1 group-data-[collapsible=icon]:hidden">
             <SidebarGroupLabel>Notes</SidebarGroupLabel>
             <SidebarGroupContent className="flex min-h-0 flex-1 flex-col">
               <SidebarNoteList />
             </SidebarGroupContent>
           </SidebarGroup>
 
-          <Collapsible
-            defaultOpen
-            className="group/collapsible shrink-0 group-data-[collapsible=icon]:hidden"
-          >
-            <SidebarGroup>
-              <SidebarGroupLabel asChild>
-                <CollapsibleTrigger>
-                  Folders
-                  <ChevronRight className="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90" />
-                </CollapsibleTrigger>
-              </SidebarGroupLabel>
+          {/* Folders and tags take what they need, up to 40% of the height, and
+              scroll after that, so the notes list keeps most of the sidebar */}
+          <div className="max-h-[40%] shrink-0 overflow-y-auto group-data-[collapsible=icon]:hidden">
+            <Collapsible defaultOpen className="group/collapsible">
+              <SidebarGroup>
+                <SidebarGroupLabel asChild>
+                  <CollapsibleTrigger>
+                    Folders
+                    <ChevronRight className="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90" />
+                  </CollapsibleTrigger>
+                </SidebarGroupLabel>
 
-              <Dialog open={isCreateFolderOpen} onOpenChange={setIsCreateFolderOpen}>
-                <DialogTrigger asChild>
-                  <SidebarGroupAction title="Add Folder">
-                    <Plus /> <span className="sr-only">Add Folder</span>
-                  </SidebarGroupAction>
-                </DialogTrigger>
-                <DialogContent>
-                  <DialogHeader>
-                    <DialogTitle>Create Folder</DialogTitle>
-                    <DialogDescription>Organize your notes into folders.</DialogDescription>
-                  </DialogHeader>
-                  <div className="grid gap-4 py-4">
-                    <div className="grid gap-2">
-                      <Label htmlFor="folder-name">Name</Label>
-                      <Input
-                        id="folder-name"
-                        value={newFolderName}
-                        onChange={(e) => setNewFolderName(e.target.value)}
-                        placeholder="Project X"
-                      />
-                    </div>
-                    <div className="grid gap-2">
-                      <Label>Color</Label>
-                      <div className="flex gap-2">
-                        {['#3b82f6', '#8b5cf6', '#10b981', '#f59e0b', '#ef4444', '#6366f1'].map(
-                          (color) => (
-                            <button
-                              key={color}
-                              type="button"
-                              onClick={() => setNewFolderColor(color)}
-                              className={`w-6 h-6 rounded-full border-2 transition-all ${
-                                newFolderColor === color
-                                  ? 'border-primary scale-110'
-                                  : 'border-transparent'
-                              }`}
-                              style={{ backgroundColor: color }}
-                            />
-                          )
-                        )}
+                <Dialog open={isCreateFolderOpen} onOpenChange={setIsCreateFolderOpen}>
+                  <DialogTrigger asChild>
+                    <SidebarGroupAction title="Add Folder">
+                      <Plus /> <span className="sr-only">Add Folder</span>
+                    </SidebarGroupAction>
+                  </DialogTrigger>
+                  <DialogContent>
+                    <DialogHeader>
+                      <DialogTitle>Create Folder</DialogTitle>
+                      <DialogDescription>Organize your notes into folders.</DialogDescription>
+                    </DialogHeader>
+                    <div className="grid gap-4 py-4">
+                      <div className="grid gap-2">
+                        <Label htmlFor="folder-name">Name</Label>
+                        <Input
+                          id="folder-name"
+                          value={newFolderName}
+                          onChange={(e) => setNewFolderName(e.target.value)}
+                          placeholder="Project X"
+                        />
+                      </div>
+                      <div className="grid gap-2">
+                        <Label>Colour</Label>
+                        <ColorPicker
+                          label="Folder colour"
+                          value={newFolderColor}
+                          onChange={setNewFolderColor}
+                          count={6}
+                        />
                       </div>
                     </div>
-                  </div>
-                  <DialogFooter>
-                    <Button onClick={handleCreateFolder}>Create Folder</Button>
-                  </DialogFooter>
-                </DialogContent>
-              </Dialog>
+                    <DialogFooter>
+                      <Button onClick={handleCreateFolder}>Create Folder</Button>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
 
-              <CollapsibleContent>
-                <SidebarGroupContent>
-                  <SidebarMenu>
-                    {folders.map((folder) => (
-                      <SidebarMenuItem key={folder.id}>
-                        <SidebarMenuButton
-                          onClick={() => {
-                            selectFolder(folder.id)
-                            navigate({ to: '/' })
-                          }}
-                          isActive={selectedFolder === folder.id}
-                        >
-                          <span
-                            aria-hidden
-                            className="size-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: folder.color }}
-                          />
-                          <span>{folder.name}</span>
-                        </SidebarMenuButton>
-                        <SidebarMenuBadge>
-                          {countIn((n) => n.folderId === folder.id)}
-                        </SidebarMenuBadge>
-                      </SidebarMenuItem>
-                    ))}
-                    {folders.length === 0 && (
-                      <SidebarMenuItem>
-                        <span className="px-2 text-xs text-muted-foreground">No folders</span>
-                      </SidebarMenuItem>
-                    )}
-                  </SidebarMenu>
-                </SidebarGroupContent>
-              </CollapsibleContent>
-            </SidebarGroup>
-          </Collapsible>
+                <CollapsibleContent>
+                  <SidebarGroupContent>
+                    <SidebarMenu>
+                      {folders.map((folder) => (
+                        <SidebarMenuItem key={folder.id}>
+                          <SidebarMenuButton
+                            onClick={() => {
+                              selectFolder(folder.id)
+                              navigate({ to: '/' })
+                            }}
+                            isActive={selectedFolder === folder.id}
+                          >
+                            <span
+                              aria-hidden
+                              className="size-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: folder.color }}
+                            />
+                            <span>{folder.name}</span>
+                          </SidebarMenuButton>
+                          <SidebarMenuBadge>
+                            {countIn((n) => n.folderId === folder.id)}
+                          </SidebarMenuBadge>
+                        </SidebarMenuItem>
+                      ))}
+                      {folders.length === 0 && (
+                        <SidebarMenuItem>
+                          <span className="px-2 text-xs text-muted-foreground">No folders</span>
+                        </SidebarMenuItem>
+                      )}
+                    </SidebarMenu>
+                  </SidebarGroupContent>
+                </CollapsibleContent>
+              </SidebarGroup>
+            </Collapsible>
 
-          <Collapsible
-            defaultOpen
-            className="group/collapsible shrink-0 group-data-[collapsible=icon]:hidden"
-          >
-            <SidebarGroup>
-              <SidebarGroupLabel asChild>
-                <CollapsibleTrigger>
-                  Tags
-                  <ChevronRight className="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90" />
-                </CollapsibleTrigger>
-              </SidebarGroupLabel>
-              <CollapsibleContent>
-                <SidebarGroupContent>
-                  <SidebarMenu>
-                    {tags.map((tag) => (
-                      <SidebarMenuItem key={tag.id}>
-                        <SidebarMenuButton
-                          onClick={() => {
-                            selectTag(selectedTag === tag.name ? null : tag.name)
-                            navigate({ to: '/' })
-                          }}
-                          isActive={selectedTag === tag.name}
-                          aria-pressed={selectedTag === tag.name}
-                        >
-                          <Tag />
-                          <span>{tag.name}</span>
-                        </SidebarMenuButton>
-                        <SidebarMenuBadge>
-                          {countIn((n) => n.tags?.includes(tag.name) ?? false)}
-                        </SidebarMenuBadge>
-                      </SidebarMenuItem>
-                    ))}
-                    {tags.length === 0 && (
-                      <SidebarMenuItem>
-                        <span className="px-2 text-xs text-muted-foreground">No tags</span>
-                      </SidebarMenuItem>
-                    )}
-                  </SidebarMenu>
-                </SidebarGroupContent>
-              </CollapsibleContent>
-            </SidebarGroup>
-          </Collapsible>
-
-          <SidebarGroup className="mt-auto shrink-0">
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  asChild
-                  tooltip="Settings"
-                  isActive={location.pathname === '/settings'}
-                >
-                  <Link to="/settings">
-                    <Settings />
-                    <span>Settings</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroup>
+            <Collapsible defaultOpen className="group/collapsible">
+              <SidebarGroup>
+                <SidebarGroupLabel asChild>
+                  <CollapsibleTrigger>
+                    Tags
+                    <ChevronRight className="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90" />
+                  </CollapsibleTrigger>
+                </SidebarGroupLabel>
+                <CollapsibleContent>
+                  <SidebarGroupContent>
+                    <SidebarMenu>
+                      {tags.map((tag) => (
+                        <SidebarMenuItem key={tag.id}>
+                          <SidebarMenuButton
+                            onClick={() => {
+                              selectTag(selectedTag === tag.name ? null : tag.name)
+                              navigate({ to: '/' })
+                            }}
+                            isActive={selectedTag === tag.name}
+                            aria-pressed={selectedTag === tag.name}
+                          >
+                            <Tag />
+                            <span>{tag.name}</span>
+                          </SidebarMenuButton>
+                          <SidebarMenuBadge>
+                            {countIn((n) => n.tags?.includes(tag.name) ?? false)}
+                          </SidebarMenuBadge>
+                        </SidebarMenuItem>
+                      ))}
+                      {tags.length === 0 && (
+                        <SidebarMenuItem>
+                          <span className="px-2 text-xs text-muted-foreground">No tags</span>
+                        </SidebarMenuItem>
+                      )}
+                    </SidebarMenu>
+                  </SidebarGroupContent>
+                </CollapsibleContent>
+              </SidebarGroup>
+            </Collapsible>
+          </div>
         </SidebarContent>
         <SidebarFooter className="group-data-[collapsible=icon]:px-1 border-0">
           <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                asChild
+                tooltip="Settings"
+                isActive={location.pathname === '/settings'}
+              >
+                <Link to="/settings">
+                  <Settings />
+                  <span>Settings</span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              {/* Lock state, always visible; one click locks this tab (#815) */}
+              <SidebarMenuButton
+                tooltip={isUnlocked ? 'Lock notes' : 'Unlock notes'}
+                onClick={handleLockToggle}
+              >
+                {isUnlocked ? <LockOpen /> : <Lock />}
+                <span>{isUnlocked ? 'Lock notes' : 'Unlock notes'}</span>
+              </SidebarMenuButton>
+              <span role="status" aria-live="polite" className="sr-only">
+                {isUnlocked ? 'Notes unlocked' : 'Notes locked'}
+              </span>
+            </SidebarMenuItem>
             <SidebarMenuItem>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>

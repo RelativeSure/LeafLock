@@ -81,6 +81,16 @@ return sodium.to_string(decrypted)`} language="typescript" />
 **Nonce Generation**: Uses Web Crypto API (`crypto.getRandomValues`) instead of libsodium's `randombytes_buf()` to avoid timing issues during concurrent operations.
 </Aside>
 
+### Locking
+
+The derived key lives only in the tab's `sessionStorage` (`frontend/src/lib/encryption-utils.ts`). It is dropped when:
+
+- the tab closes,
+- the user signs out, or the API answers 401,
+- the user clicks **Lock notes** at the bottom of the sidebar.
+
+**Lock notes** first lets pending saves finish while the key is still loaded (`lockNow()` and `onBeforeLock()` in `frontend/src/stores/unlockStore.ts`), so an edit typed just before locking is kept. Then it clears the key. The open note shows "This note is encrypted", and the in-memory note index (titles and links) is emptied. **Unlock notes** in the same place asks for the password again.
+
 ## Password Hashing
 
 **Backend Implementation**: `backend/crypto/password.go`
