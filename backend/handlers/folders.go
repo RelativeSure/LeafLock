@@ -52,6 +52,7 @@ func (h *FoldersHandler) GetFolders(c *fiber.Ctx) error {
 		ORDER BY path ASC, position ASC, created_at ASC`,
 		userID)
 	if err != nil {
+		utils.LogRequestError(c, "GetFolders: failed to fetch folders", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch folders"})
 	}
 	defer rows.Close()
@@ -114,6 +115,7 @@ func (h *FoldersHandler) CreateFolder(c *fiber.Ctx) error {
 
 	encryptedName, err := h.crypto.Encrypt([]byte(req.Name))
 	if err != nil {
+		utils.LogRequestError(c, "CreateFolder: failed to encrypt folder name", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to encrypt folder name"})
 	}
 
@@ -160,6 +162,7 @@ func (h *FoldersHandler) CreateFolder(c *fiber.Ctx) error {
 		userID, parentID, encryptedName, req.Color, req.Position, depth, path).Scan(&folderID)
 
 	if err != nil {
+		utils.LogRequestError(c, "CreateFolder: failed to create folder", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to create folder"})
 	}
 
@@ -170,12 +173,14 @@ func (h *FoldersHandler) CreateFolder(c *fiber.Ctx) error {
 		if err == nil {
 			path = parentPath + folderID.String() + "/"
 			if _, err = h.db.Exec(ctx, `UPDATE folders SET path = $1 WHERE id = $2`, path, folderID); err != nil {
+				utils.LogRequestError(c, "CreateFolder: failed to update folder path", err)
 				return c.Status(500).JSON(fiber.Map{"error": "Failed to update folder path"})
 			}
 		}
 	} else {
 		path = "/" + folderID.String() + "/"
 		if _, err = h.db.Exec(ctx, `UPDATE folders SET path = $1 WHERE id = $2`, path, folderID); err != nil {
+			utils.LogRequestError(c, "CreateFolder: failed to update folder path", err)
 			return c.Status(500).JSON(fiber.Map{"error": "Failed to update folder path"})
 		}
 	}
@@ -208,6 +213,7 @@ func (h *FoldersHandler) DeleteFolder(c *fiber.Ctx) error {
 		folderID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "DeleteFolder: failed to move notes from folder", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to move notes from folder"})
 	}
 
@@ -217,6 +223,7 @@ func (h *FoldersHandler) DeleteFolder(c *fiber.Ctx) error {
 		folderID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "DeleteFolder: failed to delete folder", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete folder"})
 	}
 
@@ -262,6 +269,7 @@ func (h *FoldersHandler) MoveNoteToFolder(c *fiber.Ctx) error {
 		folderID, noteID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "MoveNoteToFolder: failed to move note", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to move note"})
 	}
 
@@ -294,6 +302,7 @@ func (h *FoldersHandler) GetFolderTree(c *fiber.Ctx) error {
 		ORDER BY path ASC, position ASC`,
 		userID)
 	if err != nil {
+		utils.LogRequestError(c, "GetFolderTree: failed to fetch folders", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch folders"})
 	}
 	defer rows.Close()
@@ -441,6 +450,7 @@ func (h *FoldersHandler) MoveFolderToParent(c *fiber.Ctx) error {
 		newParentID, newDepth, newPath, folderID, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "MoveFolderToParent: failed to move folder", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to move folder"})
 	}
 
@@ -456,6 +466,7 @@ func (h *FoldersHandler) MoveFolderToParent(c *fiber.Ctx) error {
 		newPath, len(currentPath)+1, depthDiff, userID, currentPath+"%", folderID)
 
 	if err != nil {
+		utils.LogRequestError(c, "MoveFolderToParent: failed to update descendant folders", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to update descendant folders"})
 	}
 

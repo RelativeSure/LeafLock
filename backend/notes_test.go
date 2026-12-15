@@ -844,10 +844,6 @@ func TestSQLInjectionPrevention(t *testing.T) {
 	}
 }
 
-func TestRateLimitingBypass(t *testing.T) {
-	t.Skip("Skipping rate limiting test - covered by middleware/rate_limit_test.go")
-}
-
 func TestEncryptionKeyRotation(t *testing.T) {
 	// Test encryption with different keys
 	oldKey := make([]byte, 32)

@@ -153,21 +153,3 @@ func TestRegister_GDPRKeyInsertError(t *testing.T) {
 		t.Errorf("Expected error containing 'failed to create GDPR key', got: %v", err)
 	}
 }
-
-// TestRegister_WorkspaceInsertError tests registration when workspace insert fails
-func TestRegister_WorkspaceInsertError(t *testing.T) {
-	// Skip - exec call count logic is more complex than the simple mock supports
-	t.Skip("Workspace insert error testing requires stateful exec mock")
-}
-
-// TestRegister_RoleAssignmentError tests registration when role assignment fails
-func TestRegister_RoleAssignmentError(t *testing.T) {
-	// Skip - exec call count logic is more complex than the simple mock supports
-	t.Skip("Role assignment error testing requires stateful exec mock")
-}
-
-// TestRegister_CommitError tests registration when transaction commit fails
-func TestRegister_CommitError(t *testing.T) {
-	// Skip this test - mockTx.Commit cannot be overridden easily in the current mock setup
-	t.Skip("Commit error testing requires more complex mock setup")
-}

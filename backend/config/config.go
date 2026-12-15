@@ -79,9 +79,6 @@ func LoadConfig() *Config {
 		logLevel = "info"
 	}
 
-	// SERVER_ENCRYPTION_KEY removed - zero-knowledge architecture
-	// Emails stored in plaintext, sensitive data encrypted with password-derived keys only
-
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
 		// Try Coolify-provided Postgres envs first

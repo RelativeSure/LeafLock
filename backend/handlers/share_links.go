@@ -330,6 +330,7 @@ func (h *ShareLinksHandler) GetNoteShareLinks(c *fiber.Ctx) error {
 		ORDER BY created_at DESC`, noteID)
 
 	if err != nil {
+		utils.LogRequestError(c, "GetNoteShareLinks: failed to fetch share links", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch share links"})
 	}
 	defer rows.Close()
@@ -389,6 +390,7 @@ func (h *ShareLinksHandler) GetAllUserShareLinks(c *fiber.Ctx) error {
 		ORDER BY sl.created_at DESC`, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "GetAllUserShareLinks: failed to fetch share links", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch share links"})
 	}
 	defer rows.Close()
@@ -472,6 +474,7 @@ func (h *ShareLinksHandler) RevokeShareLink(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"error": "Share link not found"})
 	}
 	if err != nil {
+		utils.LogRequestError(c, "RevokeShareLink: failed to revoke share link", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to revoke share link"})
 	}
 
@@ -551,6 +554,7 @@ func (h *ShareLinksHandler) UpdateShareLink(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"error": "Share link not found"})
 	}
 	if err != nil {
+		utils.LogRequestError(c, "UpdateShareLink: failed to update share link", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to update share link"})
 	}
 

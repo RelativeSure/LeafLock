@@ -300,6 +300,7 @@ func (h *CollaborationHandler) GetCollaborators(c *fiber.Ctx) error {
 		ORDER BY c.created_at ASC`, noteID)
 
 	if err != nil {
+		utils.LogRequestError(c, "GetCollaborators: failed to fetch collaborators", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch collaborators"})
 	}
 	defer rows.Close()
@@ -377,6 +378,7 @@ func (h *CollaborationHandler) RemoveCollaborator(c *fiber.Ctx) error {
 		WHERE note_id = $1 AND user_id = $2`, noteID, collaboratorUserID)
 
 	if err != nil {
+		utils.LogRequestError(c, "RemoveCollaborator: failed to remove collaborator", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to remove collaborator"})
 	}
 
@@ -418,6 +420,7 @@ func (h *CollaborationHandler) GetSharedNotes(c *fiber.Ctx) error {
 		ORDER BY n.updated_at DESC`, userID)
 
 	if err != nil {
+		utils.LogRequestError(c, "GetSharedNotes: failed to fetch shared notes", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch shared notes"})
 	}
 	defer rows.Close()

@@ -30,8 +30,8 @@ type SessionManager struct {
 	crypto *appcrypto.CryptoService // Derived from system secret, not server encryption key
 }
 
-// NewSessionManager creates a new session manager
-// Zero-knowledge: crypto param is system-derived, not from SERVER_ENCRYPTION_KEY
+// NewSessionManager stores sessions in Redis, encrypted with crypto (keyed
+// from AUTH_SECRET in NewService).
 func NewSessionManager(rdb *redis.Client, crypto *appcrypto.CryptoService) *SessionManager {
 	return &SessionManager{
 		redis:  rdb,

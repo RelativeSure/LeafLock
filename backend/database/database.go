@@ -302,22 +302,9 @@ func runOptimizedMigrations(ctx context.Context, db Database) error {
 	return nil
 }
 
-// checkMigrationStatus implements intelligent migration need detection
-// This function solves the critical problem of avoiding unnecessary migrations
-// while ensuring schema integrity. It implements a multi-layered approach:
-//
-// 1. Migration table creation: Ensures _migrations table exists
-// 2. Version checking: Compares current vs target MigrationSchemaVersion
-// 3. Sanity checking: Verifies core tables exist (catches corrupted states)
-//
-// The function is designed to be resilient to:
-// - Missing migration tables (initial deployment)
-// - Database connection issues (falls back to safe mode)
-// - Partial migration states (detects via table existence)
-//
-// Returns:
-//   - currentVersion: The last applied migration version (empty if none)
-//   - needsMigration: true if migrations should be run
+// checkMigrationStatus returns the last applied schema version and whether
+// migrations should run: yes on a fresh database, when _migrations can't be
+// read, or when the version differs from MigrationSchemaVersion.
 func checkMigrationStatus(ctx context.Context, db Database) (string, bool) {
 	// Create migration tracking table if it doesn't exist
 	// This table serves as our migration ledger, recording what schema changes
@@ -359,25 +346,7 @@ func checkMigrationStatus(ctx context.Context, db Database) (string, bool) {
 		return currentVersion, false
 	}
 
-	// Additional quick check: verify key tables exist to avoid unnecessary migrations
-	// This is a sanity check that catches edge cases like:
-	// - Manual database restoration that didn't include _migrations table
-	// - Partial migration failures where some tables exist
-	// - Version mismatches due to corrupted _migrations table
-	//
-	// If core tables exist and we have a version, it's likely just a minor
-	// schema update needed, not a full migration from scratch.
-	var tableCount int
-	err = db.QueryRow(ctx, `
-		SELECT COUNT(*) FROM information_schema.tables
-		WHERE table_schema = 'public'
-		AND table_name IN ('users', 'notes', 'workspaces', 'audit_log')
-	`).Scan(&tableCount)
-	if err == nil && tableCount >= 4 && currentVersion != "" {
-		// Core tables exist and we have a version - likely a minor schema update
-		return currentVersion, true
-	}
-
+	// Any other version means the schema changed: migrate
 	return currentVersion, true
 }
 

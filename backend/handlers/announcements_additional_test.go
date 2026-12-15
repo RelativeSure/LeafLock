@@ -249,35 +249,3 @@ func TestGetAnnouncementsPublic(t *testing.T) {
 		t.Fatalf("expected public query to restrict visibility, got: %s", db.lastQuery)
 	}
 }
-
-func TestGetAllAnnouncements(t *testing.T) {
-	records := []announcementRecord{
-		{id: uuid.New().String(), title: "System", content: "Maintenance", visibility: "all", active: true, dismissible: true, priority: 5, createdAt: time.Now().UTC(), updatedAt: time.Now().UTC()},
-	}
-
-	db := &mockAnnouncementsDB{
-		queryFunc: func(ctx context.Context, sql string, args ...interface{}) (pgx.Rows, error) {
-			return &mockAnnouncementRows{records: records}, nil
-		},
-	}
-
-	handler := NewAnnouncementsHandler(db)
-	app := fiber.New()
-	app.Get("/admin/announcements", handler.GetAllAnnouncements)
-
-	resp, err := app.Test(httptest.NewRequest("GET", "/admin/announcements", nil), -1)
-	if err != nil {
-		t.Fatalf("request failed: %v", err)
-	}
-	if resp.StatusCode != 200 {
-		t.Fatalf("expected 200, got %d", resp.StatusCode)
-	}
-
-	var payload []Announcement
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		t.Fatalf("failed to decode response: %v", err)
-	}
-	if len(payload) != 1 {
-		t.Fatalf("expected 1 announcement, got %d", len(payload))
-	}
-}

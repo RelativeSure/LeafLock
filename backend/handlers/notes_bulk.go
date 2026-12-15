@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"leaflock/utils"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
@@ -80,6 +81,7 @@ func (h *FoldersHandler) BulkMoveNotesToFolder(c *fiber.Ctx) error {
 		  AND notes.deleted_at IS NULL`,
 		folderID, noteIDs, userID)
 	if err != nil {
+		utils.LogRequestError(c, "BulkMoveNotesToFolder: failed to move notes", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to move notes"})
 	}
 
@@ -121,6 +123,7 @@ func (h *TagsHandler) BulkUpdateNoteTags(c *fiber.Ctx) error {
 	if err := h.db.QueryRow(ctx, `
 		SELECT COUNT(DISTINCT id) FROM tags WHERE id = ANY($1::uuid[]) AND user_id = $2`,
 		allTags, userID).Scan(&owned); err != nil {
+		utils.LogRequestError(c, "BulkUpdateNoteTags: failed to check tags", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to check tags"})
 	}
 	if distinct, _ := parseBulkIDs(allTags, 0); owned != len(distinct) {
@@ -129,6 +132,7 @@ func (h *TagsHandler) BulkUpdateNoteTags(c *fiber.Ctx) error {
 
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
+		utils.LogRequestError(c, "BulkUpdateNoteTags: failed to update tags", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to update tags"})
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
@@ -139,6 +143,7 @@ func (h *TagsHandler) BulkUpdateNoteTags(c *fiber.Ctx) error {
 		JOIN workspaces w ON n.workspace_id = w.id
 		WHERE n.id = ANY($1::uuid[]) AND w.owner_id = $2 AND n.deleted_at IS NULL`,
 		noteIDs, userID).Scan(&matched); err != nil {
+		utils.LogRequestError(c, "BulkUpdateNoteTags: failed to update tags", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to update tags"})
 	}
 
@@ -153,6 +158,7 @@ func (h *TagsHandler) BulkUpdateNoteTags(c *fiber.Ctx) error {
 			  AND t.id = ANY($2::uuid[]) AND t.user_id = $3
 			ON CONFLICT (note_id, tag_id) DO NOTHING`,
 			noteIDs, addIDs, userID); err != nil {
+			utils.LogRequestError(c, "BulkUpdateNoteTags: failed to add tags", err)
 			return c.Status(500).JSON(fiber.Map{"error": "Failed to add tags"})
 		}
 	}
@@ -167,11 +173,13 @@ func (h *TagsHandler) BulkUpdateNoteTags(c *fiber.Ctx) error {
 			  AND note_tags.note_id = ANY($1::uuid[])
 			  AND note_tags.tag_id = ANY($2::uuid[])`,
 			noteIDs, removeIDs, userID); err != nil {
+			utils.LogRequestError(c, "BulkUpdateNoteTags: failed to remove tags", err)
 			return c.Status(500).JSON(fiber.Map{"error": "Failed to remove tags"})
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
+		utils.LogRequestError(c, "BulkUpdateNoteTags: failed to update tags", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to update tags"})
 	}
 
