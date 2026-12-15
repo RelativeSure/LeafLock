@@ -14,7 +14,7 @@
  * └── /_auth (protected layout)
  *     ├── / - Dashboard
  *     ├── /settings
- *     ├── /account
+ *     ├── /account - Redirects to /settings (kept for old links)
  *     └── /manage - Folders and tags
  */
 
@@ -43,7 +43,6 @@ import { DashboardView } from './components/dashboard/dashboard-view'
 import { SettingsPage } from './components/settings/settings-page-new'
 import { FoldersTagsPage } from './components/management/folders-tags-page'
 
-import { AccountPage } from './components/account/account-page'
 import { InteractiveGridPattern } from './components/ui/interactive-grid-pattern'
 
 const ThemedToaster: React.FC = () => {
@@ -175,10 +174,14 @@ const settingsRoute = createRoute({
   component: SettingsPage,
 })
 
+// The old Account page duplicated Settings; keep its links working
 const accountRoute = createRoute({
   getParentRoute: () => protectedLayoutRoute,
   path: 'account',
-  component: AccountPage,
+  beforeLoad: ({ search }) => {
+    const { tab } = search as { tab?: string }
+    throw redirect({ to: '/settings', search: tab ? { tab } : {}, replace: true })
+  },
 })
 
 const manageRoute = createRoute({

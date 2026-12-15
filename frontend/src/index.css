@@ -136,6 +136,12 @@
   [data-sidebar='menu-button'] {
     min-height: 2.75rem;
   }
+
+  /* Keep counts centred on the taller rows */
+  [data-sidebar='menu-badge'] {
+    top: 50%;
+    transform: translateY(-50%);
+  }
 }
 
 /* TipTap: placeholder on an empty editor */

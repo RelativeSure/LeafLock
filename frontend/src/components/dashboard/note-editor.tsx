@@ -59,14 +59,21 @@ import {
   ShieldCheck,
   Pin,
   History,
+  FolderInput,
 } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { moveNoteToFolder } from '@/stores/moveToFolder'
 import {
   Dialog,
   DialogContent,
@@ -100,6 +107,7 @@ export function NoteEditor() {
     updateNote,
     selectNote,
     tags,
+    folders = [],
     createTag,
     isCreatingNote,
     saveDraftNote,
@@ -667,6 +675,25 @@ export function NoteEditor() {
                 <History className="h-4 w-4 mr-2" />
                 Version history
               </DropdownMenuItem>
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger disabled={isDraft}>
+                  <FolderInput className="h-4 w-4 mr-2" />
+                  Move to folder
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  <DropdownMenuRadioGroup
+                    value={selectedNote.folderId ?? ''}
+                    onValueChange={(value) => moveNoteToFolder(selectedNote.id, value || null)}
+                  >
+                    <DropdownMenuRadioItem value="">No folder</DropdownMenuRadioItem>
+                    {folders.map((folder) => (
+                      <DropdownMenuRadioItem key={folder.id} value={folder.id}>
+                        {folder.name}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={handleDelete} className="text-destructive">
                 <Trash2 className="h-4 w-4 mr-2" />

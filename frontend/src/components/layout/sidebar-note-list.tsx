@@ -20,21 +20,45 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
-import { FileText, Lock, Pin, ArrowUpDown, Trash2, Search, X, ListChecks } from 'lucide-react'
+import {
+  FileText,
+  FolderInput,
+  Lock,
+  Pin,
+  ArrowUpDown,
+  Trash2,
+  Search,
+  X,
+  ListChecks,
+} from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { BulkActionsBar } from './bulk-actions-bar'
 import { formatDistanceToNow } from 'date-fns'
 import { logger } from '@/lib/logger'
 import { toast } from 'sonner'
 import { moveToTrashWithUndo } from '@/stores/trashWithUndo'
+import { moveNoteToFolder } from '@/stores/moveToFolder'
 
 type SortOption = 'updated' | 'created' | 'title'
 
 export function SidebarNoteList() {
-  const { notes, selectedNote, selectedFolder, selectNote, updateNote } = useNotesStore()
+  const {
+    notes,
+    folders = [],
+    selectedNote,
+    selectedFolder,
+    selectedTag,
+    selectNote,
+    updateNote,
+  } = useNotesStore()
 
   const [sortBy, setSortBy] = useState<SortOption>('updated')
   const [searchQuery, setSearchQuery] = useState('')
@@ -105,6 +129,10 @@ export function SidebarNoteList() {
       filtered = filtered.filter((note) => note.folderId === selectedFolder)
     }
 
+    if (selectedTag) {
+      filtered = filtered.filter((note) => note.tags?.includes(selectedTag))
+    }
+
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase()
       filtered = filtered.filter((note) => {
@@ -124,7 +152,7 @@ export function SidebarNoteList() {
     }
 
     return filtered
-  }, [activeNotes, selectedFolder, searchQuery, decryptedNotes])
+  }, [activeNotes, selectedFolder, selectedTag, searchQuery, decryptedNotes])
 
   const sortedNotes = useMemo(() => {
     return [...filteredNotes].sort((a, b) => {
@@ -154,7 +182,7 @@ export function SidebarNoteList() {
   }, [filteredNotes, sortBy, decryptedNotes])
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="relative px-2 group-data-[collapsible=icon]:hidden">
         <Search className="absolute left-4 top-2 h-4 w-4 text-muted-foreground" />
         <SidebarInput
@@ -229,12 +257,7 @@ export function SidebarNoteList() {
         </div>
       )}
 
-      <div className="max-h-[40vh] min-w-0 flex-1 overflow-y-auto">
-        {/* Compact note count for collapsed state */}
-        <div className="group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:py-2 group-data-[collapsible=icon]:text-xs group-data-[collapsible=icon]:text-muted-foreground hidden">
-          <FileText className="h-3 w-3 mr-1" />
-          {sortedNotes.length}
-        </div>
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <SidebarMenu>
           {sortedNotes.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground px-2">
@@ -325,6 +348,25 @@ export function SidebarNoteList() {
                         <Pin className="h-4 w-4 mr-2" />
                         {note.pinned ? 'Unpin' : 'Pin'}
                       </ContextMenuItem>
+                      <ContextMenuSub>
+                        <ContextMenuSubTrigger>
+                          <FolderInput className="h-4 w-4 mr-2" />
+                          Move to folder
+                        </ContextMenuSubTrigger>
+                        <ContextMenuSubContent>
+                          <ContextMenuRadioGroup
+                            value={note.folderId ?? ''}
+                            onValueChange={(value) => moveNoteToFolder(note.id, value || null)}
+                          >
+                            <ContextMenuRadioItem value="">No folder</ContextMenuRadioItem>
+                            {folders.map((folder) => (
+                              <ContextMenuRadioItem key={folder.id} value={folder.id}>
+                                {folder.name}
+                              </ContextMenuRadioItem>
+                            ))}
+                          </ContextMenuRadioGroup>
+                        </ContextMenuSubContent>
+                      </ContextMenuSub>
                       <ContextMenuSeparator />
                       <ContextMenuItem
                         className="text-destructive"

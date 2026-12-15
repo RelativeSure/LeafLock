@@ -635,6 +635,20 @@ describe('notesStore', () => {
       })
     })
 
+    it('filters by a folder or a tag, never both', () => {
+      const { selectFolder, selectTag } = useNotesStore.getState()
+      selectFolder('folder-x')
+      selectTag('alpha')
+      expect(useNotesStore.getState()).toMatchObject({ selectedTag: 'alpha', selectedFolder: null })
+      selectFolder('folder-x')
+      expect(useNotesStore.getState()).toMatchObject({
+        selectedTag: null,
+        selectedFolder: 'folder-x',
+      })
+      selectFolder(null)
+      expect(useNotesStore.getState()).toMatchObject({ selectedTag: null, selectedFolder: null })
+    })
+
     it('moves notes to folder and updates state', async () => {
       await useNotesStore.getState().moveNotesToFolder(['note-1', 'note-2'], 'folder-x')
 

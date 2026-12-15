@@ -94,6 +94,7 @@ vi.mock('@/components/ui/sidebar', () => ({
   SidebarGroupContent: ({ children }: any) => (
     <div data-testid="sidebar-group-content">{children}</div>
   ),
+  SidebarMenuBadge: ({ children }: any) => <span data-testid="menu-badge">{children}</span>,
   SidebarGroupAction: ({ children, onClick, title, disabled }: any) => (
     <button onClick={onClick} title={title} disabled={disabled} data-testid="sidebar-group-action">
       {children}
@@ -316,7 +317,7 @@ describe('AppSidebar', () => {
 
     it('should render More Actions dropdown', () => {
       render(<AppSidebar />)
-      expect(screen.getByLabelText('More Actions')).toBeInTheDocument()
+      expect(screen.getByText('More').closest('button')).toBeInTheDocument()
     })
 
     it('should render the note list component', () => {
@@ -421,16 +422,14 @@ describe('AppSidebar', () => {
   describe('Tags', () => {
     it('should render Tags in dropdown menu', () => {
       render(<AppSidebar />)
-      const moreActionsButton = screen.getByLabelText('More Actions')
-      fireEvent.click(moreActionsButton)
+      fireEvent.click(screen.getByText('More').closest('button')!)
       const tagsButtons = screen.getAllByText('Tags')
       expect(tagsButtons.length).toBeGreaterThan(0)
     })
 
     it('should navigate to manage page when clicking Tags', () => {
       render(<AppSidebar />)
-      const moreActionsButton = screen.getByLabelText('More Actions')
-      fireEvent.click(moreActionsButton)
+      fireEvent.click(screen.getByText('More').closest('button')!)
       const tagsButtons = screen.getAllByText('Tags')
       // Click the first Tags button (the one in the dropdown menu)
       fireEvent.click(tagsButtons[0])
@@ -441,10 +440,8 @@ describe('AppSidebar', () => {
   })
 
   describe('Navigation', () => {
-    it('should navigate to home when clicking All Notes in dropdown', () => {
+    it('should navigate to home when clicking All Notes', () => {
       render(<AppSidebar />)
-      const moreActionsButton = screen.getByLabelText('More Actions')
-      fireEvent.click(moreActionsButton)
       const allNotesButton = screen.getByText('All Notes')
       fireEvent.click(allNotesButton)
 
@@ -595,8 +592,8 @@ describe('AppSidebar', () => {
       const userButton = userElements[0].closest('button')
       fireEvent.click(userButton!)
 
-      // Click the Settings option
-      const settingsButton = screen.getByText('Settings')
+      // Click the Settings option in the menu (the sidebar's Settings is a link)
+      const settingsButton = screen.getAllByText('Settings').find((el) => !el.closest('a'))!
       fireEvent.click(settingsButton)
 
       expect(mockNavigate).toHaveBeenCalledWith({ to: '/settings' })

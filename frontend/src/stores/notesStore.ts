@@ -109,6 +109,9 @@ interface NotesState {
    */
   selectedFolder: string | null
 
+  /** Tag name the note list is filtered by, or null. A folder and a tag never filter together. */
+  selectedTag: string | null
+
   /**
    * Global loading state for data operations
    * @type {boolean} true during API calls and data loading
@@ -244,15 +247,7 @@ interface NotesState {
    */
   selectFolder: (id: string | null) => void
 
-  /**
-   * Select tag for filtering (placeholder implementation)
-   * @param tagName - Tag name or null to clear selection
-   *
-   * @todo
-   * - Implement actual filtering logic
-   * - Connect to UI filtering components
-   * - Add to URL state for deep linking
-   */
+  /** Filter the note list by a tag name (clears the folder filter); null clears it. */
   selectTag: (tagName: string | null) => void
 
   /**
@@ -544,6 +539,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
   tags: [],
   selectedNote: null,
   selectedFolder: null,
+  selectedTag: null,
   isLoading: false,
   isCreatingNote: false,
   noteReloadToken: 0,
@@ -854,11 +850,11 @@ export const useNotesStore = create<NotesState>((set, get) => ({
   },
 
   selectFolder: (id: string | null) => {
-    set({ selectedFolder: id })
+    set({ selectedFolder: id, selectedTag: null })
   },
 
-  selectTag: (_tagName: string | null) => {
-    // Tag filtering isn't implemented yet.
+  selectTag: (tagName: string | null) => {
+    set({ selectedTag: tagName, selectedFolder: null })
   },
 
   createTag: async (tag: Partial<Tag>) => {
@@ -895,6 +891,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
             tags: note.tags.filter((t) => t !== tag.name),
           })),
           tags: state.tags.filter((t) => t.id !== id),
+          selectedTag: state.selectedTag === tag.name ? null : state.selectedTag,
         }))
       }
     } catch (error) {
