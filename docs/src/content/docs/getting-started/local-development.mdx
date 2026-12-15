@@ -149,17 +149,24 @@ curl http://localhost:8080/api/v1/health/ready
 
 ## Testing
 
-**Backend**:
+**Backend** (start the test Postgres on :5433 and Redis on :6380 first; tests that need them skip without):
 <Code code={`cd backend
-go test -v ./...                          # All tests
-go test -v ./handlers/share_links_test.go # Specific
-go test -v -cover ./...                   # With coverage`} language="bash" />
+make test-db-up
+go test -count=1 ./...                         # all packages
+go test -count=1 ./handlers/ -run ShareLink    # one package, matching tests
+go test -cover ./...                           # with coverage`} language="bash" />
 
 **Frontend**:
 <Code code={`cd frontend
-pnpm test                    # All tests
-pnpm test ShareDialog.test   # Specific
-pnpm test --coverage         # With coverage`} language="bash" />
+pnpm test                                      # all unit tests (Vitest)
+pnpm exec vitest run src/stores                # one folder
+pnpm run check-all                             # typecheck, lint, format, tests`} language="bash" />
+
+**End to end** (Playwright, against the running stack):
+<Code code={`RATE_LIMIT_MODE=relaxed make up
+make e2e`} language="bash" />
+
+**Lighthouse** (`.github/workflows/ci-frontend-lighthouse.yml`) runs on pull requests that touch `frontend/`. It builds the frontend, serves it with `pnpm preview` (no backend, so pages are audited signed out), and audits `/login` and `/register` three times each with `pnpm run lhci` (`frontend/lighthouserc.json`). It fails when a category's median score is below its threshold: performance 0.8; accessibility, best practices and SEO 0.9. Run it locally after `pnpm run build` with Chrome installed; set `CHROME_PATH` if Chrome isn't on the `PATH`.
 
 ## Common Tasks
 
