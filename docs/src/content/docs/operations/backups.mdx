@@ -1,72 +1,64 @@
 ---
 title: Backups
-description: Configure and verify encrypted backups for LeafLock data
+description: What to back up for LeafLock, and how to restore it
 sidebar:
   order: 2
 ---
 
 import { Aside, Code } from '@astrojs/starlight/components';
 
-## What Gets Backed Up
+## What to keep
 
-- PostgreSQL (notes, templates, collaboration metadata)
-- Redis keyspace (sessions, rate-limiter buckets, share-link cache)
-- Generated archives are encrypted and streamed to the configured S3-compatible bucket.
+| Data | Where | Back up? |
+| --- | --- | --- |
+| Users, notes, versions, folders, tags, templates, share links | PostgreSQL | Yes |
+| `AUTH_SECRET` | Your secret store | Yes, separately from the dumps |
+| Sessions, pending MFA logins, share-link cache, rate limits | Redis | No. Losing Redis only logs everyone out. |
 
-The backup runner is controlled by environment variables outlined in `/getting-started/environment-variables`.
+Notes and titles are stored encrypted with keys derived from each user's password, so a dump holds no readable note content. A restore brings them back only for users who still know their password; an operator can't recover a forgotten one.
 
-## Configuration
+Share links, templates and MFA secrets are encrypted on the server with `AUTH_SECRET`. Restore a dump with a different `AUTH_SECRET` and those become unreadable, and every session is invalid.
 
-Set these variables before launching the backup service:
+## Docker Compose
 
-<Code
-  code={`ENABLE_BACKUPS=true
-BACKUP_S3_ENDPOINT=https://s3.your-cloud.com
-BACKUP_S3_BUCKET=leaflock-backups
-BACKUP_S3_ACCESS_KEY=...
-BACKUP_S3_SECRET_KEY=...
-BACKUP_SCHEDULE="0 */6 * * *"   # every six hours
-BACKUP_ENCRYPTION_KEY=<32-byte base64>`}
-  language="env"
-/>
-
-The schedule uses cron syntax. Choose a frequency that matches your RPO/RTO requirements.
-
-## Observability
-
-Metrics exposed at `/metrics`:
-
-- `leaflock_backups_total{status="success|failed"}` – run outcomes.
-- `leaflock_backup_duration_seconds` – histogram of runtime.
-- `leaflock_backup_size_bytes` – last archive size (compressed).
-
-<Aside type="tip">
-Add alerts for “no successful backup in 24h” and “backup duration p95 > 10 minutes.” See `/operations/monitoring` for example PromQL.
-</Aside>
-
-## Restore Test (Docker Example)
+The `postgres` service uses user `postgres` and database `leaflock` unless `POSTGRES_USER` or `POSTGRES_DB` say otherwise.
 
 <Code
-  code={`# Stop write traffic
-docker compose stop backend frontend
+  code={`# Dump (custom format, compressed)
+docker compose exec -T postgres pg_dump -U postgres -Fc leaflock > leaflock-$(date +%F).dump
 
-# Restore PostgreSQL
-aws s3 cp s3://leaflock-backups/latest.sql.gz - | \\
-  gunzip | docker compose exec -T postgres psql -U postgres notes
-
-# Restore Redis (if snapshotted)
-aws s3 cp s3://leaflock-backups/latest.rdb ./dump.rdb
-docker compose cp dump.rdb redis:/data/dump.rdb
-docker compose start backend frontend`}
+# Restore into the running database
+docker compose stop backend
+docker compose exec -T postgres pg_restore -U postgres -d leaflock --clean --if-exists < leaflock-2026-12-15.dump
+docker compose start backend`}
   language="bash"
 />
 
-Adapt commands for Kubernetes by using `kubectl exec` or job-based restores.
+## Helm
 
-## Failure Modes
+With the bundled PostgreSQL and a release named `leaflock`, the pod is `leaflock-postgresql-0` and the backend Deployment `leaflock-backend`. The user and database are both `notes` (`postgresql.auth` in `values.yaml`).
 
-- **No archives uploading**: check runner logs for S3 credential errors. Ensure network access to the endpoint.
-- **Backups completing but too large**: verify garbage collection of deleted notes; run `cleanup_old_deleted_notes()` via `services/cleanup.go`.
-- **Restore missing templates**: include the template seed files (`backend/templates/`) in source control; backups capture database rows, not local seed files.
+<Code
+  code={`kubectl -n leaflock exec leaflock-postgresql-0 -- \\
+  pg_dump -U notes -Fc notes > leaflock-$(date +%F).dump
 
-Document each successful restore drill to satisfy compliance and keep muscle memory fresh.
+kubectl -n leaflock scale deploy/leaflock-backend --replicas=0
+kubectl -n leaflock exec -i leaflock-postgresql-0 -- \\
+  pg_restore -U notes -d notes --clean --if-exists < leaflock-2026-12-15.dump
+kubectl -n leaflock scale deploy/leaflock-backend --replicas=2`}
+  language="bash"
+/>
+
+With `externalDatabase`, use your provider's backups or run `pg_dump` against it directly.
+
+<Aside type="caution">
+`scripts/backup.sh` and the chart's `backup` CronJob don't work as shipped: nothing builds the `leaflock/backup` image they need (#897).
+</Aside>
+
+## After a restore
+
+1. Start the backend. It runs migrations at startup, so a dump from an older version is brought up to the current schema.
+2. Check `curl http://localhost:8080/api/v1/health/ready`.
+3. Log in and open a note to confirm it decrypts.
+
+Test a restore into a scratch database now and then. A dump you've never restored is a guess.
