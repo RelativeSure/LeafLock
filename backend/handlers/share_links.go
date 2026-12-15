@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 
 	"leaflock/crypto"
@@ -43,10 +45,12 @@ type CreateShareLinkRequest struct {
 	Password   *string `json:"password,omitempty"`   // Optional password protection
 }
 
-// ShareLinkResponse represents a share link
+// ShareLinkResponse represents a share link. Token and ShareURL are set only
+// in the create response: the server keeps just a SHA-256 of the token (#874),
+// so it can't show the link again.
 type ShareLinkResponse struct {
 	ID             string  `json:"id"`
-	Token          string  `json:"token"`
+	Token          string  `json:"token,omitempty"`
 	NoteID         string  `json:"note_id"`
 	Permission     string  `json:"permission"`
 	ExpiresAt      *string `json:"expires_at,omitempty"`
@@ -56,7 +60,7 @@ type ShareLinkResponse struct {
 	HasPassword    bool    `json:"has_password"`
 	CreatedAt      string  `json:"created_at"`
 	LastAccessedAt *string `json:"last_accessed_at,omitempty"`
-	ShareURL       string  `json:"share_url"`
+	ShareURL       string  `json:"share_url,omitempty"`
 }
 
 // CreateShareLink implements secure note sharing with granular access controls
@@ -69,7 +73,7 @@ type ShareLinkResponse struct {
 //
 // Security Architecture & Token Management:
 // - Cryptographically secure random token generation (URL-safe)
-// - Tokens stored as salted hashes to prevent database compromise
+// - Only a SHA-256 of the token is stored (Postgres and Redis); the token is returned once, on create
 // - Redis caching for performance with automatic cache invalidation
 // - Token binding to specific note and owner for authorization
 // - Automatic expiration and usage limit enforcement
@@ -98,7 +102,7 @@ type ShareLinkResponse struct {
 // Token Generation & Storage:
 // 1. Cryptographically secure random bytes generated
 // 2. Token encoded as URL-safe string for sharing
-// 3. Token hashed with salt for database storage
+// 3. Only its SHA-256 is stored; the token and share_url are in this response and nowhere else
 // 4. Cache entry created in Redis for performance
 // 5. Database record created with all sharing parameters
 //
@@ -190,12 +194,13 @@ func (h *ShareLinksHandler) CreateShareLink(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
 	}
 
-	// Generate unique token
+	// The token goes back to the owner once; only its hash is stored
 	token, err := services.GenerateToken()
 	if err != nil {
 		utils.LogRequestError(c, "CreateShareLink: failed to generate token", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to generate share link"})
 	}
+	tokenHash := services.HashToken(token)
 
 	// Calculate expiration
 	var expiresAt *time.Time
@@ -224,10 +229,10 @@ func (h *ShareLinksHandler) CreateShareLink(c *fiber.Ctx) error {
 	var linkID uuid.UUID
 	var createdAt time.Time
 	err = h.db.QueryRow(ctx, `
-		INSERT INTO share_links (note_id, token, permission, password_hash, expires_at, max_uses, created_by)
+		INSERT INTO share_links (note_id, token_hash, permission, password_hash, expires_at, max_uses, created_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id, created_at`,
-		noteID, token, req.Permission, passwordHash, expiresAt, req.MaxUses, userID).
+		noteID, tokenHash, req.Permission, passwordHash, expiresAt, req.MaxUses, userID).
 		Scan(&linkID, &createdAt)
 
 	if err != nil {
@@ -250,7 +255,7 @@ func (h *ShareLinksHandler) CreateShareLink(c *fiber.Ctx) error {
 		cacheData.MaxUses = *req.MaxUses
 	}
 
-	if err := h.shareLinkService.CacheShareLink(ctx, token, cacheData); err != nil {
+	if err := h.shareLinkService.CacheShareLink(ctx, tokenHash, cacheData); err != nil {
 		// Log warning but don't fail the request
 		utils.LogRequestError(c, "CreateShareLink: failed to cache share link", err)
 	}
@@ -318,7 +323,7 @@ func (h *ShareLinksHandler) GetNoteShareLinks(c *fiber.Ctx) error {
 
 	// Get share links
 	rows, err := h.db.Query(ctx, `
-		SELECT id, token, permission, expires_at, max_uses, use_count, is_active,
+		SELECT id, permission, expires_at, max_uses, use_count, is_active,
 			   password_hash IS NOT NULL as has_password, created_at, last_accessed_at
 		FROM share_links
 		WHERE note_id = $1
@@ -336,7 +341,7 @@ func (h *ShareLinksHandler) GetNoteShareLinks(c *fiber.Ctx) error {
 		var expiresAt, lastAccessedAt *time.Time
 		var createdAt time.Time
 
-		if err := rows.Scan(&linkID, &link.Token, &link.Permission, &expiresAt, &link.MaxUses,
+		if err := rows.Scan(&linkID, &link.Permission, &expiresAt, &link.MaxUses,
 			&link.UseCount, &link.IsActive, &link.HasPassword, &createdAt, &lastAccessedAt); err != nil {
 			continue
 		}
@@ -344,7 +349,6 @@ func (h *ShareLinksHandler) GetNoteShareLinks(c *fiber.Ctx) error {
 		link.ID = linkID.String()
 		link.NoteID = noteID.String()
 		link.CreatedAt = createdAt.Format(time.RFC3339)
-		link.ShareURL = buildShareURL(c, link.Token)
 
 		if expiresAt != nil {
 			expiryStr := expiresAt.Format(time.RFC3339)
@@ -375,7 +379,7 @@ func (h *ShareLinksHandler) GetAllUserShareLinks(c *fiber.Ctx) error {
 
 	// Get all user's share links with note titles
 	rows, err := h.db.Query(ctx, `
-		SELECT sl.id, sl.token, sl.note_id, n.title_encrypted, sl.permission,
+		SELECT sl.id, sl.note_id, n.title_encrypted, sl.permission,
 			   sl.expires_at, sl.max_uses, sl.use_count, sl.is_active,
 			   sl.password_hash IS NOT NULL as has_password,
 			   sl.created_at, sl.last_accessed_at
@@ -392,7 +396,7 @@ func (h *ShareLinksHandler) GetAllUserShareLinks(c *fiber.Ctx) error {
 	links := []fiber.Map{}
 	for rows.Next() {
 		var linkID, noteID uuid.UUID
-		var token, permission string
+		var permission string
 		var titleEncrypted []byte
 		var expiresAt, lastAccessedAt *time.Time
 		var maxUses *int
@@ -400,7 +404,7 @@ func (h *ShareLinksHandler) GetAllUserShareLinks(c *fiber.Ctx) error {
 		var isActive, hasPassword bool
 		var createdAt time.Time
 
-		if err := rows.Scan(&linkID, &token, &noteID, &titleEncrypted, &permission,
+		if err := rows.Scan(&linkID, &noteID, &titleEncrypted, &permission,
 			&expiresAt, &maxUses, &useCount, &isActive, &hasPassword,
 			&createdAt, &lastAccessedAt); err != nil {
 			continue
@@ -414,7 +418,6 @@ func (h *ShareLinksHandler) GetAllUserShareLinks(c *fiber.Ctx) error {
 
 		linkData := fiber.Map{
 			"id":           linkID.String(),
-			"token":        token,
 			"note_id":      noteID.String(),
 			"note_title":   string(title),
 			"permission":   permission,
@@ -422,7 +425,6 @@ func (h *ShareLinksHandler) GetAllUserShareLinks(c *fiber.Ctx) error {
 			"is_active":    isActive,
 			"has_password": hasPassword,
 			"created_at":   createdAt.Format(time.RFC3339),
-			"share_url":    buildShareURL(c, token),
 		}
 
 		if expiresAt != nil {
@@ -443,40 +445,41 @@ func (h *ShareLinksHandler) GetAllUserShareLinks(c *fiber.Ctx) error {
 
 // RevokeShareLink godoc
 // @Summary Revoke a share link
-// @Description Revoke (deactivate) a share link by token
+// @Description Revoke (deactivate) a share link by its ID
 // @Tags ShareLinks
 // @Security BearerAuth
-// @Param token path string true "Share link token"
+// @Param id path string true "Share link ID"
 // @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{} "Invalid share link ID"
 // @Failure 404 {object} map[string]interface{} "Share link not found"
-// @Router /share-links/{token} [delete]
+// @Router /share-links/{id} [delete]
 func (h *ShareLinksHandler) RevokeShareLink(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
-	token := c.Params("token")
+	linkID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "Invalid share link ID"})
+	}
 	ctx := context.Background()
 
-	// Update link to inactive
-	result, err := h.db.Exec(ctx, `
+	var tokenHash string
+	err = h.db.QueryRow(ctx, `
 		UPDATE share_links
 		SET is_active = false
-		WHERE token = $1 AND created_by = $2`,
-		token, userID)
-
+		WHERE id = $1 AND created_by = $2
+		RETURNING token_hash`,
+		linkID, userID).Scan(&tokenHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c.Status(404).JSON(fiber.Map{"error": "Share link not found"})
+	}
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to revoke share link"})
 	}
 
-	if result.RowsAffected() == 0 {
-		return c.Status(404).JSON(fiber.Map{"error": "Share link not found"})
-	}
-
-	// Invalidate cache
-	if err := h.shareLinkService.InvalidateShareLink(ctx, token); err != nil {
+	if err := h.shareLinkService.InvalidateShareLink(ctx, tokenHash); err != nil {
 		utils.LogRequestError(c, "RevokeShareLink: failed to invalidate cache", err)
 	}
 
-	// Log the action
-	h.auditLog(userID, "revoke_share_link", fiber.Map{"token": token})
+	h.auditLog(userID, "revoke_share_link", fiber.Map{"link_id": linkID})
 
 	return c.JSON(fiber.Map{"message": "Share link revoked successfully"})
 }
@@ -488,14 +491,18 @@ func (h *ShareLinksHandler) RevokeShareLink(c *fiber.Ctx) error {
 // @Accept json
 // @Produce json
 // @Security BearerAuth
-// @Param token path string true "Share link token"
+// @Param id path string true "Share link ID"
 // @Param request body map[string]interface{} true "Update fields"
 // @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{} "Invalid share link ID"
 // @Failure 404 {object} map[string]interface{} "Share link not found"
-// @Router /share-links/{token} [put]
+// @Router /share-links/{id} [put]
 func (h *ShareLinksHandler) UpdateShareLink(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
-	token := c.Params("token")
+	linkID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "Invalid share link ID"})
+	}
 	ctx := context.Background()
 
 	var req map[string]interface{}
@@ -505,7 +512,7 @@ func (h *ShareLinksHandler) UpdateShareLink(c *fiber.Ctx) error {
 
 	// Build update query dynamically based on provided fields
 	updates := []string{}
-	args := []interface{}{token, userID}
+	args := []interface{}{linkID, userID}
 	argPos := 3
 
 	if expiresIn, ok := req["expires_in"].(string); ok {
@@ -531,29 +538,28 @@ func (h *ShareLinksHandler) UpdateShareLink(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "No fields to update"})
 	}
 
-	// Execute update
 	query := fmt.Sprintf(`
 		UPDATE share_links
 		SET %s
-		WHERE token = $1 AND created_by = $2
+		WHERE id = $1 AND created_by = $2
+		RETURNING token_hash
 	`, strings.Join(updates, ", "))
 
-	result, err := h.db.Exec(ctx, query, args...)
+	var tokenHash string
+	err = h.db.QueryRow(ctx, query, args...).Scan(&tokenHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c.Status(404).JSON(fiber.Map{"error": "Share link not found"})
+	}
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to update share link"})
 	}
 
-	if result.RowsAffected() == 0 {
-		return c.Status(404).JSON(fiber.Map{"error": "Share link not found"})
-	}
-
-	// Invalidate cache to force refresh
-	if err := h.shareLinkService.InvalidateShareLink(ctx, token); err != nil {
+	// Drop the cached copy so the next access reads the new values
+	if err := h.shareLinkService.InvalidateShareLink(ctx, tokenHash); err != nil {
 		utils.LogRequestError(c, "UpdateShareLink: failed to invalidate cache", err)
 	}
 
-	// Log the action
-	h.auditLog(userID, "update_share_link", fiber.Map{"token": token})
+	h.auditLog(userID, "update_share_link", fiber.Map{"link_id": linkID})
 
 	return c.JSON(fiber.Map{"message": "Share link updated successfully"})
 }
@@ -739,10 +745,12 @@ func (h *ShareLinksHandler) auditLog(userID uuid.UUID, action string, metadata f
 		return
 	}
 
+	// audit_log has a jsonb metadata column; there is no metadata_encrypted,
+	// so this insert used to fail and nothing was recorded
 	if _, err := h.db.Exec(ctx, `
-		INSERT INTO audit_log (user_id, action, resource_type, metadata_encrypted)
+		INSERT INTO audit_log (user_id, action, resource_type, metadata)
 		VALUES ($1, $2, $3, $4)`,
-		userID, action, "share_link", metadataJSON,
+		userID, action, "share_link", string(metadataJSON),
 	); err != nil {
 		metrics.IncrementError("audit_log", "share_link")
 	}

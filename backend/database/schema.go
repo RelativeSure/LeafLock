@@ -543,7 +543,7 @@ CREATE INDEX IF NOT EXISTS idx_notes_folder ON notes(folder_id);
 CREATE TABLE IF NOT EXISTS share_links (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     note_id UUID REFERENCES notes(id) ON DELETE CASCADE NOT NULL,
-    token TEXT UNIQUE NOT NULL, -- URL-safe random token
+    token_hash TEXT NOT NULL, -- hex SHA-256 of the URL token (unique index below); the token itself is never stored
     permission TEXT CHECK (permission IN ('read', 'write')) NOT NULL,
     password_hash TEXT, -- Optional password protection (Argon2id)
     expires_at TIMESTAMPTZ, -- NULL for never expires
@@ -557,7 +557,23 @@ CREATE TABLE IF NOT EXISTS share_links (
 );
 
 -- Share links indexes for fast lookups
-CREATE INDEX IF NOT EXISTS idx_share_links_token ON share_links(token) WHERE is_active = true;
+-- Existing databases (#874): replace the raw token with its SHA-256, in place,
+-- so links already handed out keep working. Dropping the column drops its index.
+ALTER TABLE share_links ADD COLUMN IF NOT EXISTS token_hash TEXT;
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'share_links' AND column_name = 'token'
+    ) THEN
+        UPDATE share_links
+        SET token_hash = encode(sha256(convert_to(token, 'UTF8')), 'hex')
+        WHERE token_hash IS NULL;
+        ALTER TABLE share_links DROP COLUMN token;
+    END IF;
+END $$;
+ALTER TABLE share_links ALTER COLUMN token_hash SET NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_share_links_token_hash ON share_links(token_hash);
 CREATE INDEX IF NOT EXISTS idx_share_links_note ON share_links(note_id);
 CREATE INDEX IF NOT EXISTS idx_share_links_created_by ON share_links(created_by);
 CREATE INDEX IF NOT EXISTS idx_share_links_expires ON share_links(expires_at) WHERE expires_at IS NOT NULL AND is_active = true;

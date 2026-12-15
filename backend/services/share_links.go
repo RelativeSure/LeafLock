@@ -3,13 +3,32 @@ package services
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 )
+
+// Cache keys hold the SHA-256 of the token, never the token (#874). Older
+// versions used "share_link:<token>"; PurgeLegacyCacheKeys removes those.
+const (
+	cacheKeyPrefix       = "share_link_hash:"
+	legacyCacheKeyPrefix = "share_link:"
+)
+
+func cacheKey(tokenHash string) string { return cacheKeyPrefix + tokenHash }
+
+// HashToken returns the hex SHA-256 of a share-link token: what Postgres and
+// Redis store. SHA-256 is enough for 32 random bytes, and it runs on every
+// request to /share/:token, so it must stay fast.
+func HashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
 
 // ShareLinkCache represents cached share link data in Redis
 type ShareLinkCache struct {
@@ -81,11 +100,11 @@ func GenerateToken() (string, error) {
 // Data Storage:
 // - JSON serialization provides human-readable debugging
 // - Complete metadata storage enables authorization decisions
-// - No sensitive data (passwords stored separately with bcrypt)
+// - No sensitive data (password hashes stay in Postgres, Argon2id)
 // - Atomic operations ensure data consistency
 //
 // Key Design:
-// - Pattern: "share_link:{token}" enables pattern matching for cleanup
+// - Key: "share_link_hash:<sha256 of token>"; the token itself never reaches Redis
 // - Token-based lookup provides O(1) retrieval performance
 // - Redis key expiration handles automatic cleanup
 //
@@ -95,8 +114,8 @@ func GenerateToken() (string, error) {
 // - Provides detailed error context for debugging
 //
 // Performance: O(1) for Redis SET operation, suitable for high-traffic scenarios.
-func (s *ShareLinkService) CacheShareLink(ctx context.Context, token string, data ShareLinkCache) error {
-	key := fmt.Sprintf("share_link:%s", token)
+func (s *ShareLinkService) CacheShareLink(ctx context.Context, tokenHash string, data ShareLinkCache) error {
+	key := cacheKey(tokenHash)
 
 	// Serialize data to JSON
 	jsonData, err := json.Marshal(data)
@@ -155,8 +174,8 @@ func (s *ShareLinkService) CacheShareLink(ctx context.Context, token string, dat
 //
 // Performance: O(1) Redis GET operation, suitable for frequent access patterns.
 // The function is designed to be called on every share link access.
-func (s *ShareLinkService) GetShareLink(ctx context.Context, token string) (*ShareLinkCache, error) {
-	key := fmt.Sprintf("share_link:%s", token)
+func (s *ShareLinkService) GetShareLink(ctx context.Context, tokenHash string) (*ShareLinkCache, error) {
+	key := cacheKey(tokenHash)
 
 	// Retrieve from Redis
 	jsonData, err := s.rdb.Get(ctx, key).Result()
@@ -182,7 +201,7 @@ func (s *ShareLinkService) GetShareLink(ctx context.Context, token string) (*Sha
 	// - Provides immediate feedback to users
 	if !data.ExpiresAt.IsZero() && time.Now().After(data.ExpiresAt) {
 		// Delete expired link from cache
-		_ = s.InvalidateShareLink(ctx, token)
+		_ = s.InvalidateShareLink(ctx, tokenHash)
 		return nil, nil
 	}
 
@@ -190,8 +209,8 @@ func (s *ShareLinkService) GetShareLink(ctx context.Context, token string) (*Sha
 }
 
 // InvalidateShareLink removes share link from Redis cache
-func (s *ShareLinkService) InvalidateShareLink(ctx context.Context, token string) error {
-	key := fmt.Sprintf("share_link:%s", token)
+func (s *ShareLinkService) InvalidateShareLink(ctx context.Context, tokenHash string) error {
+	key := cacheKey(tokenHash)
 
 	if err := s.rdb.Del(ctx, key).Err(); err != nil {
 		return fmt.Errorf("failed to invalidate share link: %w", err)
@@ -223,9 +242,9 @@ func (s *ShareLinkService) InvalidateShareLink(ctx context.Context, token string
 //
 // Performance: O(1) for read + O(1) for write = O(1) total operation.
 // Suitable for real-time usage tracking on each link access.
-func (s *ShareLinkService) IncrementUseCount(ctx context.Context, token string) error {
+func (s *ShareLinkService) IncrementUseCount(ctx context.Context, tokenHash string) error {
 	// Get current data
-	data, err := s.GetShareLink(ctx, token)
+	data, err := s.GetShareLink(ctx, tokenHash)
 	if err != nil {
 		return err
 	}
@@ -237,7 +256,7 @@ func (s *ShareLinkService) IncrementUseCount(ctx context.Context, token string) 
 	data.UseCount++
 
 	// Update cache
-	return s.CacheShareLink(ctx, token, *data)
+	return s.CacheShareLink(ctx, tokenHash, *data)
 }
 
 // InvalidateNoteShareLinks removes all share links for a specific note from cache
@@ -253,7 +272,7 @@ func (s *ShareLinkService) IncrementUseCount(ctx context.Context, token string) 
 //
 // Implementation Strategy:
 // - Uses Redis SCAN for efficient iteration (avoids blocking KEYS command)
-// - Pattern matching on "share_link:*" keys
+// - Pattern matching on "share_link_hash:*" keys
 // - Content-based filtering by note ID (prevents false positives)
 // - Batch deletion for efficiency
 //
@@ -277,7 +296,7 @@ func (s *ShareLinkService) InvalidateNoteShareLinks(ctx context.Context, noteID 
 	//
 	// The trade-off is complexity: SCAN requires multiple calls and
 	// cursor management, but provides much better production characteristics.
-	pattern := "share_link:*"
+	pattern := cacheKeyPrefix + "*"
 	var cursor uint64
 	var keys []string
 
@@ -344,11 +363,11 @@ func (s *ShareLinkService) InvalidateNoteShareLinks(ctx context.Context, noteID 
 //
 // Performance: O(1) Redis EXPIRE operation, minimal overhead.
 // Suitable for calling on every access to "permanent" share links.
-func (s *ShareLinkService) RefreshTTL(ctx context.Context, token string) error {
-	key := fmt.Sprintf("share_link:%s", token)
+func (s *ShareLinkService) RefreshTTL(ctx context.Context, tokenHash string) error {
+	key := cacheKey(tokenHash)
 
 	// Get current data to check if it has expiration
-	data, err := s.GetShareLink(ctx, token)
+	data, err := s.GetShareLink(ctx, tokenHash)
 	if err != nil {
 		return err
 	}
@@ -372,4 +391,28 @@ func (s *ShareLinkService) RefreshTTL(ctx context.Context, token string) error {
 	}
 
 	return nil
+}
+
+// PurgeLegacyCacheKeys deletes cache entries written before #874, whose keys
+// contain the raw token. Run once at startup; a miss falls back to Postgres.
+func (s *ShareLinkService) PurgeLegacyCacheKeys(ctx context.Context) (int, error) {
+	var cursor uint64
+	deleted := 0
+	for {
+		keys, next, err := s.rdb.Scan(ctx, cursor, legacyCacheKeyPrefix+"*", 200).Result()
+		if err != nil {
+			return deleted, fmt.Errorf("scan legacy share link keys: %w", err)
+		}
+		if len(keys) > 0 {
+			n, err := s.rdb.Del(ctx, keys...).Result()
+			if err != nil {
+				return deleted, fmt.Errorf("delete legacy share link keys: %w", err)
+			}
+			deleted += int(n)
+		}
+		if next == 0 {
+			return deleted, nil
+		}
+		cursor = next
+	}
 }

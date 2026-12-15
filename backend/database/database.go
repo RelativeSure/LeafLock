@@ -18,7 +18,7 @@ import (
 )
 
 // MigrationSchemaVersion tracks the current schema version
-const MigrationSchemaVersion = "2025.11.30.001" // Fix SQL comment syntax and email_plaintext migration
+const MigrationSchemaVersion = "2026.12.15.001" // Share links store a SHA-256 of the token (#874)
 
 // migrationLockKey is the pg_advisory_xact_lock key that serializes migrations.
 const migrationLockKey int64 = 0x4c6561664c6f636b // "LeafLock"

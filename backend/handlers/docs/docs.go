@@ -1581,7 +1581,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/share-links/{token}": {
+        "/share-links/{id}": {
             "put": {
                 "security": [
                     {
@@ -1602,8 +1602,8 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Share link token",
-                        "name": "token",
+                        "description": "Share link ID",
+                        "name": "id",
                         "in": "path",
                         "required": true
                     },
@@ -1641,7 +1641,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Revoke (deactivate) a share link by token",
+                "description": "Revoke (deactivate) a share link by its ID",
                 "tags": [
                     "ShareLinks"
                 ],
@@ -1649,8 +1649,8 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Share link token",
-                        "name": "token",
+                        "description": "Share link ID",
+                        "name": "id",
                         "in": "path",
                         "required": true
                     }

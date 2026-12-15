@@ -1579,7 +1579,7 @@
                 }
             }
         },
-        "/share-links/{token}": {
+        "/share-links/{id}": {
             "put": {
                 "security": [
                     {
@@ -1600,8 +1600,8 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Share link token",
-                        "name": "token",
+                        "description": "Share link ID",
+                        "name": "id",
                         "in": "path",
                         "required": true
                     },
@@ -1639,7 +1639,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Revoke (deactivate) a share link by token",
+                "description": "Revoke (deactivate) a share link by its ID",
                 "tags": [
                     "ShareLinks"
                 ],
@@ -1647,8 +1647,8 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Share link token",
-                        "name": "token",
+                        "description": "Share link ID",
+                        "name": "id",
                         "in": "path",
                         "required": true
                     }

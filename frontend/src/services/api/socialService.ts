@@ -102,17 +102,18 @@ class SocialService extends ApiClient {
     return response?.share_links ?? []
   }
 
-  async revokeShareLink(token: string): Promise<void> {
-    await this.request(`/share-links/${token}`, {
+  // Links are addressed by ID: the server keeps only a hash of the token (#874)
+  async revokeShareLink(linkId: string): Promise<void> {
+    await this.request(`/share-links/${linkId}`, {
       method: 'DELETE',
     })
   }
 
   async updateShareLink(
-    token: string,
+    linkId: string,
     options: UpdateShareLinkOptions
   ): Promise<{ message: string }> {
-    return this.request<{ message: string }>(`/share-links/${token}`, {
+    return this.request<{ message: string }>(`/share-links/${linkId}`, {
       method: 'PUT',
       body: JSON.stringify(options),
     })
