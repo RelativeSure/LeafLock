@@ -137,7 +137,7 @@ Example assign tag request:
   language="http"
 />
 <Aside type="note">
-Public access uses <code>GET /api/v1/share/:token</code> without authentication. Middleware hydrates note metadata via PostgreSQL + Redis.
+The response holds <code>token</code> and <code>share_url</code>. They appear only here: the server stores a SHA-256 of the token, so the list endpoints can't show the link again. Revoke or update a link by its <code>id</code> (<code>DELETE</code>/<code>PUT /api/v1/share-links/:id</code>). Public access uses <code>GET /api/v1/share/:token</code> without authentication.
 </Aside>
 </TabItem>
 </Tabs>

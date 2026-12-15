@@ -172,10 +172,10 @@ describe('socialService', () => {
       const { socialService, requestSpy } = await setupSocialService()
       requestSpy.mockResolvedValue({})
 
-      await socialService.revokeShareLink('share-token')
+      await socialService.revokeShareLink('link-1')
 
       expect(requestSpy).toHaveBeenCalledWith(
-        '/share-links/share-token',
+        '/share-links/link-1',
         expect.objectContaining({ method: 'DELETE' })
       )
     })
@@ -184,10 +184,10 @@ describe('socialService', () => {
       const { socialService, requestSpy } = await setupSocialService()
       requestSpy.mockResolvedValue({ message: 'Share link updated successfully' })
 
-      const result = await socialService.updateShareLink('share-token', { expires_in: '30d' })
+      const result = await socialService.updateShareLink('link-1', { expires_in: '30d' })
 
       expect(requestSpy).toHaveBeenCalledWith(
-        '/share-links/share-token',
+        '/share-links/link-1',
         expect.objectContaining({
           method: 'PUT',
           body: JSON.stringify({ expires_in: '30d' }),

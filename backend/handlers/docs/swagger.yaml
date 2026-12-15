@@ -1286,13 +1286,13 @@ paths:
       summary: Get all user's share links
       tags:
       - ShareLinks
-  /share-links/{token}:
+  /share-links/{id}:
     delete:
-      description: Revoke (deactivate) a share link by token
+      description: Revoke (deactivate) a share link by its ID
       parameters:
-      - description: Share link token
+      - description: Share link ID
         in: path
-        name: token
+        name: id
         required: true
         type: string
       responses:
@@ -1317,9 +1317,9 @@ paths:
       description: Update share link properties (extend expiry, change permission,
         etc.)
       parameters:
-      - description: Share link token
+      - description: Share link ID
         in: path
-        name: token
+        name: id
         required: true
         type: string
       - description: Update fields

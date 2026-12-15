@@ -171,6 +171,18 @@ func main() {
 		readyState.MarkRedisReady()
 	}()
 
+	// Share-link cache keys used to contain the raw token (#874): delete them
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		n, err := services.NewShareLinkService(rdb).PurgeLegacyCacheKeys(ctx)
+		if err != nil {
+			log.Printf("Warning: removing legacy share link cache keys failed: %v", err)
+		} else if n > 0 {
+			log.Printf("Removed %d legacy share link cache keys", n)
+		}
+	}()
+
 	services.StartCleanupService(db)
 
 	log.Printf("⏱️  Async initialization tasks started in %v", time.Since(initStart))

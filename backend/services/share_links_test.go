@@ -7,6 +7,7 @@ import (
 
 	miniredis "github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/require"
 )
 
 func newTestShareLinkService(t *testing.T) (*ShareLinkService, *miniredis.Miniredis) {
@@ -79,7 +80,7 @@ func TestShareLinkCacheLifecycle(t *testing.T) {
 		t.Fatalf("expected share link to be removed after invalidate")
 	}
 
-	if _, err := minidb.Get("share_link:" + token); err == nil {
+	if _, err := minidb.Get(cacheKeyPrefix + token); err == nil {
 		t.Fatalf("expected key to be deleted from redis")
 	}
 }
@@ -103,11 +104,11 @@ func TestInvalidateNoteShareLinks(t *testing.T) {
 		t.Fatalf("InvalidateNoteShareLinks returned error: %v", err)
 	}
 
-	if minidb.Exists("share_link:token1") || minidb.Exists("share_link:token3") {
+	if minidb.Exists(cacheKeyPrefix+"token1") || minidb.Exists(cacheKeyPrefix+"token3") {
 		t.Fatalf("expected note-a share links to be removed")
 	}
-	if !minidb.Exists("share_link:token2") {
-		t.Fatalf("expected share_link:token2 to remain")
+	if !minidb.Exists(cacheKeyPrefix + "token2") {
+		t.Fatalf("expected the note-b entry to remain")
 	}
 }
 
@@ -125,8 +126,37 @@ func TestRefreshTTL(t *testing.T) {
 		t.Fatalf("RefreshTTL returned error: %v", err)
 	}
 
-	ttl := minidb.TTL("share_link:" + token)
+	ttl := minidb.TTL(cacheKeyPrefix + token)
 	if ttl <= 0 {
 		t.Fatalf("expected refreshed TTL to be positive, got %v", ttl)
 	}
+}
+
+func TestHashToken(t *testing.T) {
+	// Same value Postgres computes in the #874 migration:
+	// encode(sha256(convert_to('abc', 'UTF8')), 'hex')
+	const want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+	if got := HashToken("abc"); got != want {
+		t.Fatalf("HashToken(abc) = %s, want %s", got, want)
+	}
+	if HashToken("a") == HashToken("b") {
+		t.Fatal("different tokens must hash differently")
+	}
+}
+
+func TestPurgeLegacyCacheKeys(t *testing.T) {
+	service, minidb := newTestShareLinkService(t)
+	ctx := context.Background()
+
+	// Entries from before #874 are keyed by the raw token
+	require.NoError(t, minidb.Set("share_link:raw-token-1", "{}"))
+	require.NoError(t, minidb.Set("share_link:raw-token-2", "{}"))
+	require.NoError(t, service.CacheShareLink(ctx, HashToken("current"), ShareLinkCache{NoteID: "n"}))
+
+	n, err := service.PurgeLegacyCacheKeys(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	require.False(t, minidb.Exists("share_link:raw-token-1"))
+	require.False(t, minidb.Exists("share_link:raw-token-2"))
+	require.True(t, minidb.Exists(cacheKeyPrefix+HashToken("current")))
 }

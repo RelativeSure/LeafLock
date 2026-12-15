@@ -156,7 +156,8 @@ export interface UpdateShareLinkOptions {
 
 export interface ShareLink {
   id: string
-  token: string
+  /** Only in the create response: the server keeps a hash and can't show it again (#874) */
+  token?: string
   note_id: string
   permission: string
   expires_at?: string
@@ -166,7 +167,8 @@ export interface ShareLink {
   has_password: boolean
   created_at: string
   last_accessed_at?: string
-  share_url: string
+  /** Only in the create response, like token */
+  share_url?: string
 }
 
 export function normalizeNoteResponse(raw: unknown): Note {

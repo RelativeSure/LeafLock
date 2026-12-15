@@ -33,7 +33,7 @@ Run `psql -d leaflock -f schema.sql` with the exported `DatabaseSchema` string t
     Stores HMAC keyword hashes so the backend performs blind search without seeing plaintext.
   </Card>
   <Card title="share_links" icon="link">
-    Controls read/write share tokens, optional passwords, usage counters, and expiration metadata.
+    Share links: a SHA-256 of each token (never the token), permission, optional Argon2id password, usage counter and expiry.
   </Card>
   <Card title="audit_log" icon="shield">
     Captures administrative actions with encrypted IP/User-Agent fields for compliance.

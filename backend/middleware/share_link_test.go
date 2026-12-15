@@ -46,7 +46,8 @@ func TestShareLinkMiddlewareSuccessWithCache(t *testing.T) {
 	noteID := uuid.New()
 	cache := services.ShareLinkCache{NoteID: noteID.String(), Permission: "read"}
 	service := services.NewShareLinkService(redisClient)
-	if err := service.CacheShareLink(ctx, "token123", cache); err != nil {
+	// The cache is keyed by the token's hash, never the token (#874)
+	if err := service.CacheShareLink(ctx, services.HashToken("token123"), cache); err != nil {
 		t.Fatalf("failed to seed cache: %v", err)
 	}
 
@@ -57,7 +58,6 @@ func TestShareLinkMiddlewareSuccessWithCache(t *testing.T) {
 			"note_id":    c.Locals("share_link_note_id").(uuid.UUID).String(),
 			"permission": c.Locals("share_link_permission"),
 			"is_share":   c.Locals("is_share_link_access"),
-			"token":      c.Locals("share_link_token"),
 		})
 	})
 
@@ -81,6 +81,12 @@ func TestShareLinkMiddlewareSuccessWithCache(t *testing.T) {
 	if !db.execCalled {
 		t.Fatalf("expected update query to be executed")
 	}
+	// Every query got the hash; the raw token never reached the database
+	require.NotEmpty(t, db.args)
+	for _, arg := range db.args {
+		require.NotEqual(t, "token123", arg)
+	}
+	require.Equal(t, services.HashToken("token123"), db.args[0])
 }
 
 type shareLinkStubDB struct {
@@ -95,9 +101,11 @@ type shareLinkStubDB struct {
 	queryErr         error
 	execErr          error
 	shouldFailUpdate bool // For testing race condition prevention
+	args             []interface{}
 }
 
 func (db *shareLinkStubDB) QueryRow(ctx context.Context, sql string, args ...interface{}) pgx.Row {
+	db.args = append(db.args, args...)
 	switch {
 	case strings.Contains(sql, "SELECT is_active") && !strings.Contains(sql, "note_id"):
 		return simpleRow{values: []interface{}{db.isActive, db.passwordHash}, err: db.queryErr}
@@ -118,6 +126,7 @@ func (db *shareLinkStubDB) Exec(ctx context.Context, sql string, args ...interfa
 		return pgconn.CommandTag{}, db.execErr
 	}
 	db.execCalled = true
+	db.args = append(db.args, args...)
 
 	// Simulate race condition: update fails because WHERE clause doesn't match
 	if db.shouldFailUpdate {

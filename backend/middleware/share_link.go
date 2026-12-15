@@ -26,10 +26,12 @@ func ShareLinkMiddleware(db database.Database, crypto *appcrypto.CryptoService, 
 			})
 		}
 
+		// Postgres and Redis hold only the token's SHA-256 (#874)
+		tokenHash := services.HashToken(token)
 		ctx := context.Background()
 
 		// Try to get from Redis cache first
-		cachedLink, err := shareLinkService.GetShareLink(ctx, token)
+		cachedLink, err := shareLinkService.GetShareLink(ctx, tokenHash)
 		if err != nil {
 			utils.LogRequestError(c, "ShareLinkMiddleware: cache lookup failed", err)
 		}
@@ -59,7 +61,7 @@ func ShareLinkMiddleware(db database.Database, crypto *appcrypto.CryptoService, 
 			err = db.QueryRow(ctx, `
 				SELECT is_active, password_hash
 				FROM share_links
-				WHERE token = $1`, token).Scan(&isActive, &passwordHash)
+				WHERE token_hash = $1`, tokenHash).Scan(&isActive, &passwordHash)
 
 			if err != nil {
 				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
@@ -71,7 +73,7 @@ func ShareLinkMiddleware(db database.Database, crypto *appcrypto.CryptoService, 
 			err = db.QueryRow(ctx, `
 				SELECT note_id, permission, expires_at, max_uses, use_count, is_active, password_hash
 				FROM share_links
-				WHERE token = $1`, token).
+				WHERE token_hash = $1`, tokenHash).
 				Scan(&noteID, &permission, &expiresAt, &maxUses, &useCount, &isActive, &passwordHash)
 
 			if err != nil {
@@ -94,7 +96,7 @@ func ShareLinkMiddleware(db database.Database, crypto *appcrypto.CryptoService, 
 				cacheData.MaxUses = *maxUses
 			}
 
-			_ = shareLinkService.CacheShareLink(ctx, token, cacheData)
+			_ = shareLinkService.CacheShareLink(ctx, tokenHash, cacheData)
 		}
 
 		// Validate link is active
@@ -156,9 +158,9 @@ func ShareLinkMiddleware(db database.Database, crypto *appcrypto.CryptoService, 
 			SET use_count = use_count + 1,
 			    last_accessed_at = NOW(),
 			    last_accessed_ip = $2
-			WHERE token = $1
+			WHERE token_hash = $1
 			  AND (max_uses IS NULL OR use_count < max_uses)`,
-			token, encryptIP(c, crypto))
+			tokenHash, encryptIP(c, crypto))
 
 		if err != nil {
 			utils.LogRequestError(c, "ShareLinkMiddleware: failed to update use count", err)
@@ -176,11 +178,10 @@ func ShareLinkMiddleware(db database.Database, crypto *appcrypto.CryptoService, 
 
 		// Refresh cache TTL for never-expiring links
 		if expiresAt == nil {
-			_ = shareLinkService.RefreshTTL(ctx, token)
+			_ = shareLinkService.RefreshTTL(ctx, tokenHash)
 		}
 
 		// Store share link context for handlers
-		c.Locals("share_link_token", token)
 		c.Locals("share_link_note_id", noteID)
 		c.Locals("share_link_permission", permission)
 		c.Locals("is_share_link_access", true)

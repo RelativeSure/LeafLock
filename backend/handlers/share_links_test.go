@@ -10,11 +10,13 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
 
 	"leaflock/crypto"
+	"leaflock/services"
 )
 
 // ShareLinksHandlerTestSuite tests ShareLinksHandler
@@ -181,10 +183,13 @@ func (suite *ShareLinksHandlerTestSuite) TestCreateShareLink_Success() {
 	linkID := uuid.New()
 	createdAt := time.Now()
 	mockInsertRow := &MockRow{}
+	var insertedHash string
 	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "INSERT INTO share_links")
+		return contains(sql, "INSERT INTO share_links") && contains(sql, "token_hash")
 	}), mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything).Return(mockInsertRow)
+		mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		insertedHash = args.String(3) // after ctx, sql, note_id
+	}).Return(mockInsertRow)
 
 	mockInsertRow.On("Scan", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
@@ -211,7 +216,11 @@ func (suite *ShareLinksHandlerTestSuite) TestCreateShareLink_Success() {
 	suite.Equal(linkID.String(), result.ID)
 	suite.Equal(suite.noteID.String(), result.NoteID)
 	suite.Equal("read", result.Permission)
-	suite.NotNil(result.Token)
+	// The token comes back once; only its SHA-256 is stored (#874)
+	suite.NotEmpty(result.Token)
+	suite.Contains(result.ShareURL, "/share/"+result.Token)
+	suite.Equal(services.HashToken(result.Token), insertedHash)
+	suite.NotEqual(result.Token, insertedHash)
 }
 
 func (suite *ShareLinksHandlerTestSuite) TestGetAllUserShareLinks() {
@@ -225,7 +234,6 @@ func (suite *ShareLinksHandlerTestSuite) TestGetAllUserShareLinks() {
 	suite.Require().NoError(err)
 
 	linkID := uuid.New()
-	token := "share-token"
 	noteID := suite.noteID
 	expiresAt := time.Now().Add(2 * time.Hour)
 	lastAccessed := time.Now().Add(-time.Hour)
@@ -238,42 +246,39 @@ func (suite *ShareLinksHandlerTestSuite) TestGetAllUserShareLinks() {
 	rows.On("Scan",
 		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything,
+		mock.Anything,
 	).Run(func(args mock.Arguments) {
 		if v, ok := args[0].(*uuid.UUID); ok {
 			*v = linkID
 		}
-		if v, ok := args[1].(*string); ok {
-			*v = token
-		}
-		if v, ok := args[2].(*uuid.UUID); ok {
+		if v, ok := args[1].(*uuid.UUID); ok {
 			*v = noteID
 		}
-		if v, ok := args[3].(*[]byte); ok {
+		if v, ok := args[2].(*[]byte); ok {
 			*v = titleEncrypted
 		}
-		if v, ok := args[4].(*string); ok {
+		if v, ok := args[3].(*string); ok {
 			*v = "read"
 		}
-		if v, ok := args[5].(**time.Time); ok {
+		if v, ok := args[4].(**time.Time); ok {
 			*v = &expiresAt
 		}
-		if v, ok := args[6].(**int); ok {
+		if v, ok := args[5].(**int); ok {
 			*v = &maxUses
 		}
-		if v, ok := args[7].(*int); ok {
+		if v, ok := args[6].(*int); ok {
 			*v = 1
+		}
+		if v, ok := args[7].(*bool); ok {
+			*v = true
 		}
 		if v, ok := args[8].(*bool); ok {
 			*v = true
 		}
-		if v, ok := args[9].(*bool); ok {
-			*v = true
-		}
-		if v, ok := args[10].(*time.Time); ok {
+		if v, ok := args[9].(*time.Time); ok {
 			*v = createdAt
 		}
-		if v, ok := args[11].(**time.Time); ok {
+		if v, ok := args[10].(**time.Time); ok {
 			*v = &lastAccessed
 		}
 	}).Return(nil).Once()
@@ -294,7 +299,9 @@ func (suite *ShareLinksHandlerTestSuite) TestGetAllUserShareLinks() {
 	links := payload["share_links"]
 	suite.Require().Len(links, 1)
 	suite.Equal("Shared Note", links[0]["note_title"])
-	suite.Contains(links[0]["share_url"], token)
+	suite.Equal(linkID.String(), links[0]["id"])
+	suite.NotContains(links[0], "token")
+	suite.NotContains(links[0], "share_url")
 	suite.Equal(float64(maxUses), links[0]["max_uses"])
 }
 
@@ -326,37 +333,34 @@ func (suite *ShareLinksHandlerTestSuite) TestGetNoteShareLinks() {
 	rows.On("Next").Return(false).Once()
 	rows.On("Scan",
 		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+		mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 	).Run(func(args mock.Arguments) {
 		if v, ok := args[0].(*uuid.UUID); ok {
 			*v = linkID
 		}
 		if v, ok := args[1].(*string); ok {
-			*v = "token-note"
-		}
-		if v, ok := args[2].(*string); ok {
 			*v = "read"
 		}
-		if v, ok := args[3].(**time.Time); ok {
+		if v, ok := args[2].(**time.Time); ok {
 			*v = &expiresAt
 		}
-		if v, ok := args[4].(**int); ok {
+		if v, ok := args[3].(**int); ok {
 			max := 10
 			*v = &max
 		}
-		if v, ok := args[5].(*int); ok {
+		if v, ok := args[4].(*int); ok {
 			*v = 2
 		}
-		if v, ok := args[6].(*bool); ok {
+		if v, ok := args[5].(*bool); ok {
 			*v = true
 		}
-		if v, ok := args[7].(*bool); ok {
+		if v, ok := args[6].(*bool); ok {
 			*v = false
 		}
-		if v, ok := args[8].(*time.Time); ok {
+		if v, ok := args[7].(*time.Time); ok {
 			*v = createdAt
 		}
-		if v, ok := args[9].(**time.Time); ok {
+		if v, ok := args[8].(**time.Time); ok {
 			*v = &lastAccessed
 		}
 	}).Return(nil).Once()
@@ -377,7 +381,8 @@ func (suite *ShareLinksHandlerTestSuite) TestGetNoteShareLinks() {
 	links := payload["share_links"]
 	suite.Require().Len(links, 1)
 	suite.Equal(linkID.String(), links[0]["id"])
-	suite.Contains(links[0]["share_url"], "token-note")
+	suite.NotContains(links[0], "token")
+	suite.NotContains(links[0], "share_url")
 }
 
 func (suite *ShareLinksHandlerTestSuite) TestGetSharedNote() {
@@ -441,51 +446,6 @@ func (suite *ShareLinksHandlerTestSuite) TestGetSharedNote() {
 	suite.Equal("read", payload["permission"])
 	suite.Equal("owner@example.com", payload["shared_by"])
 	suite.Equal(true, payload["is_shared_access"])
-}
-
-func (suite *ShareLinksHandlerTestSuite) TestRevokeShareLinkSuccess() {
-	app := fiber.New()
-	app.Delete("/share-links/:token", func(c *fiber.Ctx) error {
-		c.Locals("user_id", suite.userID)
-		return suite.handler.RevokeShareLink(c)
-	})
-
-	suite.mockDB.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "UPDATE share_links")
-	}), "token123", suite.userID).Return(int64(1), nil).Once()
-
-	req := httptest.NewRequest("DELETE", "/share-links/token123", nil)
-	resp, err := app.Test(req, -1)
-	suite.Require().NoError(err)
-	suite.Equal(200, resp.StatusCode)
-
-	var payload map[string]interface{}
-	suite.Require().NoError(json.NewDecoder(resp.Body).Decode(&payload))
-	suite.Equal("Share link revoked successfully", payload["message"])
-}
-
-func (suite *ShareLinksHandlerTestSuite) TestUpdateShareLinkSuccess() {
-	app := fiber.New()
-	app.Put("/share-links/:token", func(c *fiber.Ctx) error {
-		c.Locals("user_id", suite.userID)
-		return suite.handler.UpdateShareLink(c)
-	})
-
-	suite.mockDB.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "UPDATE share_links")
-	}), "update-token", suite.userID, mock.Anything, "write").Return(int64(1), nil).Once()
-
-	reqBody := `{"expires_in":"1h","permission":"write"}`
-	req := httptest.NewRequest("PUT", "/share-links/update-token", bytes.NewBufferString(reqBody))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req, -1)
-	suite.Require().NoError(err)
-	suite.Equal(200, resp.StatusCode)
-
-	var payload map[string]interface{}
-	suite.Require().NoError(json.NewDecoder(resp.Body).Decode(&payload))
-	suite.Equal("Share link updated successfully", payload["message"])
 }
 
 func TestParseDuration(t *testing.T) {
@@ -586,51 +546,83 @@ func (suite *ShareLinksHandlerTestSuite) TestGetNoteShareLinks_Success() {
 	suite.NotNil(result["share_links"])
 }
 
-func (suite *ShareLinksHandlerTestSuite) TestRevokeShareLink_Success() {
+// hashRow answers a RETURNING token_hash query
+func hashRow(hash string, err error) *MockRow {
+	row := &MockRow{}
+	row.On("Scan", mock.Anything).Run(func(args mock.Arguments) {
+		if v, ok := args[0].(*string); ok && err == nil {
+			*v = hash
+		}
+	}).Return(err)
+	return row
+}
+
+func (suite *ShareLinksHandlerTestSuite) shareLinkApp() *fiber.App {
 	app := fiber.New()
-	app.Delete("/share-links/:token", func(c *fiber.Ctx) error {
-		c.Locals("user_id", suite.userID)
-		return suite.handler.RevokeShareLink(c)
-	})
+	withUser := func(h fiber.Handler) fiber.Handler {
+		return func(c *fiber.Ctx) error {
+			c.Locals("user_id", suite.userID)
+			return h(c)
+		}
+	}
+	app.Delete("/share-links/:id", withUser(suite.handler.RevokeShareLink))
+	app.Put("/share-links/:id", withUser(suite.handler.UpdateShareLink))
+	return app
+}
 
-	token := "test-token-123"
+func (suite *ShareLinksHandlerTestSuite) TestRevokeShareLink_ByID() {
+	linkID := uuid.New()
+	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
+		return contains(sql, "SET is_active = false") && contains(sql, "WHERE id = $1") &&
+			contains(sql, "RETURNING token_hash")
+	}), linkID, suite.userID).Return(hashRow("stored-hash", nil)).Once()
 
-	// Mock update query
-	suite.mockDB.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "UPDATE share_links") && contains(sql, "SET is_active")
-	}), token, suite.userID).Return(int64(1), nil)
-
-	req := httptest.NewRequest("DELETE", "/share-links/"+token, nil)
-	// Use longer timeout to accommodate Redis connection retries when Redis is unavailable
-	// The handler gracefully handles Redis failures (logs warning but doesn't fail request)
-	resp, err := app.Test(req, 10000) // 10 second timeout
-	suite.NoError(err)
+	// Redis may be down in unit tests; the handler logs and carries on
+	resp, err := suite.shareLinkApp().Test(httptest.NewRequest("DELETE", "/share-links/"+linkID.String(), nil), 10000)
+	suite.Require().NoError(err)
 	suite.Equal(200, resp.StatusCode)
 
-	var result map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&result)
-	suite.NoError(err)
-	suite.Contains(result, "message")
+	var payload map[string]interface{}
+	suite.Require().NoError(json.NewDecoder(resp.Body).Decode(&payload))
+	suite.Equal("Share link revoked successfully", payload["message"])
+	suite.mockDB.AssertExpectations(suite.T())
 }
 
 func (suite *ShareLinksHandlerTestSuite) TestRevokeShareLink_NotFound() {
-	app := fiber.New()
-	app.Delete("/share-links/:token", func(c *fiber.Ctx) error {
-		c.Locals("user_id", suite.userID)
-		return suite.handler.RevokeShareLink(c)
-	})
-
-	token := "test-token-123"
-
-	// Mock update query with no rows affected
-	suite.mockDB.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
+	linkID := uuid.New()
+	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
 		return contains(sql, "UPDATE share_links")
-	}), token, suite.userID).Return(int64(0), nil)
+	}), linkID, suite.userID).Return(hashRow("", pgx.ErrNoRows)).Once()
 
-	req := httptest.NewRequest("DELETE", "/share-links/"+token, nil)
-	resp, err := app.Test(req)
-	suite.NoError(err)
+	resp, err := suite.shareLinkApp().Test(httptest.NewRequest("DELETE", "/share-links/"+linkID.String(), nil))
+	suite.Require().NoError(err)
 	suite.Equal(404, resp.StatusCode)
+}
+
+func (suite *ShareLinksHandlerTestSuite) TestRevokeShareLink_RejectsTokenInPath() {
+	// The old API took the token; IDs are UUIDs now
+	resp, err := suite.shareLinkApp().Test(httptest.NewRequest("DELETE", "/share-links/some-token", nil))
+	suite.Require().NoError(err)
+	suite.Equal(400, resp.StatusCode)
+}
+
+func (suite *ShareLinksHandlerTestSuite) TestUpdateShareLink_ByID() {
+	linkID := uuid.New()
+	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
+		return contains(sql, "UPDATE share_links") && contains(sql, "WHERE id = $1") &&
+			contains(sql, "RETURNING token_hash")
+	}), linkID, suite.userID, mock.Anything, "write").Return(hashRow("stored-hash", nil)).Once()
+
+	req := httptest.NewRequest("PUT", "/share-links/"+linkID.String(), bytes.NewBufferString(`{"expires_in":"1h","permission":"write"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := suite.shareLinkApp().Test(req, 10000)
+	suite.Require().NoError(err)
+	suite.Equal(200, resp.StatusCode)
+
+	var payload map[string]interface{}
+	suite.Require().NoError(json.NewDecoder(resp.Body).Decode(&payload))
+	suite.Equal("Share link updated successfully", payload["message"])
+	suite.mockDB.AssertExpectations(suite.T())
 }
 
 func TestShareLinksHandlerTestSuite(t *testing.T) {
