@@ -55,6 +55,7 @@ vi.mock('@tiptap/react', () => {
       getHTML: getHTMLMock,
       isDestroyed: editorDestroyed,
       getText: vi.fn(() => 'Test content'),
+      getAttributes: vi.fn(() => ({})),
     }
 
     if (!editorDestroyed) config?.onUpdate?.({ editor })
@@ -66,7 +67,10 @@ vi.mock('@tiptap/react', () => {
     <div data-testid="editor-content">{editor?.getText()}</div>
   )
 
-  return { useEditor, EditorContent }
+  // Runs the selector on the editor, like the real hook does on each change
+  const useEditorState = ({ editor, selector }: any) => selector({ editor })
+
+  return { useEditor, useEditorState, EditorContent }
 })
 
 vi.mock('@tiptap/starter-kit', () => ({
@@ -147,5 +151,15 @@ describe('RichTextEditor', () => {
     fireEvent.click(firstButton)
 
     expect(firstButton).toBeTruthy()
+  })
+
+  it('names every toolbar button and reports toggle state (#815)', () => {
+    render(<RichTextEditor content="<p>Test</p>" onChange={vi.fn()} />)
+    expect(screen.getByRole('toolbar', { name: 'Formatting' })).toBeInTheDocument()
+    for (const name of ['Bold', 'Italic', 'Heading 1', 'Bullet list', 'Link', 'Undo', 'Redo']) {
+      expect(screen.getByRole('button', { name })).toBeInTheDocument()
+    }
+    expect(screen.getByRole('button', { name: 'Bold' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'Undo' })).not.toHaveAttribute('aria-pressed')
   })
 })

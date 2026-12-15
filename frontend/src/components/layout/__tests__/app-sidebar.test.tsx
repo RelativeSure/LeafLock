@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, within, fireEvent, waitFor } from '@testing-library/react'
 import React from 'react'
 import { AppSidebar } from '../app-sidebar'
 import { useNotesStore } from '@/stores/notesStore'
@@ -45,6 +45,11 @@ vi.mock('@tanstack/react-router', () => ({
   ),
   useNavigate: () => mockNavigate,
   useLocation: () => ({ pathname: '/' }),
+}))
+
+const clearEncryptionKeyMock = vi.fn()
+vi.mock('@/lib/encryption-context', () => ({
+  useEncryption: () => ({ isUnlocked: true, clearEncryptionKey: clearEncryptionKeyMock }),
 }))
 
 vi.mock('@/components/ui/sidebar', () => ({
@@ -213,6 +218,7 @@ vi.mock('../../dashboard/note-link/note-graph-dialog', () => ({
 
 vi.mock('lucide-react', () => ({
   Network: () => <span data-testid="icon-network">graph</span>,
+  LockOpen: () => <span data-testid="icon-lockopen">lockopen</span>,
   Home: () => <span data-testid="icon-home">home</span>,
   Settings: () => <span data-testid="icon-settings">settings</span>,
   Shield: () => <span data-testid="icon-shield">shield</span>,
@@ -497,27 +503,19 @@ describe('AppSidebar', () => {
 
     it('should render color picker buttons', () => {
       render(<AppSidebar />)
-      const colorButtons = screen.getAllByRole('button').filter((btn) => {
-        const style = btn.getAttribute('style')
-        return style && style.includes('background-color')
-      })
-      expect(colorButtons.length).toBe(6)
+      const group = screen.getByRole('radiogroup', { name: 'Folder colour' })
+      expect(within(group).getAllByRole('radio')).toHaveLength(6)
+      expect(within(group).getByRole('radio', { name: 'Blue' })).toHaveAttribute(
+        'aria-checked',
+        'true'
+      )
     })
 
     it('should change color when clicking a color picker button', async () => {
       render(<AppSidebar />)
-      const colorButtons = screen.getAllByRole('button').filter((btn) => {
-        const style = btn.getAttribute('style')
-        return style && style.includes('background-color')
-      })
-
-      // Click a different color (purple - #8b5cf6)
-      const purpleButton = colorButtons.find((btn) =>
-        btn.getAttribute('style')?.includes('rgb(139, 92, 246)')
-      )
-      if (purpleButton) {
-        fireEvent.click(purpleButton)
-      }
+      // Pick violet (#8b5cf6)
+      fireEvent.click(screen.getByRole('radio', { name: 'Violet' }))
+      expect(screen.getByRole('radio', { name: 'Violet' })).toHaveAttribute('aria-checked', 'true')
 
       // Now create a folder to verify the color was changed
       const input = screen.getAllByTestId('input')[0]

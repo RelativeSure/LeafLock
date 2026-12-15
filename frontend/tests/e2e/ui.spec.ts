@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { account, openUnlocked, toast, unique } from './helpers'
+import { account, openNote, openUnlocked, toast, unique, unlock, writeNote } from './helpers'
 
 test('the app uses a sans-serif font and styles editor content', async ({ page }) => {
   await openUnlocked(page)
@@ -96,4 +96,51 @@ test('the console stays quiet and never shows user data', async ({ page }) => {
   expect(messages.filter((m) => /^(log|debug|info|error|pageerror):/.test(m))).toEqual([])
   expect(all).not.toContain(account().email)
   expect(all).not.toContain(title)
+})
+
+// #815: links go through a dialog (no window.prompt) and only web, mail or phone links
+test('add a link through the dialog; script URLs are refused', async ({ page }) => {
+  await openUnlocked(page)
+  await page.getByRole('button', { name: 'New Note' }).first().click()
+  await writeNote(page, unique('Links'), 'see docs')
+  const editor = page.locator('.ProseMirror').first()
+  // Select the line with the keyboard
+  await editor.locator('p').first().click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Shift+Home')
+  await page.getByRole('button', { name: 'Link', exact: true }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Add link' })
+  await dialog.getByLabel('Address').fill('javascript:alert(1)')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+
+  await dialog.getByLabel('Address').fill('example.com')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(editor.locator('a[href="https://example.com"]')).toHaveCount(1)
+})
+
+// #815: a visible lock control; edits typed just before locking are kept
+test('Lock notes saves pending edits, locks the tab, and unlocks again', async ({ page }) => {
+  const title = unique('Locking')
+  await openUnlocked(page)
+  await page.getByRole('button', { name: 'New Note' }).first().click()
+  await writeNote(page, title, 'first line')
+  await page.locator('.ProseMirror').first().click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' typed right before locking')
+
+  await page.getByRole('button', { name: 'Lock notes' }).click()
+  await expect(toast(page, 'Notes locked')).toBeVisible()
+  await expect(page.getByText('This note is encrypted')).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Notes locked' })).toBeAttached()
+
+  await page.getByRole('button', { name: 'Unlock notes' }).click()
+  await unlock(page)
+  await expect(page.getByRole('button', { name: 'Lock notes' })).toBeVisible()
+  await page.reload()
+  await openUnlocked(page)
+  await openNote(page, title)
+  await expect(page.locator('.ProseMirror').first()).toContainText('typed right before locking')
 })

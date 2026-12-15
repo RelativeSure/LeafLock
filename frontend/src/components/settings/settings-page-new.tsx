@@ -240,11 +240,14 @@ export function SettingsPage() {
             </div>
 
             <div className="space-y-4">
-              <h3 className="text-lg font-semibold">Import Data</h3>
+              <Label htmlFor="import-backup" className="text-lg font-semibold">
+                Import Data
+              </Label>
               <p className="text-sm text-muted-foreground">
                 Restore your data from a previous backup file.
               </p>
               <Input
+                id="import-backup"
                 type="file"
                 accept=".json"
                 onChange={(e) => {
@@ -313,12 +316,13 @@ export function SettingsPage() {
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <div className="space-y-0.5">
-                <Label>Email Notifications</Label>
+                <Label htmlFor="email-notifications">Email Notifications</Label>
                 <p className="text-sm text-muted-foreground">
                   Receive email notifications for important updates
                 </p>
               </div>
               <Switch
+                id="email-notifications"
                 checked={settings.emailNotifications}
                 onCheckedChange={(checked) => updateSettings({ emailNotifications: checked })}
               />
@@ -326,7 +330,7 @@ export function SettingsPage() {
 
             <div className="flex items-center justify-between">
               <div className="space-y-0.5">
-                <Label>Default Note Behavior</Label>
+                <Label htmlFor="default-note-behavior">Default Note Behavior</Label>
                 <p className="text-sm text-muted-foreground">
                   Control how new notes are created and where they appear
                 </p>
@@ -337,7 +341,7 @@ export function SettingsPage() {
                   updateSettings({ defaultNoteBehavior: value })
                 }
               >
-                <SelectTrigger className="w-48">
+                <SelectTrigger id="default-note-behavior" className="w-48">
                   <SelectValue placeholder="Select behavior" />
                 </SelectTrigger>
                 <SelectContent>

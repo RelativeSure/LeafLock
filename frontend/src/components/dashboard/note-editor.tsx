@@ -74,6 +74,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { moveNoteToFolder } from '@/stores/moveToFolder'
+import { onBeforeLock } from '@/stores/unlockStore'
 import {
   Dialog,
   DialogContent,
@@ -127,6 +128,8 @@ export function NoteEditor() {
   const [isSaveTemplateOpen, setIsSaveTemplateOpen] = useState(false)
   const [isHistoryOpen, setIsHistoryOpen] = useState(false)
   const [isUnlockDialogOpen, setIsUnlockDialogOpen] = useState(false)
+  // Whether the tab was unlocked the last time a note was set up (see below)
+  const wasUnlockedRef = useRef(false)
   const [isDecrypting, setIsDecrypting] = useState(false)
   const [decryptError, setDecryptError] = useState('')
   // Save state shown in the toolbar for the note on screen
@@ -254,6 +257,9 @@ export function NoteEditor() {
     }
   }, [])
 
+  // Lock now (sidebar): save what's pending while the key is still loaded
+  useEffect(() => onBeforeLock(settleSaves), [])
+
   // Switching notes: save the previous note's pending edit now. This runs
   // before the selection effect below, while the refs still describe the
   // previous note.
@@ -348,7 +354,9 @@ export function NoteEditor() {
 
         decryptData()
       } else {
-        setIsUnlockDialogOpen(true)
+        // Opening a note while locked asks for the password; locking the tab
+        // on purpose (Lock notes) doesn't ask straight back
+        if (!wasUnlockedRef.current) setIsUnlockDialogOpen(true)
         if (title !== '') setTitle('')
         if (displayContent !== '') setDisplayContent('')
         decryptedBaselineRef.current = { title: '', content: '' }
@@ -358,6 +366,7 @@ export function NoteEditor() {
       // Don't automatically leave collaboration session
       // Only leave when explicitly sharing or closing
     }
+    wasUnlockedRef.current = isUnlocked
   }, [selectedNote?.id, isUnlocked, noteReloadToken])
 
   // Set default title with timestamp if title is empty and content exists
@@ -722,7 +731,8 @@ export function NoteEditor() {
             }
           }}
           placeholder="Add Title"
-          className="text-2xl sm:text-3xl font-bold mb-4 border-0 bg-transparent px-0 focus-visible:ring-0 focus-visible:ring-offset-0"
+          aria-label="Note title"
+          className="text-2xl sm:text-3xl font-bold mb-4 border-0 bg-transparent px-2 -mx-2"
           disabled={isDecrypting || isCreatingNote}
         />
 
@@ -738,6 +748,7 @@ export function NoteEditor() {
                   size="sm"
                   className="h-5 w-5 p-0 ml-1 hover:text-destructive"
                   onClick={() => handleRemoveTag(tag)}
+                  aria-label={`Remove tag ${tag}`}
                 >
                   <X className="h-3 w-3" />
                 </Button>

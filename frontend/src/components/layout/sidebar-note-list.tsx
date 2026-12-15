@@ -187,6 +187,7 @@ export function SidebarNoteList() {
         <Search className="absolute left-4 top-2 h-4 w-4 text-muted-foreground" />
         <SidebarInput
           placeholder="Search notes..."
+          aria-label="Search notes"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           className="pl-8 pr-8"
@@ -197,6 +198,7 @@ export function SidebarNoteList() {
             size="icon"
             className="absolute right-2 top-0 h-8 w-8"
             onClick={() => setSearchQuery('')}
+            aria-label="Clear search"
           >
             <X className="h-3 w-3" />
           </Button>

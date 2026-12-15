@@ -45,10 +45,11 @@ check_pattern_simple() {
 }
 
 # Basic form controls that should use shadcn (excluding components/ui implementations)
-check_pattern_simple '<button[^>]*className' 'Use <Button> from @/components/ui/button instead of raw <button>' "true"
-check_pattern_simple '<input[^>]*className' 'Use <Input> from @/components/ui/input instead of raw <input>' "true"
-check_pattern_simple '<select[^>]*className' 'Use <Select> from @/components/ui/select instead of raw <select>' "true"
-check_pattern_simple '<textarea[^>]*className' 'Use <Textarea> from @/components/ui/textarea instead of raw <textarea>' "true"
+# Match the bare tag, so attributes on the next line are caught too (#815)
+check_pattern_simple '<button([[:space:]]|>|$)' 'Use <Button> from @/components/ui/button instead of raw <button>' "true"
+check_pattern_simple '<input([[:space:]]|>|$)' 'Use <Input> from @/components/ui/input instead of raw <input>' "true"
+check_pattern_simple '<select([[:space:]]|>|$)' 'Use <Select> from @/components/ui/select instead of raw <select>' "true"
+check_pattern_simple '<textarea([[:space:]]|>|$)' 'Use <Textarea> from @/components/ui/textarea instead of raw <textarea>' "true"
 
 # Custom component wrappers (pointless abstractions) - but not in components/ui
 # These patterns target simple wrapper functions that just pass props through
