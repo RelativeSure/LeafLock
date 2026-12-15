@@ -17,7 +17,6 @@ export default defineConfig({
 				{ label: 'Deployment', items: [{ autogenerate: { directory: 'deployment' } }] },
 				{ label: 'Operations', items: [{ autogenerate: { directory: 'operations' } }] },
 				{ label: 'API', items: [{ autogenerate: { directory: 'api' } }] },
-				{ label: 'Troubleshooting', items: [{ autogenerate: { directory: 'troubleshooting' } }] },
 				{ label: 'Legal', items: [{ autogenerate: { directory: 'legal' } }] },
 				{ label: 'Swagger', items: [{ autogenerate: { directory: 'swagger' } }] },
 			],

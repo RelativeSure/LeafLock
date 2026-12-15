@@ -1,259 +1,94 @@
 ---
 title: Railway Deployment
-description: Ship LeafLock on Railway using private IPv6 networking
+description: Run LeafLock on Railway with a private backend
 sidebar:
   order: 4
 ---
 
-import { Aside, Card, Code, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Aside, Code } from '@astrojs/starlight/components';
 
-## Why Railway Works Well
+One Railway project with four services:
 
-<Card title="Railway Platform" icon="rocket">
-Railway gives Git-triggered builds, IPv6 private networking, and automatic TLS for public services. LeafLock’s frontend runs publicly while the backend stays private.
-</Card>
+| Service | Source | Public domain |
+| --- | --- | --- |
+| backend | `backend/` (`backend/Dockerfile`) | No |
+| frontend | `frontend/` (`frontend/Dockerfile`, Caddy) | Yes |
+| PostgreSQL | Railway database | No |
+| Redis | Railway database | No |
 
-**Services created** inside one Railway project:
+The browser only talks to the frontend. Caddy serves the app and proxies `/api/*` to the backend over Railway's private network.
 
-- `leaflock-backend` (private service, no domain)
-- `leaflock-frontend` (public domain)
-- PostgreSQL plugin (managed database)
-- Redis plugin (managed cache + rate limiter)
-
-## Step 1 – Provision Secrets
-
-Set strong values before first deploy. Railway injects them at build and runtime.
-
-<Code
-  code={`openssl rand -hex 32  # AUTH_SECRET
-
-# Railway UI → Backend → Variables
-AUTH_SECRET=<value>
-ENABLE_REGISTRATION=false`}
-  language="bash"
-/>
+The repo has Railway config files: `backend/railway.json` (health check `/api/v1/health/ready`), `backend/railway.toml` and `frontend/railway.toml`.
 
 <Aside type="caution">
-Do not reuse `.env.example` values. With `APP_ENV=production` the backend exits at startup if `AUTH_SECRET` is shorter than 32 characters.
+`backend/railway.toml` sets `APP_ENV=development`, meant for PR previews. In development the backend allows every CORS origin, doesn't set secure cookies and, without `AUTH_SECRET`, uses a fixed secret that is public in this repo. Set `APP_ENV=production` on the backend service of any real deployment.
 </Aside>
 
-## Step 2 – Configure Backend Service
-
-- Root directory: `/backend`
-- Deployment type: Dockerfile (auto-detected)
-- Disable public domain (private-only)
+## Backend variables
 
 <Code
-  code={`DATABASE_URL=$RAILWAY_POSTGRES_URL
-POSTGRES_PASSWORD=$RAILWAY_POSTGRES_PASSWORD
-REDIS_URL=$RAILWAY_REDIS_URL
-REDIS_PASSWORD=$RAILWAY_REDIS_PASSWORD
-AUTH_SECRET=<from secrets>
-APP_ENV=production
-CORS_ORIGINS=https://leaflock-frontend-production.up.railway.app
-ENABLE_METRICS=true`}
+  code={`APP_ENV=production
+AUTH_SECRET=<openssl rand -hex 32>
+DATABASE_URL=\${{Postgres.DATABASE_URL}}
+REDIS_URL=\${{Redis.REDISHOST}}:\${{Redis.REDISPORT}}
+REDIS_PASSWORD=\${{Redis.REDISPASSWORD}}
+CORS_ORIGINS=https://<your frontend domain>
+ENABLE_REGISTRATION=true`}
   language="bash"
 />
 
-The Go server binds to `[::]:8080` (`backend/server/listener.go`) so Railway IPv6 networking works out of the box.
+- With `APP_ENV=production`, the backend exits at startup unless `AUTH_SECRET` is at least 32 characters. Don't change it later: that logs everyone out and makes share links, templates and MFA secrets unreadable.
+- `REDIS_URL` takes `host:port` or a `redis://` URL; a password in the URL is used when `REDIS_PASSWORD` is unset.
+- Set `ENABLE_REGISTRATION=false` once your accounts exist.
+- Requests reach the backend through Caddy, so without `TRUSTED_PROXIES` every user shares Caddy's rate-limit counters. See [Environment Variables](/getting-started/environment-variables/#client-ip-and-proxies).
+- The server listens on `[::]:8080`, which works with Railway's IPv6 private network. Don't give the backend a public domain.
 
-## Step 3 – Configure Frontend Service
+## Frontend variables
 
-- Root directory: `/frontend`
-- Port: `80`
-- Assign Railway public domain (e.g., `leaflock-frontend-production.up.railway.app`)
+At startup, `frontend/docker-entrypoint.sh` works out where the backend is and passes it to Caddy as `BACKEND_INTERNAL_URL`. It uses the first of these that is set:
 
-<Card title="🚀 Dynamic Configuration" icon="zap">
-LeafLock automatically detects Railway services and uses private hostnames for internal communication. **No manual API URL configuration needed!**
-</Card>
+1. `BACKEND_INTERNAL_URL`, then `RAILWAY_BACKEND_INTERNAL_URL`, then `RAILWAY_BACKEND_TCP_URL`
+2. `RAILWAY_SERVICE_*_URL` variables whose name matches `RAILWAY_BACKEND_KEYWORDS`
+3. `RAILWAY_BACKEND_PRIVATE_DOMAIN` or `RAILWAY_PRIVATE_DOMAIN`, on port 8080
+4. `RAILWAY_BACKEND_PUBLIC_DOMAIN` or `RAILWAY_PUBLIC_DOMAIN`
+5. `VITE_API_URL`
+6. A DNS lookup of `backend`, `leaflock-backend`, `api`, `server` or `app`
+7. `http://backend:8080`
 
-<Tabs>
-  <TabItem label="Required (Minimal)">
+Setting it yourself is the most predictable choice:
+
 <Code
-  code={`PORT=80
-NODE_ENV=production`}
+  code={`BACKEND_INTERNAL_URL=http://\${{backend.RAILWAY_PRIVATE_DOMAIN}}:8080`}
   language="bash"
 />
-</TabItem>
-  <TabItem label="Optional Features">
-<Code
-  code={`VITE_ENABLE_ADMIN_PANEL=false
-VITE_FEATURE_SHARE_LINKS=true
-VITE_SHOW_CONFIG=true`}
-  language="bash"
-/>
-</TabItem>
-  <TabItem label="Manual Override (Advanced)">
-<Code
-  code={`# Only set if you need to override automatic detection
-VITE_API_URL=https://your-custom-backend.com/api/v1`}
-  language="bash"
-/>
-</TabItem>
-</Tabs>
 
-### How Dynamic Configuration Works
+The container logs the URL it picked at startup.
 
-The frontend automatically detects Railway services using this priority order:
-
-1. **`VITE_API_URL`** (explicit override - highest priority)
-2. **`BACKEND_URL`** (Railway automatic service variable)
-3. **`RAILWAY_INTERNAL_HOST`** (Railway private hostname) ⭐ **Preferred**
-4. **`RAILWAY_PRIVATE_DOMAIN`** (Railway private domain) ⭐ **Preferred**
-5. Service name patterns (`backend`, `api`, `server`)
-6. **`RAILWAY_PUBLIC_DOMAIN`** (fallback)
-
-<Aside type="tip">
-Set `VITE_SHOW_CONFIG=true` to see the resolved configuration in a debug panel on your frontend. This helps troubleshoot connection issues.
+<Aside type="caution">
+Build the frontend with `VITE_API_URL=/api/v1`, as `docker-compose.yml` does. The Dockerfile's default sends API calls to `http://localhost:8080` (#894).
 </Aside>
 
-## Step 4 – Deploy
+## Deploy and check
+
+Deploy the backend first; it creates the schema on startup. Then deploy the frontend and check both through the public domain:
 
 <Code
-  code={`railway init
-railway link
-
-# Deploy backend first (runs migrations, seeds admin/templates)
-railway up --service leaflock-backend
-
-# Watch logs until "HTTP server starting on [::]:8080"
-railway logs leaflock-backend
-
-# Then deploy frontend
-railway up --service leaflock-frontend`}
+  code={`curl https://<frontend domain>/health                 # Caddy
+curl https://<frontend domain>/api/v1/health/ready    # backend, database and Redis`}
   language="bash"
 />
 
-### Verify Deployment
+## PR previews
 
-Check that both services are healthy:
-
-<Code
-  code={`# Check backend health
-railway logs leaflock-backend
-
-# Check frontend health via public domain
-curl https://leaflock-frontend-production.up.railway.app/health
-curl https://leaflock-frontend-production.up.railway.app/api/v1/health/ready`}
-  language="bash"
-/>
-
-<Aside type="tip">
-If you set `VITE_SHOW_CONFIG=true`, visit your frontend URL and look for the debug panel in the bottom-right corner to verify the API URL is correctly resolved.
-</Aside>
-
-## Git-Based Automation
-
-Commit a `railway.json` (optional) to codify services:
-
-<Code
-  code={`{
-  "$schema": "https://railway.app/config.v2024.05.31.schema.json",
-  "project": {
-    "name": "leaflock",
-    "services": [
-      {
-        "name": "leaflock-backend",
-        "path": "./backend",
-        "plugins": [{ "name": "postgres" }, { "name": "redis" }],
-        "variables": {
-          "APP_ENV": "production",
-          "ENABLE_METRICS": "true"
-        }
-      },
-      {
-        "name": "leaflock-frontend",
-        "path": "./frontend",
-        "variables": {
-          "PORT": "80",
-          "NODE_ENV": "production"
-        }
-      }
-    ]
-  }
-}`}
-  language="json"
-/>
-
-Railway applies plugin variables automatically; only set secrets that are not provided by the plugins.
-
-## Dynamic Configuration System
-
-LeafLock includes an intelligent configuration system that automatically detects Railway services and uses private hostnames for optimal security and performance.
-
-### How It Works
-
-The frontend automatically resolves the backend API URL using this priority:
-
-1. **`VITE_API_URL`** - Explicit override (highest priority)
-2. **`BACKEND_URL`** - Railway automatic service variable
-3. **`RAILWAY_INTERNAL_HOST`** - Railway private hostname ⭐ **Preferred**
-4. **`RAILWAY_PRIVATE_DOMAIN`** - Railway private domain ⭐ **Preferred**
-5. Service name patterns (`backend`, `api`, `server`)
-6. **`RAILWAY_PUBLIC_DOMAIN`** - Fallback
-
-### Benefits
-
-- **🔒 Security**: Uses Railway's private IPv6 networking
-- **⚡ Performance**: No external DNS lookups
-- **🔄 Automatic**: No manual configuration needed
-- **🐛 Debuggable**: Debug panel shows resolved configuration
-
-### Debug Mode
-
-Set `VITE_SHOW_CONFIG=true` to enable a debug panel that shows:
-- Resolved API URL
-- Platform detection (Railway vs local)
-- Environment variables
-- Service discovery status
-
-This helps troubleshoot connection issues and verify the configuration is working correctly.
-
-## Custom Domain Checklist
-
-- Add domain under frontend → Settings → Domains.
-- Point DNS `CNAME` to the Railway hostname.
-- Update backend `CORS_ORIGINS` to include the new domain.
-- Toggle `ENABLE_REGISTRATION` based on whether sign-ups should be public.
-
-## PR Preview Deployments
-
-Railway automatically creates PR preview environments for each pull request. LeafLock is pre-configured for this:
-
-**Backend**: `backend/railway.toml` sets `APP_ENV=development` to auto-allow `*.railway.app` CORS origins.
-
-**Frontend**: **Do NOT set `VITE_API_URL`** in Railway environment variables. The frontend automatically discovers the PR backend via Railway's service discovery using private hostnames.
-
-**Common Issue**: If PR frontend shows CORS errors connecting to production backend (`https://leaflock.app`), remove `VITE_API_URL` from Railway environment variables and redeploy. The dynamic configuration will automatically use the correct PR backend.
-
-<Aside type="tip">
-PR previews work seamlessly with the dynamic configuration system. Each PR gets its own backend service, and the frontend automatically connects to it using Railway's private networking.
-</Aside>
+Preview environments use `backend/railway.toml` as it is, so the backend runs with `APP_ENV=development`. Build the preview frontend with `VITE_API_URL=/api/v1` too, so it calls its own Caddy, which proxies to the preview's backend.
 
 ## Troubleshooting
 
-- **502 from frontend** → Check Railway logs for connection errors. The dynamic configuration should automatically resolve the backend URL.
-- **Backend crash loops** → secrets missing; check Railway logs for `FATAL` messages from `config.LoadConfig`.
-- **WebSocket disconnects** → Railway load balancer requires sticky sessions; enable them in service settings.
-- **Slow first request** → backend warms caches on boot (templates, admin, allowlist). Wait for readiness to report `status=ready`.
-- **CORS errors** → Remove `VITE_API_URL` from Railway environment variables. The dynamic configuration will use Railway's private networking.
-- **API connection issues** → Set `VITE_SHOW_CONFIG=true` and check the debug panel to see which API URL is being used.
-
-<Aside type="tip">
-The dynamic configuration system eliminates most connection issues by automatically detecting Railway services. If you're having problems, check the debug panel first.
-</Aside>
-
-<Aside type="caution">
-Never assign a public domain to the backend service—doing so bypasses CSRF protection and exposes raw APIs to the internet.
-</Aside>
-
-## Final Verification
-
-- [ ] Secrets generated and stored in Railway variables
-- [ ] Backend service healthy (`railway logs leaflock-backend`)
-- [ ] Frontend health endpoint returns 200
-- [ ] Admin login works with the configured credentials
-- [ ] Metrics available at `/metrics` if enabled
-- [ ] Custom domain (if used) resolves over HTTPS
-- [ ] **Dynamic configuration working** (set `VITE_SHOW_CONFIG=true` and verify debug panel shows correct API URL)
-- [ ] **Private hostname being used** (check debug panel shows `RAILWAY_INTERNAL_HOST` or `RAILWAY_PRIVATE_DOMAIN`)
+| Symptom | Check |
+| --- | --- |
+| `502` on `/api/*` | The frontend logs show which `BACKEND_INTERNAL_URL` it chose. Make sure the backend is up and the URL includes port 8080. |
+| API calls go to `localhost:8080` | The frontend was built without `VITE_API_URL=/api/v1` (#894). |
+| Backend exits on start | `AUTH_SECRET` missing or shorter than 32 characters with `APP_ENV=production`. |
+| CORS errors | `CORS_ORIGINS` must list the frontend's exact origin, including `https://`. |
+| `/health/ready` returns 503 | Still starting (migrations and template seeding), or it can't reach PostgreSQL or Redis; check `DATABASE_URL`, `REDIS_URL` and `REDIS_PASSWORD`. |
+| Everyone gets rate-limited together | Set `TRUSTED_PROXIES` to the frontend's private address range. |
