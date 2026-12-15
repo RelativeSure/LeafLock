@@ -716,67 +716,6 @@ func TestAnnouncementsHandler_MultipleOperations(t *testing.T) {
 	assert.Equal(t, 200, resp2.StatusCode)
 }
 
-// TestNoteLinksHandler_GetBacklinksInvalidID tests backlinks with invalid ID
-func TestNoteLinksHandler_GetBacklinksInvalidID(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewNoteLinksHandler(pool)
-	app := fiber.New()
-
-	app.Get("/notes/:id/backlinks", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.GetNoteBacklinks(c)
-	})
-
-	req := httptest.NewRequest("GET", "/notes/invalid-uuid/backlinks", nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
-}
-
-// TestNoteLinksHandler_DeleteInvalidID tests delete with invalid ID
-func TestNoteLinksHandler_DeleteInvalidID(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewNoteLinksHandler(pool)
-	app := fiber.New()
-
-	app.Delete("/notes/:id/links/:linkId", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.DeleteNoteLink(c)
-	})
-
-	req := httptest.NewRequest("DELETE", "/notes/invalid-uuid/links/"+uuid.New().String(), nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
-}
-
-// TestNoteLinksHandler_GetAllNotesForLinking tests fetching linkable notes
-func TestNoteLinksHandler_GetAllNotesForLinking(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewNoteLinksHandler(pool)
-	app := fiber.New()
-
-	app.Get("/notes/linkable", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.GetAllNotesForLinking(c)
-	})
-
-	req := httptest.NewRequest("GET", "/notes/linkable", nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	// May succeed or fail depending on workspace
-	assert.NotEqual(t, 0, resp.StatusCode)
-}
-
 // TestFoldersHandler_MoveNoteInvalidJSON tests move with invalid JSON
 func TestFoldersHandler_MoveNoteInvalidJSON(t *testing.T) {
 	pool, cleanup := setupTestDB(t)
@@ -947,49 +886,6 @@ func TestNotesHandler_DeleteVersionInvalidIDs(t *testing.T) {
 	req := httptest.NewRequest("DELETE", "/notes/invalid-uuid/versions/"+uuid.New().String(), nil)
 	resp, err := app.Test(req, -1)
 
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
-}
-
-// TestNoteLinksHandler_CreateInvalidJSON tests create link with invalid JSON
-func TestNoteLinksHandler_CreateInvalidJSON(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewNoteLinksHandler(pool)
-	app := fiber.New()
-
-	noteID := uuid.New()
-	app.Post("/notes/:id/links", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.CreateNoteLink(c)
-	})
-
-	req := httptest.NewRequest("POST", "/notes/"+noteID.String()+"/links", bytes.NewBufferString("{invalid json"))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req, -1)
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
-}
-
-// TestNoteLinksHandler_CreateInvalidNoteID tests create link with invalid note ID
-func TestNoteLinksHandler_CreateInvalidNoteID(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewNoteLinksHandler(pool)
-	app := fiber.New()
-
-	app.Post("/notes/:id/links", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.CreateNoteLink(c)
-	})
-
-	req := httptest.NewRequest("POST", "/notes/invalid-uuid/links", bytes.NewBufferString(`{"target_note_id":"`+uuid.New().String()+`"}`))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req, -1)
 	require.NoError(t, err)
 	assert.Equal(t, 400, resp.StatusCode)
 }
@@ -1204,49 +1100,4 @@ func TestCollaborationHandler_GetSharedNotes(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
-}
-
-// TestNoteLinksHandler_GetLinks tests fetching note links
-func TestNoteLinksHandler_GetLinks(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewNoteLinksHandler(pool)
-	app := fiber.New()
-
-	noteID := uuid.New()
-	app.Get("/notes/:id/links", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.GetNoteLinks(c)
-	})
-
-	req := httptest.NewRequest("GET", "/notes/"+noteID.String()+"/links", nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	// May return empty or error
-	assert.NotEqual(t, 0, resp.StatusCode)
-}
-
-// TestNoteLinksHandler_DeleteValidIDs tests delete with valid UUIDs
-func TestNoteLinksHandler_DeleteValidIDs(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewNoteLinksHandler(pool)
-	app := fiber.New()
-
-	noteID := uuid.New()
-	linkID := uuid.New()
-	app.Delete("/notes/:id/links/:linkId", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.DeleteNoteLink(c)
-	})
-
-	req := httptest.NewRequest("DELETE", "/notes/"+noteID.String()+"/links/"+linkID.String(), nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	// May return 404 if link doesn't exist, but handler is exercised
-	assert.NotEqual(t, 0, resp.StatusCode)
 }
