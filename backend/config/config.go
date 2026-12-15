@@ -67,14 +67,14 @@ func LoadConfig() *Config {
 	}
 	logLevel := normalizeLogLevel(logLevelRaw)
 	if logLevel != "info" && logLevelRaw != "" && logLevelRaw != logLevel {
-		log.Printf("⚠️  [WARNING] Normalizing LOG_LEVEL value '%s' to '%s'", logLevelRaw, logLevel)
+		log.Printf("[WARNING] Normalizing LOG_LEVEL value '%s' to '%s'", logLevelRaw, logLevel)
 	}
 	if logLevelRaw == "" {
 		logLevel = "info"
 	}
 	if !isSupportedLogLevel(logLevel) {
 		if logLevelRaw != "" {
-			log.Printf("⚠️  [WARNING] Unrecognized LOG_LEVEL '%s'; defaulting to 'info'", logLevelRaw)
+			log.Printf("[WARNING] Unrecognized LOG_LEVEL '%s'; defaulting to 'info'", logLevelRaw)
 		}
 		logLevel = "info"
 	}
@@ -94,20 +94,20 @@ func LoadConfig() *Config {
 	redisPassword := resolveRedisPassword(os.Getenv("REDIS_URL"), os.Getenv("REDIS_PASSWORD"))
 	if redisPassword != "" {
 		if len(redisPassword) < 8 {
-			log.Fatalf("💥 [FATAL] REDIS_PASSWORD must be at least 8 characters long for security")
+			log.Fatalf("[FATAL] REDIS_PASSWORD must be at least 8 characters long for security")
 		}
 		redisLower := strings.ToLower(redisPassword)
 		weakRedisPasswords := []string{"redis", "password", "123456", "your_", "change_me", "default", "insecure"}
 		for _, weak := range weakRedisPasswords {
 			if strings.HasPrefix(redisLower, strings.ToLower(weak)) || strings.EqualFold(redisPassword, weak) {
-				log.Fatalf("💥 [FATAL] REDIS_PASSWORD cannot be a weak/default value: '%s'", weak)
+				log.Fatalf("[FATAL] REDIS_PASSWORD cannot be a weak/default value: '%s'", weak)
 			}
 		}
 	}
 
 	// Validate database URL doesn't use weak passwords
 	if strings.Contains(dbURL, ":postgres@") || strings.Contains(dbURL, ":password@") || strings.Contains(dbURL, ":123456@") {
-		log.Printf("⚠️  [WARNING] Database URL appears to use a weak password - consider using a strong password")
+		log.Printf("[WARNING] Database URL appears to use a weak password - consider using a strong password")
 	}
 
 	return &Config{
@@ -122,7 +122,7 @@ func LoadConfig() *Config {
 
 			// In development mode, allow all origins (CORS disabled)
 			if environment == "development" {
-				log.Println("🔓 Development mode: CORS restrictions disabled (allowing all origins)")
+				log.Println("Development mode: CORS restrictions disabled (allowing all origins)")
 				return []string{"*"}
 			}
 
@@ -133,7 +133,7 @@ func LoadConfig() *Config {
 				origins[i] = strings.TrimSpace(origins[i])
 			}
 
-			log.Printf("🔒 Production mode: CORS enabled for origins: %v", origins)
+			log.Printf("Production mode: CORS enabled for origins: %v", origins)
 			return origins
 		}(),
 		MaxLoginAttempts:   GetEnvAsInt("MAX_LOGIN_ATTEMPTS", 5),
@@ -356,10 +356,10 @@ func ParseRateLimitMode(environment, raw string) (string, error) {
 func resolveRateLimitMode(environment string) string {
 	mode, err := ParseRateLimitMode(environment, os.Getenv("RATE_LIMIT_MODE"))
 	if err != nil {
-		log.Fatalf("💥 [FATAL] %v", err)
+		log.Fatalf("[FATAL] %v", err)
 	}
 	if mode == RateLimitModeRelaxed {
-		log.Printf("⚠️  RATE_LIMIT_MODE=relaxed: every rate limit is 10x higher. Use only for tests.")
+		log.Printf("[WARN] RATE_LIMIT_MODE=relaxed: every rate limit is 10x higher. Use only for tests.")
 	}
 	return mode
 }
@@ -373,12 +373,12 @@ func resolveAuthSecret(environment string) string {
 	secret := strings.TrimSpace(os.Getenv("AUTH_SECRET"))
 	if environment == "production" {
 		if len(secret) < 32 {
-			log.Fatalf("💥 [FATAL] AUTH_SECRET must be set to at least 32 characters in production")
+			log.Fatalf("[FATAL] AUTH_SECRET must be set to at least 32 characters in production")
 		}
 		return secret
 	}
 	if secret == "" {
-		log.Println("⚠️  [WARNING] AUTH_SECRET not set; using an insecure development secret")
+		log.Println("[WARNING] AUTH_SECRET not set; using an insecure development secret")
 		return devAuthSecret
 	}
 	return secret

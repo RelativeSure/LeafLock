@@ -72,8 +72,8 @@ func (s *EmailService) SendEmail(to string, subject string, htmlBody string, tex
 		// Development mode: Log what would be sent without actually sending
 		// This prevents accidental emails during development/testing while
 		// providing visibility into email generation for debugging
-		log.Printf("📧 [EMAIL-DISABLED] Would send email to: %s, Subject: %s", to, subject)
-		log.Printf("📧 [EMAIL-PREVIEW] HTML Length: %d bytes, Text Length: %d bytes", len(htmlBody), len(textBody))
+		log.Printf("[EMAIL-DISABLED] Would send email, subject: %s", subject)
+		log.Printf("[EMAIL-PREVIEW] HTML Length: %d bytes, Text Length: %d bytes", len(htmlBody), len(textBody))
 		return nil
 	}
 
@@ -136,14 +136,14 @@ func (s *EmailService) SendEmail(to string, subject string, htmlBody string, tex
 		}
 
 		if err == nil {
-			log.Printf("✅ Email sent successfully to: %s, Subject: %s", to, subject)
+			log.Printf("Email sent, subject: %s", subject)
 			return nil
 		}
 		lastErr = err
-		log.Printf("⚠️  Email send attempt %d failed: %v", i+1, err)
+		log.Printf("[WARN] Email send attempt %d failed: %v", i+1, err)
 	}
 
-	log.Printf("❌ Failed to send email to %s after 3 attempts: %v", to, lastErr)
+	log.Printf("Failed to send email after 3 attempts: %v", lastErr)
 	return fmt.Errorf("failed to send email: %w", lastErr)
 }
 

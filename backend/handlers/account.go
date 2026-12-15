@@ -294,7 +294,7 @@ func (h *AccountHandler) DeleteAccount(c *fiber.Ctx) error {
 	// Log audit event (will be deleted but good for debugging)
 	h.logAudit(ctx, userID, "account.deleted", "user", userID, c)
 
-	log.Printf("✅ Account deleted successfully: %s", userID)
+	log.Printf("Account deleted successfully: %s", userID)
 
 	return c.JSON(fiber.Map{
 		"success": true,

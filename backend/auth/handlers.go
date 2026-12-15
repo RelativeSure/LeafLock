@@ -685,10 +685,10 @@ func (h *Handler) RequestPasswordReset(c *fiber.Ctx) error {
 	// Send password reset email
 	if err := h.emailService.SendPasswordResetEmail(req.Email, token, ipAddress); err != nil {
 		// Log error but don't expose it to prevent information disclosure
-		log.Printf("Failed to send password reset email to %s: %v", req.Email, err)
+		log.Printf("Failed to send password reset email: %v", err)
 		// Still return success to prevent email enumeration
 	} else {
-		log.Printf("✅ Password reset email sent to %s", req.Email)
+		log.Printf("Password reset email sent")
 	}
 
 	return c.JSON(fiber.Map{
