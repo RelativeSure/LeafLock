@@ -226,25 +226,8 @@ INSERT INTO roles (name)
 SELECT r FROM (VALUES ('admin'), ('user'), ('moderator'), ('auditor')) AS v(r)
 ON CONFLICT (name) DO NOTHING;
 
--- Announcements table for system-wide messages
-CREATE TABLE IF NOT EXISTS announcements (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    title TEXT NOT NULL,
-    content TEXT NOT NULL, -- Markdown content
-    visibility TEXT CHECK (visibility IN ('all', 'logged_in')) DEFAULT 'logged_in',
-    style JSONB DEFAULT '{}', -- Style configuration (colors, icons, etc.)
-    active BOOLEAN DEFAULT true,
-    dismissible BOOLEAN DEFAULT true,
-    priority INT DEFAULT 0, -- For ordering (higher = more important)
-    start_date TIMESTAMPTZ,
-    end_date TIMESTAMPTZ,
-    created_by UUID REFERENCES users(id),
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- Index for active announcements query
-CREATE INDEX IF NOT EXISTS idx_announcements_active ON announcements(active, priority DESC, created_at DESC);
+-- Announcements had a read endpoint but no way to create one (#861)
+DROP TABLE IF EXISTS announcements;
 
 -- Workspace table
 CREATE TABLE IF NOT EXISTS workspaces (

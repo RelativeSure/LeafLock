@@ -24,7 +24,7 @@ Authentication lives in `backend/auth/` and is wired up in `backend/routes.go`.
 Clients send the session token as `Authorization: Bearer <token>`. The middleware in `backend/auth/session_middleware.go`:
 
 - `RequireSession` returns 401 if the token is missing, unknown or expired. On success it sets the locals `user_id` (`uuid.UUID`), `is_admin` and `token`.
-- `OptionalSession` sets the same locals when a valid token is present and otherwise lets the request through anonymously (used by `GET /announcements`).
+- `OptionalSession` sets the same locals when a valid token is present and otherwise lets the request through anonymously. No route uses it since `GET /announcements` was removed (#861).
 
 Both re-read `users.is_admin` and `users.deleted_at` on every request, so deleting a user or changing `is_admin` takes effect immediately. `RequireAdminMiddleware` (`auth/middleware.go`) then gates admin-only routes on `is_admin`.
 

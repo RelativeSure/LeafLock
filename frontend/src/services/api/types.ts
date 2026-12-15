@@ -217,7 +217,7 @@ export function normalizeNoteResponse(raw: unknown): Note {
 
 /**
  * `GET /notes/:id/versions` returns `{id, version_number, created_at, created_by}`;
- * `GET /notes/:id/versions/compare` adds `title_encrypted`/`content_encrypted`.
+ * `GET /notes/:id/versions/:version` adds `title_encrypted`/`content_encrypted`.
  */
 export function normalizeNoteVersion(raw: unknown, noteId: string): NoteVersion {
   const v = (raw ?? {}) as Record<string, unknown>

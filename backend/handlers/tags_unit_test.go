@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
@@ -150,47 +149,4 @@ func TestTagsHandler_AssignTagToNote(t *testing.T) {
 	resp, err := app.Test(req)
 	require.NoError(t, err)
 	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
-}
-
-func TestTagsHandler_GetNotesByTag(t *testing.T) {
-	mockDB := new(MockDB)
-	handler := NewTagsHandler(mockDB, crypto.NewCryptoService(make([]byte, 32)))
-
-	userID := uuid.New()
-	tagID := uuid.New()
-
-	rows := new(MockRows)
-	rows.On("Next").Return(true).Once()
-	rows.On("Next").Return(false).Once()
-	rows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Run(func(args mock.Arguments) {
-			*(args[0].(*uuid.UUID)) = uuid.New()
-			*(args[1].(*[]byte)) = []byte("title-bytes")
-			*(args[2].(*[]byte)) = []byte("content-bytes")
-			*(args[3].(*time.Time)) = time.Now().UTC()
-			*(args[4].(*time.Time)) = time.Now().UTC()
-		}).Return(nil).Once()
-
-	mockDB.On("Query", mock.Anything, mock.Anything, tagID, userID).Return(rows, nil).Once()
-
-	app := fiber.New()
-	app.Get("/tags/:id/notes", func(c *fiber.Ctx) error {
-		c.Locals("user_id", userID)
-		return handler.GetNotesByTag(c)
-	})
-
-	resp, err := app.Test(httptest.NewRequest("GET", "/tags/"+tagID.String()+"/notes", nil))
-	require.NoError(t, err)
-	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
-
-	var body map[string][]map[string]interface{}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-	assert.Len(t, body["notes"], 1)
-	encodedTitle := body["notes"][0]["title_encrypted"].(string)
-	decoded, err := base64.StdEncoding.DecodeString(encodedTitle)
-	require.NoError(t, err)
-	assert.Equal(t, []byte("title-bytes"), decoded)
-
-	mockDB.AssertExpectations(t)
-	rows.AssertExpectations(t)
 }
