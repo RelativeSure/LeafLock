@@ -113,7 +113,7 @@ Add new shadcn components with `pnpm dlx shadcn@latest add <component>`; check <
 
 ## Documentation
 
-- Don't create standalone `.md` files. Update `AGENTS.md`, `README.md`, or the Astro docs in `docs/src/content/docs/`.
+- Don't create standalone `.md` files. Update `AGENTS.md`, `README.md`, or the Astro docs in `docs/src/content/docs/`. Agent skills under `.claude/skills/` are the exception.
 - Docs must be LeafLock-specific: real file paths, real env vars, copy-paste commands. No general tutorials, marketing or emoji. Feature pages run 50-150 lines.
 
 ## Verifying changes
@@ -124,7 +124,7 @@ Run checks for what you touched, and report real output:
 - Frontend: typecheck, lint, tests and build. Run them on the Node version CI uses (26). Vitest passes `--no-experimental-webstorage` because Node 25+ ships a global `localStorage` that hides jsdom's.
 - Behaviour changes: run the stack (`make up`) and hit the real API, or drive a browser. Unit tests alone don't prove an endpoint works. For UI flows, add or extend a spec in `frontend/tests/e2e` and run `make e2e` (CI runs it in `ci-e2e.yml`). The suite shares one account set up in `global.setup.ts`: use unique note titles and don't assert on totals.
 - Helm: `helm lint`, `helm template`, and an install on a throwaway kind cluster created with its own `--kubeconfig` file. Never modify `~/.kube`.
-- Text: every change gets a pass with the `deslop` skill before it's called done. That covers code comments, docstrings, docs, UI copy, error and log messages, commit messages and PR descriptions. Without the skill, check by hand: no comments that restate the code or describe behaviour it doesn't have, no filler words (robust, seamless, comprehensive, leverage), no em dash habit, no emoji, and error messages that say what failed and what to do.
+- Text: every change gets a pass with the `deslop` skill (`.claude/skills/deslop/`, loaded by Claude Code in this repo) before it's called done. That covers code comments, docstrings, docs, UI copy, error and log messages, commit messages and PR descriptions. Agents that can't load skills read `SKILL.md` and `references/red-flags.md` there and apply them. The checks that matter most here: no comments that restate the code or describe behaviour it doesn't have, no filler words (robust, seamless, comprehensive, leverage), no emoji, and error messages that say what failed and what to do.
 
 ## Known gaps
 

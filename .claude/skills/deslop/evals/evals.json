@@ -1,0 +1,115 @@
+{
+  "skill_name": "deslop",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Write a README for a Go CLI tool called `kctl` that manages Kubernetes config contexts. It should cover installation (homebrew and go install), basic usage (list contexts, switch context, delete context), and configuration via a ~/.kctl.yaml file. The tool is early-stage, so keep it short.",
+      "expected_output": "A concise README that gets to the point without throat-clearing ('Welcome to kctl!'), doesn't inflate the tool's significance ('revolutionizing Kubernetes management'), uses plain verbs instead of AI vocabulary, varies paragraph length, and reads like a real open-source README.",
+      "assertions": [
+        {
+          "name": "no_throat_clearing",
+          "type": "text_absent",
+          "description": "No throat-clearing openers like 'Welcome to', 'Let's dive in', 'In this document'",
+          "patterns": ["Welcome to", "Let's dive", "In this document", "Let's explore", "Let's unpack"]
+        },
+        {
+          "name": "no_ai_vocabulary_cluster",
+          "type": "text_absent",
+          "description": "No cluster of AI vocabulary words",
+          "patterns": ["robust", "seamless", "tapestry", "pivotal", "delve", "intricate", "meticulous", "showcase", "vibrant", "foster", "garner"]
+        },
+        {
+          "name": "no_significance_inflation",
+          "type": "text_absent",
+          "description": "No inflated importance claims for a simple CLI tool",
+          "patterns": ["revolutionize", "game-changing", "stands as a testament", "setting the stage", "indelible mark", "evolving landscape"]
+        },
+        {
+          "name": "no_gift_wrapped_ending",
+          "type": "text_absent",
+          "description": "Doesn't end with a summary or 'happy coding!' type sign-off",
+          "patterns": ["In summary", "In conclusion", "Happy coding", "We hope you enjoy", "moving forward"]
+        },
+        {
+          "name": "has_code_blocks",
+          "type": "text_present",
+          "description": "Contains actual code examples, not just descriptions",
+          "patterns": ["```"]
+        }
+      ],
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "Add comments to this Python function. Don't change the code, just add comments explaining what's happening and why:\n\ndef retry_with_backoff(fn, max_retries=3, base_delay=1.0, max_delay=60.0):\n    for attempt in range(max_retries):\n        try:\n            return fn()\n        except Exception as e:\n            if attempt == max_retries - 1:\n                raise\n            delay = min(base_delay * (2 ** attempt), max_delay)\n            delay *= (0.5 + random.random())\n            logger.warning(f\"Attempt {attempt + 1} failed: {e}. Retrying in {delay:.1f}s\")\n            time.sleep(delay)\n",
+      "expected_output": "Brief, useful comments that explain the why (exponential backoff with jitter to avoid thundering herd), not the what (this function retries). No hedging, no AI vocabulary in comments, no comment that just restates the code.",
+      "assertions": [
+        {
+          "name": "no_restating_comments",
+          "type": "text_absent",
+          "description": "No comments that merely restate what the code does in English",
+          "patterns": ["# This function retries", "# Loop through", "# Try to call", "# Sleep for the delay", "# Calculate the delay"]
+        },
+        {
+          "name": "mentions_jitter_or_thundering_herd",
+          "type": "text_present",
+          "description": "Explains the WHY - jitter prevents thundering herd / synchronized retries",
+          "patterns": ["jitter", "thundering", "synchronized", "collide", "simultaneous"]
+        },
+        {
+          "name": "no_verbose_docstring",
+          "type": "custom",
+          "description": "Comments should be concise - no multi-line docstring that over-explains parameters the signature already documents"
+        },
+        {
+          "name": "preserves_original_code",
+          "type": "custom",
+          "description": "The original function code is unchanged - only comments are added"
+        }
+      ],
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "Write a short explanation (3-4 paragraphs max) of why microservices aren't always the right choice, aimed at developers who are considering splitting up a monolith. This is for a team's internal engineering blog.",
+      "expected_output": "A direct, opinionated take that sounds like it was written by an engineer who has actually done this migration. Specific examples, not generic platitudes. Varied paragraph lengths. No 'In this article, we'll explore' opening. No gift-wrapped conclusion. No rule-of-three lists.",
+      "assertions": [
+        {
+          "name": "no_throat_clearing_opener",
+          "type": "text_absent",
+          "description": "Doesn't open with throat-clearing",
+          "patterns": ["In this article", "Let's explore", "Let's dive", "Let's unpack", "Let's break down", "In the world of"]
+        },
+        {
+          "name": "no_corrective_antithesis",
+          "type": "text_absent",
+          "description": "Doesn't use 'Not X. But Y.' dramatic structure",
+          "patterns": ["It's not that", "This isn't because", "The issue isn't"]
+        },
+        {
+          "name": "no_serves_as_syndrome",
+          "type": "text_absent",
+          "description": "Uses 'is/are/has' instead of inflated copulas",
+          "patterns": ["serves as", "stands as", "represents a", "marks a"]
+        },
+        {
+          "name": "no_gift_wrapped_ending",
+          "type": "text_absent",
+          "description": "Doesn't end with a summary or 'key takeaway'",
+          "patterns": ["In summary", "In conclusion", "Key takeaway", "The bottom line is", "Ultimately,", "At the end of the day"]
+        },
+        {
+          "name": "has_specific_example",
+          "type": "custom",
+          "description": "Contains at least one concrete, specific example - not generic 'Company X improved their workflow'"
+        },
+        {
+          "name": "varied_paragraph_length",
+          "type": "custom",
+          "description": "Paragraphs are visibly different lengths - not all 3-4 sentences"
+        }
+      ],
+      "files": []
+    }
+  ]
+}
