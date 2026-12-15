@@ -13,7 +13,7 @@ The backend reads its settings in `backend/config/config.go` and `backend/main.g
 | --- | --- | --- |
 | `APP_ENV` | `development` | `production` requires `AUTH_SECRET`, restricts CORS to `CORS_ORIGINS`, sets secure cookies and HSTS, and refuses `RATE_LIMIT_MODE=relaxed`. `development` allows every CORS origin. `ENVIRONMENT` is read if `APP_ENV` is unset. |
 | `AUTH_SECRET` | fixed insecure value outside production | Keys sessions, MFA secrets, share links and templates. At least 32 characters in production (`openssl rand -hex 32`). Changing it logs everyone out and makes those unreadable. |
-| `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/leaflock?sslmode=prefer` | PostgreSQL connection URL. If unset, it is built from the variables below. |
+| `DATABASE_URL` | database `leaflock` on `localhost:5432`, user and password `postgres`, `sslmode=prefer` | PostgreSQL connection URL. If unset, it is built from the variables below. |
 | `REDIS_URL` | `localhost:6379` | `host:port` or `redis://[:password@]host:port`. |
 | `REDIS_PASSWORD` | password in `REDIS_URL`, else none | If set, at least 8 characters. |
 | `CORS_ORIGINS` | `https://leaflock.app,https://*.leaflock.app` | Comma-separated origins allowed in production; `*` matches subdomains. |
