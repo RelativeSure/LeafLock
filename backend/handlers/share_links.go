@@ -686,7 +686,6 @@ func buildShareURL(c *fiber.Ctx, token string) string {
 // - Standard JSON format for easy parsing
 // - Encrypted content format compatible with client decryption
 // - Permission level indication for UI adaptation
-// - Creator attribution for user context
 // - Consistent API pattern across sharing endpoints
 //
 // @Summary Access a note via share link (public endpoint)
@@ -705,26 +704,21 @@ func (h *ShareLinksHandler) GetSharedNote(c *fiber.Ctx) error {
 
 	ctx := context.Background()
 
-	// Get note content
 	var titleEnc, contentEnc []byte
 	var createdAt, updatedAt time.Time
-	var createdBy uuid.UUID
 
 	err := h.db.QueryRow(ctx, `
-		SELECT title_encrypted, content_encrypted, created_at, updated_at, created_by
+		SELECT title_encrypted, content_encrypted, created_at, updated_at
 		FROM notes
 		WHERE id = $1 AND deleted_at IS NULL`, noteID).
-		Scan(&titleEnc, &contentEnc, &createdAt, &updatedAt, &createdBy)
+		Scan(&titleEnc, &contentEnc, &createdAt, &updatedAt)
 
 	if err != nil {
 		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
 	}
 
-	// Get creator email
-	var creatorEmail string
-	_ = h.db.QueryRow(ctx, `SELECT email_plaintext FROM users WHERE id = $1`, createdBy).Scan(&creatorEmail)
-
-	// Return note data with permission level
+	// Anyone with the link can call this, so nothing about the owner goes in
+	// the response: no email, name or user ID (#876)
 	return c.JSON(fiber.Map{
 		"id":                noteID.String(),
 		"title_encrypted":   titleEnc,
@@ -732,7 +726,6 @@ func (h *ShareLinksHandler) GetSharedNote(c *fiber.Ctx) error {
 		"created_at":        createdAt.Format(time.RFC3339),
 		"updated_at":        updatedAt.Format(time.RFC3339),
 		"permission":        permission,
-		"shared_by":         creatorEmail,
 		"is_shared_access":  true,
 	})
 }
