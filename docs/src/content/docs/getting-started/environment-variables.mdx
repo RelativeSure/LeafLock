@@ -1,440 +1,96 @@
 ---
 title: Environment Variables
-description: Complete reference for all LeafLock environment variables
+description: Every environment variable LeafLock reads, with defaults
 ---
 
-## Backend Environment Variables
+import { Aside } from '@astrojs/starlight/components';
 
-### Database Configuration
+The backend reads its settings in `backend/config/config.go` and `backend/main.go`. `.env.example` has the variables a local Compose stack needs.
 
-#### DATABASE_URL
-**Required**: Yes
-**Format**: PostgreSQL connection string
-**Example**: `postgres://user:password@host:5432/database?sslmode=require`
-**Description**: Full PostgreSQL connection URL with credentials.
-
----
+## Backend: required in production
 
-#### POSTGRES_PASSWORD
-**Required**: Yes (for Docker Compose)
-**Type**: String
-**Example**: `SecurePostgresPassword123!`
-**Description**: PostgreSQL superuser password. Used by Docker Compose to initialize database.
-
----
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `APP_ENV` | `development` | `production` requires `AUTH_SECRET`, restricts CORS to `CORS_ORIGINS`, sets secure cookies and HSTS, and refuses `RATE_LIMIT_MODE=relaxed`. `development` allows every CORS origin. `ENVIRONMENT` is read if `APP_ENV` is unset. |
+| `AUTH_SECRET` | fixed insecure value outside production | Keys sessions, MFA secrets, share links and templates. At least 32 characters in production (`openssl rand -hex 32`). Changing it logs everyone out and makes those unreadable. |
+| `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/leaflock?sslmode=prefer` | PostgreSQL connection URL. If unset, it is built from the variables below. |
+| `REDIS_URL` | `localhost:6379` | `host:port` or `redis://[:password@]host:port`. |
+| `REDIS_PASSWORD` | password in `REDIS_URL`, else none | If set, at least 8 characters. |
+| `CORS_ORIGINS` | `https://leaflock.app,https://*.leaflock.app` | Comma-separated origins allowed in production; `*` matches subdomains. |
 
-### Redis Configuration
+## Backend: optional
 
-#### REDIS_URL
-**Required**: Yes
-**Format**: Redis connection string
-**Example**: `redis://localhost:6379` or `redis://user:password@host:6379/0`
-**Description**: Redis connection URL for session storage and caching.
-
----
-
-#### REDIS_PASSWORD
-**Required**: No (Yes for production)
-**Type**: String
-**Example**: `SecureRedisPassword123!`
-**Description**: Redis authentication password. Required if Redis is password-protected.
-
----
-
-### Security & Authentication
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ENABLE_REGISTRATION` | `false` | `true` allows sign-ups. Read once at startup. |
+| `PORT` | `8080` | Listen port, on `[::]` with IPv4 fallback. |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. `LOGLEVEL` is read if unset. |
+| `RATE_LIMIT_MODE` | `standard` | `relaxed` makes every limit 10 times higher, for e2e tests; refused in production. |
+| `MAX_LOGIN_ATTEMPTS` / `LOCKOUT_MINUTES` | `5` / `15` | Failed logins before an account is locked, and for how long. |
+| `MAX_IP_LOGIN_ATTEMPTS` / `IP_LOCKOUT_MINUTES` | `15` / `15` | The same per client IP. |
+| `SKIP_MIGRATION_CHECK` | `false` | `true` skips schema setup at startup. Only safe when the schema is already current. |
+| `ENABLE_METRICS` | `false` | Records Prometheus request metrics. No `/metrics` endpoint serves them yet. |
 
-#### AUTH_SECRET
-**Required**: Yes when `APP_ENV=production` (backend exits if shorter than 32 characters)
-**Type**: String, at least 32 characters
-**Default**: Insecure built-in value outside production, with a startup warning
-**Generation**: `openssl rand -hex 32`
-**Description**: Root key for session and MFA-secret encryption (`auth.NewService`) and for server-side encryption of share links, attachments and templates (`handlerKey` in `backend/routes.go`). Read by `resolveAuthSecret` in `backend/config/config.go`. Changing it logs out every user and makes existing share links, attachments, templates and TOTP secrets unreadable. See [Authentication](/features/authentication/#auth_secret).
-
----
+### Client IP and proxies
 
-#### APP_ENV
-**Required**: No
-**Type**: String (`development` or `production`)
-**Default**: `development`
-**Example**: `production`
-**Description**: Environment mode. When set to `development`, automatically allows `*.railway.app` origins for PR testing and relaxes CSRF cookies to `SameSite=Lax`/`Secure=false` for http://localhost testing. `production` enforces strict CSRF cookies (`Secure`, `SameSite=Strict`) and requires explicit `CORS_ORIGINS`.
-
----
-
-#### CORS_ORIGINS
-**Required**: Yes
-**Type**: Comma-separated list of URLs
-**Example**: `http://localhost:3000,https://app.example.com`
-**Description**: Allowed frontend origins for CORS. Include both development and production URLs.
-**IPv6 Support**: Include IPv6 origins if needed: `http://localhost:3000,http://[::1]:3000`
-**Development Mode**: When `APP_ENV=development`, `*.railway.app` is automatically allowed for PR deployments.
-
----
-
-### Admin User Configuration
-
-### Registration & Rate Limiting
+These decide the client address used for rate limits, lockout and audit logs (`ClientIP` in `backend/utils/network.go`).
 
-#### ENABLE_REGISTRATION
-**Required**: No
-**Type**: Boolean (`true` or `false`)
-**Default**: `false`
-**Example**: `true`
-**Description**: Read once at startup (`backend/main.go`). When `false` (default), `POST /api/v1/auth/register` returns 403 `REGISTRATION_DISABLED`. Registration also requires `app_settings.registration_enabled` (defaults to `true` when unset). When enabled, the endpoint returns 202 for both new and existing emails, so it cannot be used to probe accounts.
-**Security Note**: Leave `false` for production. Toggle to `true` only during a controlled signup window, then revert.
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TRUSTED_PROXIES` | empty | Comma-separated CIDRs or IPs allowed to set `X-Forwarded-For`. The client is the rightmost untrusted hop. Set it whenever the backend sits behind a proxy, or every client shares the proxy's rate-limit counters. Examples: `172.30.84.10` (Compose), `10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7` (Helm). |
+| `CLIENT_IP_HEADER` | empty | A single-IP header set by a trusted edge, such as `CF-Connecting-IP`. Read only from peers in `TRUSTED_PROXIES`. |
+| `TRUST_PROXY_HEADERS` | `false` | Trusts private and loopback ranges when `TRUSTED_PROXIES` is empty. Prefer `TRUSTED_PROXIES`. |
 
----
+### Password reset email
 
-#### ENABLE_REGISTRATION_RATE_LIMIT
-**Required**: No
-**Type**: Boolean (`true` or `false`)
-**Default**: `false`
-**Example**: `true`
-**Description**: Enable rate limiting on registration endpoint to prevent abuse.
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SMTP_ENABLED` | `false` | Without it, no reset emails are sent. |
+| `SMTP_HOST` / `SMTP_PORT` | `localhost` / `587` | Mail server. |
+| `SMTP_USER` / `SMTP_PASSWORD` | empty | Login, if the server needs one. |
+| `SMTP_FROM` | `LeafLock <noreply@leaflock.app>` | Sender. |
+| `SMTP_USE_TLS` / `SMTP_INSECURE` | `true` / `false` | `SMTP_INSECURE=true` skips certificate checks. |
+| `FRONTEND_URL` | `https://leaflock.app` | Base URL of reset links (`<FRONTEND_URL>/reset-password?token=...`). |
 
----
+### Database URL from parts
 
-#### RATE_LIMIT_MODE
-**Required**: No
-**Type**: `standard` or `relaxed`
-**Default**: `standard`
-**Example**: `relaxed`
-**Description**: `standard` applies the per-IP limits in `backend/middleware/rate_limit.go`. `relaxed` multiplies every limit by 10 for the end-to-end tests (`RATE_LIMIT_MODE=relaxed make up`), which send far more requests from one IP than a real user. The backend refuses to start with `relaxed` when `APP_ENV=production`, and with any other value. `progressive`, the old Helm default, still means `standard`.
+Used only when `DATABASE_URL` is unset, as some platforms provide them. Host, user and database are all needed.
 
----
+| Variable | Fallback | Default |
+| --- | --- | --- |
+| `POSTGRESQL_HOST` | `PGHOST` | |
+| `POSTGRESQL_USER` | `PGUSER` | |
+| `POSTGRESQL_PASSWORD` | `PGPASSWORD`, then `POSTGRES_PASSWORD` | |
+| `POSTGRESQL_DATABASE` | `PGDATABASE` | |
+| `POSTGRESQL_PORT` | `PGPORT` | `5432` |
+| `POSTGRESQL_SSLMODE` | `PGSSLMODE` | `require` |
 
-### Performance & Optimization
-
-#### SKIP_MIGRATION_CHECK
-**Required**: No
-**Type**: Boolean (`true` or `false`)
-**Default**: `false`
-**Example**: `false`
-**Description**: Skip database migration checks on startup (NOT recommended).
-**Use Case**: Only for debugging. Always run migrations in production.
-
----
-
-#### ENABLE_METRICS
-**Required**: No
-**Type**: Boolean (`true` or `false`)
-**Default**: `false`
-**Example**: `true`
-**Description**: Enable Prometheus metrics endpoint at `/metrics`.
-
----
-
-#### TRUSTED_PROXIES
-**Required**: No (but set it whenever the backend sits behind a proxy)
-**Type**: Comma-separated CIDRs or IPs
-**Default**: empty (no proxy is trusted)
-**Example**: `172.30.84.10` (compose), `10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7` (Helm)
-**Description**: Peers allowed to set `X-Forwarded-For`. The client address used for rate limits, account lockout and audit logs is the rightmost untrusted `X-Forwarded-For` hop (`backend/utils/network.go`, `ClientIP`). Requests from any other peer are identified by their TCP address and forwarded headers are ignored. If this is empty while the backend is behind a proxy, every client shares the proxy's rate-limit bucket.
-
----
-
-#### CLIENT_IP_HEADER
-**Required**: No
-**Type**: Header name
-**Default**: empty
-**Example**: `CF-Connecting-IP`
-**Description**: A single-IP header set by a trusted edge (for example Cloudflare). Only read when the peer is in `TRUSTED_PROXIES`. Leave empty unless every request passes through that edge; otherwise clients can set it themselves.
-
----
-
-#### TRUST_PROXY_HEADERS
-**Required**: No
-**Type**: Boolean (`true` or `false`)
-**Default**: `false`
-**Example**: `true`
-**Description**: Shorthand that trusts private and loopback ranges when `TRUSTED_PROXIES` is empty. Prefer `TRUSTED_PROXIES`.
-
----
-
-### Application Configuration
-
-#### APP_ENV
-**Required**: No
-**Type**: String (`development` or `production`)
-**Default**: `development`
-**Example**: `production`
-**Description**: Application environment. Affects HSTS headers, CSP policy, and logging verbosity.
+### Container entrypoint
 
----
+`backend/cmd/entrypoint` starts the server in the image. `STARTUP_DELAY` (a Go duration such as `10s`) waits before starting, and `BACKEND_BINARY` (default `/app/main`) names the binary to run.
 
-#### PORT
-**Required**: No
-**Type**: Integer
-**Default**: `8080`
-**Example**: `8080`
-**Description**: Backend HTTP server port.
+## Frontend
 
----
+Build-time variables, read by Vite:
 
-## Frontend Environment Variables
-
-All frontend variables must be prefixed with `VITE_` to be exposed to the browser.
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VITE_API_URL` | Dockerfile: `http://localhost:8080`; Compose: `/api/v1` | API base URL baked into the build. Use `/api/v1` so the browser calls its own origin and Caddy proxies it (#894). |
+| `VITE_DEV_PORT` / `VITE_DEV_HOST` | `3000` / `::` | `pnpm dev` server. |
+| `VITE_DEV_PROXY_TARGET` | | Backend for the dev server's `/api` proxy. |
+| `VITE_DEV_BACKEND_PROTOCOL` / `_HOST` / `_PORT` | `http` / `localhost` / `8080` | The same, in parts. |
 
-### API Configuration
+Runtime variables, read by `frontend/docker-entrypoint.sh` when the container starts:
 
-#### VITE_API_URL
-**Required**: No (auto-detects)
-**Type**: URL
-**Example**: `http://localhost:8080` or `https://api.example.com`
-**Description**: Backend API base URL. Leave unset for auto-detection from browser location.
-**IPv6 Support**: `http://[::1]:8080` for IPv6 localhost.
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BACKEND_INTERNAL_URL` | found from Railway variables or DNS, else `http://backend:8080` | Where Caddy proxies `/api/*`. See [Railway](/deployment/railway/) for the lookup order. |
+| `PORT` | `80` | Caddy's listen port. |
 
----
+## Docker Compose
 
-#### VITE_WS_URL
-**Required**: No (auto-detects)
-**Type**: WebSocket URL
-**Example**: `ws://localhost:8080` or `wss://api.example.com`
-**Description**: WebSocket endpoint for real-time collaboration. Leave unset for auto-detection.
-**IPv6 Support**: `ws://[::1]:8080` for IPv6 localhost.
+`docker-compose.yml` also reads `POSTGRES_USER`, `POSTGRES_DB` and `POSTGRES_PASSWORD` for the PostgreSQL container, and `FRONTEND_PORT` for the frontend container's port. It publishes the frontend on host port 3000.
 
----
-
-### Development Server Configuration
-
-#### VITE_DEV_HOST
-**Required**: No
-**Type**: IP address or hostname
-**Default**: `::`  (dual-stack IPv4+IPv6)
-**Example**: `::`  (recommended), `0.0.0.0` (IPv4 only), `::1` (IPv6 only)
-**Description**: Vite dev server binding address.
-
----
-
-#### VITE_DEV_PORT
-**Required**: No
-**Type**: Integer
-**Default**: `3000`
-**Example**: `3000`
-**Description**: Vite dev server port.
-
----
-
-#### VITE_DEV_BACKEND_HOST
-**Required**: No
-**Type**: Hostname or IP
-**Default**: `localhost`
-**Example**: `localhost`, `::1`, `127.0.0.1`
-**Description**: Backend hostname for Vite dev server proxy.
-
----
-
-#### VITE_DEV_BACKEND_PORT
-**Required**: No
-**Type**: Integer
-**Default**: `8080`
-**Example**: `8080`
-**Description**: Backend port for Vite dev server proxy.
-
----
-
-#### VITE_DEV_BACKEND_PROTOCOL
-**Required**: No
-**Type**: String (`http` or `https`)
-**Default**: `http`
-**Example**: `http`
-**Description**: Backend protocol for Vite dev server proxy.
-
----
-
-## Docker Compose Variables
-
-### Container Configuration
-
-#### COMPOSE_PROJECT_NAME
-**Required**: No
-**Type**: String
-**Default**: `leaflock`
-**Example**: `leaflock-prod`
-**Description**: Docker Compose project name prefix for containers and networks.
-
----
-
-## Deployment-Specific Variables
-
-### Railway
-
-#### RAILWAY_STATIC_URL
-**Required**: No (set by Railway)
-**Type**: URL
-**Example**: `https://leaflock-production.up.railway.app`
-**Description**: Public URL assigned by Railway. Automatically set.
-
----
-
-#### BACKEND_INTERNAL_URL
-**Required**: Yes (Railway private network)
-**Type**: URL
-**Example**: `http://backend.railway.internal:8080`
-**Description**: Internal service URL for Railway's IPv6 private mesh network.
-
----
-
-### Kubernetes
-
-#### K8S_NAMESPACE
-**Required**: No
-**Type**: String
-**Default**: `default`
-**Example**: `leaflock-production`
-**Description**: Kubernetes namespace for deployment.
-
----
-
-## Complete .env.example for Local Development
-
-```bash
-# Database (replace <> placeholders)
-DATABASE_URL=postgres://<db_user>:<db_password>@localhost:5432/leaflock?sslmode=disable # secretlint-disable-line
-POSTGRES_PASSWORD=<db_password>
-
-# Redis
-REDIS_URL=redis://localhost:6379
-
-# Security (CHANGE IN PRODUCTION!)
-# Optional in development (insecure default when unset)
-AUTH_SECRET=
-
-# CORS
-CORS_ORIGINS=http://localhost:3000
-
-# Registration
-ENABLE_REGISTRATION=true
-
-# Development
-APP_ENV=development
-ENABLE_METRICS=true
-
-# Frontend
-VITE_API_URL=http://localhost:8080
-VITE_WS_URL=ws://localhost:8080
-VITE_DEV_HOST=::
-VITE_DEV_PORT=3000
-VITE_DEV_BACKEND_HOST=localhost
-VITE_DEV_BACKEND_PORT=8080
-```
-
----
-
-## Production .env Template
-
-```bash
-# Database (use strong password!)
-DATABASE_URL=postgres://<db_user>:<db_password>@db:5432/leaflock?sslmode=require # secretlint-disable-line
-POSTGRES_PASSWORD=<db_password>
-
-# Redis (use strong password!)
-REDIS_URL=redis://:CHANGE_ME_REDIS_PASSWORD@redis:6379/0
-REDIS_PASSWORD=CHANGE_ME_REDIS_PASSWORD
-
-# Security (GENERATE NEW RANDOM VALUES!)
-# Required, at least 32 characters; never rotate after first deploy
-AUTH_SECRET=$(openssl rand -hex 32)
-
-# CORS (your production domain)
-CORS_ORIGINS=https://leaflock.yourdomain.com,https://www.leaflock.yourdomain.com
-
-# Registration (disable for invite-only)
-ENABLE_REGISTRATION=false
-
-# Production settings
-APP_ENV=production
-# The proxy (or ingress) addresses allowed to set X-Forwarded-For
-TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7
-
-# Metrics (optional)
-ENABLE_METRICS=true
-
-# Frontend (auto-detect recommended, leave blank)
-# VITE_API_URL=
-# VITE_WS_URL=
-```
-
----
-
-## Generating Secure Values
-
-### Server Encryption Key (32 characters)
-```bash
-openssl rand -base64 24
-```
-
-### PostgreSQL Password
-```bash
-openssl rand -base64 32
-```
-
-### Redis Password
-```bash
-openssl rand -base64 32
-```
-
----
-
-## Environment Variable Priority
-
-1. **System environment variables** (highest priority)
-2. **`.env` file** in application root
-3. **Docker Compose `environment` section**
-4. **Kubernetes `ConfigMap` / `Secret`**
-5. **Application defaults** (lowest priority)
-
----
-
-## Security Best Practices
-
-1. **Never commit `.env` files** to version control
-2. **Use different values** for dev/staging/production
-3. **Rotate secrets regularly** (quarterly recommended)
-4. **Use secret management** services (HashiCorp Vault, AWS Secrets Manager)
-5. **Limit access** to environment variables (RBAC, IAM policies)
-6. **Encrypt secrets** in CI/CD pipelines
-7. **Validate on startup** - LeafLock validates required variables on boot
-
----
-
-## Troubleshooting
-
-### "Missing required environment variable"
-
-**Cause**: Required variable not set or empty.
-
-**Solution**: Check `.env` file exists and contains the variable. Verify Docker Compose `env_file` directive.
-
----
-
-
-
-### "AUTH_SECRET must be set to at least 32 characters in production"
-
-**Cause**: `APP_ENV=production` and `AUTH_SECRET` is unset or shorter than 32 characters.
-
-**Solution**: Set it once and keep it:
-```bash
-openssl rand -hex 32
-```
-
----
-
-### "CORS error: Origin not allowed"
-
-**Cause**: Frontend origin not in `CORS_ORIGINS`.
-
-**Solution**: Add frontend URL to comma-separated list:
-```bash
-CORS_ORIGINS=http://localhost:3000,https://app.example.com
-```
-
----
-
-## Reference
-
-- **.env.example**: `/home/rasmus/repos/LeafLock/.env.example`
-- **Config loader**: `backend/config/config.go`
-- **Vite config**: `frontend/vite.config.ts`
-- **Docker Compose**: `docker-compose.yml`
+<Aside type="caution">
+Never commit a real `.env`. In production, keep `AUTH_SECRET` and the database and Redis passwords in your platform's secret store.
+</Aside>
