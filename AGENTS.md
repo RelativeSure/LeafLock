@@ -65,7 +65,7 @@ Health: `GET /api/v1/health/live` (process up) and `/api/v1/health/ready` (templ
 **Encryption**
 - Notes are encrypted in the browser with a key derived from the user's password and the `encryption_salt` returned by `/auth/login` (`frontend/src/lib/encryption-utils.ts`). The server must never receive plaintext note content.
 - The derived key lives only in `sessionStorage` (cleared when the tab closes, on logout and on a 401); never write it to `localStorage`, IndexedDB or logs, and never log the salt.
-- Never fall back to plaintext. Without a key, encryption helpers throw `EncryptionLockedError`. Code that creates encrypted data calls `ensureUnlocked()` (`stores/unlockStore.ts`) first: it opens the single `UnlockPrompt` mounted in `protected-layout.tsx` and rejects with `EncryptionLockedError` if the user cancels. Treat that rejection as a quiet cancel, not an error.
+- Never fall back to plaintext. Without a key, encryption helpers throw `EncryptionLockedError`; a payload that fails to decrypt throws `DecryptionError` (#887) and must never be displayed as text. Code that creates encrypted data calls `ensureUnlocked()` (`stores/unlockStore.ts`) first: it opens the single `UnlockPrompt` mounted in `protected-layout.tsx` and rejects with `EncryptionLockedError` if the user cancels. Treat that rejection as a quiet cancel, not an error.
 - `AUTH_SECRET` keys sessions, MFA secrets and server-side encryption of share links and templates. It's required (≥32 chars) when `APP_ENV=production`. Changing it logs everyone out and makes those unreadable.
 
 **Database**

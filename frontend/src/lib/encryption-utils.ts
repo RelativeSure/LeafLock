@@ -129,38 +129,41 @@ export async function encryptTextWithKey(plaintext: string, keyBase64: string): 
   return s.to_base64(combined, s.base64_variants.ORIGINAL)
 }
 
+/**
+ * Decrypt base64(nonce || ciphertext) with the note key. Throws
+ * DecryptionError when the payload isn't valid ciphertext for this key (wrong
+ * key, tampered or truncated data). It never returns the payload as plaintext
+ * (#887): the AEAD tag is what proves the text came from someone with the key.
+ */
 export async function decryptTextWithKey(
   payloadBase64: string,
   keyBase64: string
 ): Promise<string> {
   const s = await getSodium()
+  const key = s.from_base64(keyBase64, s.base64_variants.ORIGINAL)
+  let payload: Uint8Array
   try {
-    const payload = s.from_base64(payloadBase64, s.base64_variants.ORIGINAL)
-    const nonceLength = s.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES
-    const key = s.from_base64(keyBase64, s.base64_variants.ORIGINAL)
-
-    if (payload.length <= nonceLength) {
-      // Legacy fallback: payload is the plaintext bytes
-      return s.to_string(payload)
-    }
-
-    const nonce = payload.slice(0, nonceLength)
-    const ciphertext = payload.slice(nonceLength)
-    const message = s.crypto_aead_xchacha20poly1305_ietf_decrypt(null, ciphertext, null, nonce, key)
-    return s.to_string(message)
-  } catch (error) {
-    // Fallback for legacy double-base64 or plaintext storage
-    try {
-      const binary = atob(payloadBase64)
-      const bytes = new Uint8Array(binary.length)
-      for (let i = 0; i < binary.length; i += 1) {
-        bytes[i] = binary.charCodeAt(i)
-      }
-      return new TextDecoder().decode(bytes)
-    } catch {
-      return payloadBase64
-    }
+    payload = s.from_base64(payloadBase64, s.base64_variants.ORIGINAL)
+  } catch {
+    throw new DecryptionError('The stored data is not valid ciphertext')
   }
+  const nonceLength = s.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES
+  if (payload.length < nonceLength + s.crypto_aead_xchacha20poly1305_ietf_ABYTES) {
+    throw new DecryptionError('The stored data is too short to be ciphertext')
+  }
+  let message: Uint8Array
+  try {
+    message = s.crypto_aead_xchacha20poly1305_ietf_decrypt(
+      null,
+      payload.slice(nonceLength),
+      null,
+      payload.slice(0, nonceLength),
+      key
+    )
+  } catch {
+    throw new DecryptionError()
+  }
+  return s.to_string(message)
 }
 
 // The derived key lives in sessionStorage: it survives a reload but is gone
@@ -289,6 +292,14 @@ export async function setStoredSalt(saltInput: string) {
  * Thrown when content would have to leave the browser without an encryption
  * key. Callers should ask the user to unlock instead of saving.
  */
+/** The data can't be decrypted with this key: wrong key, or tampered or corrupt data. */
+export class DecryptionError extends Error {
+  constructor(message = 'This data could not be decrypted with your key') {
+    super(message)
+    this.name = 'DecryptionError'
+  }
+}
+
 export class EncryptionLockedError extends Error {
   constructor(message = 'Unlock encryption before saving notes') {
     super(message)

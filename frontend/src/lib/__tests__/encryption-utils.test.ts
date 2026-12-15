@@ -7,6 +7,7 @@ vi.mock('libsodium-wrappers-sumo', () => {
     crypto_pwhash_SALTBYTES: 16,
     crypto_aead_xchacha20poly1305_ietf_KEYBYTES: 32,
     crypto_aead_xchacha20poly1305_ietf_NPUBBYTES: 24,
+    crypto_aead_xchacha20poly1305_ietf_ABYTES: 16,
     crypto_pwhash_OPSLIMIT_INTERACTIVE: 2,
     crypto_pwhash_MEMLIMIT_INTERACTIVE: 67108864,
     crypto_pwhash_ALG_DEFAULT: 2,
@@ -33,6 +34,7 @@ vi.mock('libsodium-wrappers-sumo', () => {
 })
 
 import {
+  DecryptionError,
   EncryptionLockedError,
   deriveKey,
   encryptTextWithKey,
@@ -250,8 +252,8 @@ describe('encryption-utils', () => {
       const keyBase64 = 'base64key=='
 
       mockSodium.from_base64
-        .mockReturnValueOnce(new Uint8Array(34)) // payload (24 nonce + 10 ciphertext)
         .mockReturnValueOnce(new Uint8Array(32)) // key
+        .mockReturnValueOnce(new Uint8Array(50)) // payload: 24 nonce + 10 ciphertext + 16 tag
       mockSodium.crypto_aead_xchacha20poly1305_ietf_decrypt.mockReturnValueOnce(new Uint8Array(5))
       mockSodium.to_string.mockReturnValueOnce('decrypted text')
 
@@ -260,17 +262,17 @@ describe('encryption-utils', () => {
       expect(decrypted).toBe('decrypted text')
     })
 
-    it('should handle legacy payload (plaintext)', async () => {
-      const encryptedBase64 = 'short'
-      const keyBase64 = 'base64key=='
+    // #887: a payload too short to hold nonce + tag is rejected, never returned as text
+    it('rejects a payload shorter than nonce and tag', async () => {
+      mockSodium.from_base64
+        .mockReturnValueOnce(new Uint8Array(32)) // key
+        .mockReturnValueOnce(new Uint8Array([115, 104, 111, 114, 116])) // "short"
+      mockSodium.to_string.mockClear()
 
-      const shortPayload = new Uint8Array([115, 104, 111, 114, 116]) // "short" as bytes
-      mockSodium.from_base64.mockReturnValueOnce(shortPayload) // Too short (< nonce length)
-      mockSodium.to_string.mockReturnValueOnce('short')
-
-      const decrypted = await decryptTextWithKey(encryptedBase64, keyBase64)
-
-      expect(decrypted).toBe('short')
+      await expect(decryptTextWithKey('c2hvcnQ=', 'base64key==')).rejects.toBeInstanceOf(
+        DecryptionError
+      )
+      expect(mockSodium.to_string).not.toHaveBeenCalled()
     })
   })
 
@@ -397,14 +399,14 @@ describe('encryption-utils', () => {
         writable: true,
       })
 
-      const payloadBytes = new Uint8Array(34) // 24 nonce + 10 ciphertext
+      const payloadBytes = new Uint8Array(50) // 24 nonce + 10 ciphertext + 16 tag
       const decryptedBytes = new Uint8Array([100, 101, 99, 114, 121, 112, 116, 101, 100]) // "decrypted"
 
       // decryptTextWithKey calls:
-      // 1. from_base64(payloadBase64) -> payload
-      mockSodium.from_base64.mockReturnValueOnce(payloadBytes)
-      // 2. from_base64(keyBase64) -> key
+      // 1. from_base64(keyBase64) -> key
       mockSodium.from_base64.mockReturnValueOnce(new Uint8Array(32))
+      // 2. from_base64(payloadBase64) -> payload
+      mockSodium.from_base64.mockReturnValueOnce(payloadBytes)
       // 3. decrypt() -> decrypted bytes
       mockSodium.crypto_aead_xchacha20poly1305_ietf_decrypt.mockReturnValueOnce(decryptedBytes)
       // 4. to_string(bytes) -> string
@@ -544,38 +546,30 @@ describe('encryption-utils', () => {
   })
 
   describe('decryptTextWithKey - edge cases', () => {
-    it('should handle fallback for double-base64 encoding', async () => {
-      const encryptedBase64 = 'ZG91YmxlLWJhc2U2NA==' // "double-base64" in base64
-      const keyBase64 = 'base64key=='
-
+    // #887: wrong key or tampered ciphertext fails the AEAD check and throws
+    it('throws DecryptionError when the AEAD check fails', async () => {
       mockSodium.from_base64
-        .mockReturnValueOnce(new Uint8Array(10))
-        .mockReturnValueOnce(new Uint8Array(32))
+        .mockReturnValueOnce(new Uint8Array(32)) // key
+        .mockReturnValueOnce(new Uint8Array(64)) // nonce + ciphertext + tag
       mockSodium.crypto_aead_xchacha20poly1305_ietf_decrypt.mockImplementation(() => {
-        throw new Error('decryption failed')
+        throw new Error('ciphertext cannot be decrypted using that key')
       })
 
-      const decrypted = await decryptTextWithKey(encryptedBase64, keyBase64)
-
-      expect(decrypted).toBeTruthy()
+      await expect(decryptTextWithKey('ZG91YmxlLWJhc2U2NA==', 'base64key==')).rejects.toThrow(
+        DecryptionError
+      )
     })
 
-    it('should return plaintext as last resort fallback', async () => {
-      const plaintext = 'plaintext-content'
-      const keyBase64 = 'base64key=='
+    it('rejects a payload that is not base64 instead of returning it', async () => {
+      mockSodium.from_base64
+        .mockReturnValueOnce(new Uint8Array(32)) // key
+        .mockImplementationOnce(() => {
+          throw new Error('invalid base64')
+        })
 
-      mockSodium.from_base64.mockImplementation(() => {
-        throw new Error('invalid base64')
-      })
-
-      // atob also fails
-      global.atob = vi.fn(() => {
-        throw new Error('atob failed')
-      })
-
-      const result = await decryptTextWithKey(plaintext, keyBase64)
-
-      expect(result).toBe(plaintext)
+      await expect(decryptTextWithKey('plaintext-content', 'base64key==')).rejects.toBeInstanceOf(
+        DecryptionError
+      )
     })
   })
 
@@ -1052,35 +1046,14 @@ describe('encryption-utils', () => {
   })
 
   describe('decryptTextWithKey - additional edge cases', () => {
-    it('should handle empty ciphertext after nonce extraction', async () => {
-      const encryptedBase64 = 'encrypted-base64'
-      const keyBase64 = 'base64key=='
-
+    it('rejects a payload that is only a nonce', async () => {
       mockSodium.from_base64
-        .mockReturnValueOnce(new Uint8Array(24)) // Exactly nonce length
-        .mockReturnValueOnce(new Uint8Array(32))
-      mockSodium.to_string.mockReturnValueOnce('fallback')
+        .mockReturnValueOnce(new Uint8Array(32)) // key
+        .mockReturnValueOnce(new Uint8Array(24)) // exactly the nonce length, no tag
 
-      const decrypted = await decryptTextWithKey(encryptedBase64, keyBase64)
-
-      expect(decrypted).toBe('fallback')
-    })
-
-    it('should handle atob fallback failure', async () => {
-      const plaintext = 'not-base64-at-all'
-      const keyBase64 = 'base64key=='
-
-      mockSodium.from_base64.mockImplementation(() => {
-        throw new Error('invalid base64')
-      })
-
-      global.atob = vi.fn(() => {
-        throw new Error('atob failed')
-      })
-
-      const result = await decryptTextWithKey(plaintext, keyBase64)
-
-      expect(result).toBe(plaintext)
+      await expect(decryptTextWithKey('encrypted-base64', 'base64key==')).rejects.toBeInstanceOf(
+        DecryptionError
+      )
     })
   })
 
