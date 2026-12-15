@@ -85,6 +85,5 @@ If you use a custom domain, confirm that Coolify issued a certificate and that `
 - Pull upstream changes, then trigger redeploys from Coolify.
 - Don't rotate `AUTH_SECRET`: changing it logs everyone out and makes MFA secrets, share links and templates unreadable. `POSTGRES_PASSWORD` and `REDIS_PASSWORD` can change if you update the services that use them.
 - Watch container logs inside the Coolify UI when debugging issues.
-- For platform-specific problems, check the dedicated [Troubleshooting section](/troubleshooting/).
 
 That's it—no secondary "setup" document required.
