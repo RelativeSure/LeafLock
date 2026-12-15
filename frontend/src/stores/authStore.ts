@@ -4,7 +4,8 @@
  * Holds the LeafLock session issued by `POST /auth/login` (or `/auth/mfa/verify`).
  * The token, user and expiry are persisted to localStorage under `leaflock-auth`
  * so a page reload keeps the session. The derived note-encryption key lives in
- * localStorage via `lib/encryption-utils` and is cleared together with the session.
+ * sessionStorage and the salt in localStorage (`lib/encryption-utils`); both are
+ * cleared together with the session.
  *
  * `user` and `user_id` are also mirrored to localStorage because several stores
  * (notes, settings, templates) and helpers read them directly.

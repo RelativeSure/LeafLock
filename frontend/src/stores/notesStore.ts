@@ -46,7 +46,6 @@
  * @state-persistence
  * - No persistent storage - all data fetched from server
  * - Last seen note ID stored in localStorage for UX continuity
- * - Real-time synchronization via WebSocket (future enhancement)
  *
  * @error-handling
  * - API errors logged and re-thrown for component handling

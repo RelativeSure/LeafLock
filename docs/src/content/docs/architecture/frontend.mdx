@@ -1,123 +1,76 @@
 ---
 title: Frontend Architecture
-description: How the LeafLock SPA handles encryption, state, and UI flows
+description: How the LeafLock web app is put together, file by file
 sidebar:
   order: 3
 ---
 
-import { Aside, Card, CardGrid, Code, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
 
-## Stack Snapshot
+The web app in `frontend/` is a React 19 single-page app in TypeScript, built with Vite and served by Caddy. Paths below are relative to `frontend/src/`.
 
-- React 19 + TypeScript, bundled with Vite (`frontend/vite.config.ts`).
-- TanStack Query orchestrates API reads/mutations and cache invalidation.
-- TanStack Router owns the `/auth/*` and `/app/*` route shells, keeping login, unlock, and workspace state in sync with the URL.
-- Zustand stores keep decrypted note state in memory only.
-- shadcn/ui components provide accessible primitives with Tailwind styling.
-- Auth + crypto live entirely inside the browser; the API never sees plaintext note content.
+## Startup and routes
 
-<CardGrid columns={3}>
-  <Card title="Entry Point" icon="rocket">
-    `frontend/src/main.tsx` mounts `<App />`, loads global styles, and provides the shared TanStack Query client.
-  </Card>
-  <Card title="Layout" icon="layout">
-    `features/app/components/AppLayout.tsx` wraps the workspace, routing, and announcement banner.
-  </Card>
-  <Card title="Routing" icon="workflow">
-    `App.tsx` wires TanStack Router; `AppRouter` reacts to `/auth/login`, `/auth/unlock`, and `/app/*` routes to drive view transitions alongside encryption state.
-  </Card>
-</CardGrid>
+`main.tsx` creates a TanStack Query client and renders `App.tsx`, which wraps the router in `ThemeProvider` and `EncryptionProvider` (`lib/encryption-context.tsx`). No component calls `useQuery` yet; data loading goes through the Zustand stores below.
 
-## Data Fetching Strategy
+`router.tsx` defines every route with TanStack Router and mounts the single `<Toaster />`:
 
-- `QueryClientProvider` wraps the app and enforces consistent retry/staleness behaviour.
-- `useNotes` and `useAnnouncements` expose the same API as before, but internally call `useQuery` / `useMutation` so cache updates stay centralized.
-- Mutations (`restoreNote`, `deleteNote`, share-link actions) update in-memory state via `queryClient.setQueryData`, keeping decrypted note content inside the browser only.
-- Admin dashboards render user tables with TanStack Table, wiring server-side sorting into the shared query cache.
+| Path | Component | Notes |
+| --- | --- | --- |
+| `/login`, `/register` | `components/auth/*-form.tsx` | Redirect to `/` when signed in |
+| `/forgot`, `/reset-password` | password reset forms | |
+| `/` | `components/dashboard/dashboard-view.tsx` | Notes list and editor |
+| `/settings?tab=` | `components/settings/settings-page-new.tsx` | All settings on one page |
+| `/account` | | Redirects to `/settings` |
+| `/manage` | `components/management/folders-tags-page.tsx` | Folders and tags |
 
-## Client Encryption Pipeline
+The last four sit under `protected-layout.tsx`, which redirects to `/login` without a session and mounts the one `UnlockPrompt`. There is no page for opening a share link yet (#837).
 
-<Tabs>
-  <TabItem label="Key Management">
-<Code
-  code={`// Login success -> authService.login(...) stores token via ApiClient.setToken
-// 1. Fetch salt -> /api/v1/auth/login
-// 2. cryptoService.deriveKeyFromPassword(password, salt)
-// 3. Master key decrypted and cached in cryptoService.masterKey
-// 4. Note payloads encrypted via cryptoService.encryptData`}
-  language="ts"
-/>
-</TabItem>
-  <TabItem label="Services">
-<Code
-  code={`ApiClient (services/api/apiClient.ts)
-  ├── Adds JWT headers
-  ├── Handles 401 -> logout
-  └── Wraps fetch with logging
+## Layout
 
-authService (services/api/authService.ts)
-  ├── Manages login/register flows
-  ├── Persists tokens and MFA state
-  └── Exposes password reset + MFA helpers
+`components/layout/app-layout.tsx` is the stock shadcn `SidebarProvider` with `AppSidebar` and `SidebarInset`. On desktop the sidebar collapses to an icon rail. Under 768px (`hooks/use-mobile.tsx`) it is a slide-in drawer that opens with a swipe from the left edge (`hooks/use-swipe-drawer.ts`). The notes list is `sidebar-note-list.tsx`; selecting several notes shows `bulk-actions-bar.tsx`.
 
-CryptoService (services/cryptoService.ts)
-  ├── Lazy-loads libsodium
-  ├── Derives PBKDF2 keys (600k iterations)
-  └── Performs XChaCha20-Poly1305 encrypt/decrypt`}
-  language="text"
-/>
-</TabItem>
-</Tabs>
+The editor is `components/dashboard/note-editor.tsx` around `rich-text-editor.tsx`, a TipTap 3 editor. It saves automatically. `[[` starts a link to another note (`components/dashboard/note-link/`).
+
+## Encryption in the browser
+
+1. Login returns `encryption_salt`. The salt goes to `localStorage`.
+2. `deriveKey` (`lib/encryption-utils.ts`) runs libsodium `crypto_pwhash` (Argon2id) on the password and salt. The key goes to `sessionStorage`, so it is gone when the tab closes.
+3. `encryptTextWithKey` / `decryptTextWithKey` use XChaCha20-Poly1305 and store `base64(nonce || ciphertext)`. A failed decrypt throws `DecryptionError`, and the note shows as "Can't decrypt".
+
+Without a key, the helpers throw `EncryptionLockedError`. Code that writes encrypted data calls `ensureUnlocked()` (`stores/unlockStore.ts`) first, which opens the unlock prompt. Lock notes calls `lockNow()`, which runs registered `onBeforeLock()` hooks, such as the editor's pending save, before clearing the key. See [Encryption](/architecture/encryption/) for the server side.
+
+## State
+
+Zustand stores in `stores/`:
+
+| Store | Holds |
+| --- | --- |
+| `authStore.ts` | Session token, user and expiry, persisted to `localStorage` as `leaflock-auth`; `clearSession()` also clears the key and salt |
+| `notesStore.ts` | Notes (still encrypted), folders, the selected note, folder or tag |
+| `noteIndexStore.ts` | Decrypted titles and content, used for note links, backlinks and the graph; emptied on lock |
+| `unlockStore.ts` | Unlock prompt state, `ensureUnlocked()`, `lockNow()` |
+| `settingsStore.ts`, `templatesStore.ts` | User settings and templates |
+| `trashWithUndo.ts`, `moveToFolder.ts` | Actions: trash with an undo toast, move one note |
+
+`hooks/use-decrypted-notes.ts` decrypts titles and content for the list and keeps them in memory; `hooks/use-note-index.ts` feeds `noteIndexStore`.
+
+## API access
+
+Every request goes through `services/api/apiClient.ts`, which adds `Authorization: Bearer <token>` and, on a 401, clears the session and sends the user to `/login`. The base URL is `${window.location.origin}/api/v1` (`lib/config.ts`); Caddy proxies `/api/*` to the backend. The client wraps it in four services:
+
+- `authService.ts`: login, MFA, register, password reset
+- `contentService.ts`: notes, trash, folders, templates, versions
+- `organizationService.ts`: tags and settings
+- `socialService.ts`: collaborators, share links, pins
+
+Request and response types are in `services/api/types.ts`. The app doesn't use the backend's WebSocket ([WebSocket](/api/websocket/)).
+
+## Tests
+
+- Vitest unit tests sit in `__tests__/` next to the code. `src/mocks/server.ts` mocks the API with MSW. `lib/__tests__/encryption-roundtrip.test.ts` runs against real libsodium.
+- Playwright tests in `tests/e2e/` run against the full stack with `make e2e`.
 
 <Aside type="note">
-`cryptoService.masterKey` never leaves memory; refreshing the page forces the user to re-authenticate so the backend can reissue encrypted workspace keys.
-</Aside>
-
-## Feature Modules
-
-<CardGrid columns={2}>
-  <Card title="Workspace Shell" icon="layout-grid">
-    `components/layout/app-layout.tsx` puts the sidebar (`app-sidebar.tsx`, note list in `sidebar-note-list.tsx`) beside the editor in resizable panels. Under 768px the sidebar becomes a slide-in drawer that opens with the menu button or a swipe from the left edge (`hooks/use-swipe-drawer.ts`) and closes when a note opens. Note state lives in `stores/notesStore.ts`.
-  </Card>
-  <Card title="Editors" icon="pencil">
-    `components/RichTextEditor.tsx` wraps Lexical with Markdown + attachment support. `features/app/components/TemplateSelectorModal.tsx` lazy-loads templates to keep initial bundle small.
-  </Card>
-  <Card title="Collaboration" icon="users">
-    `features/common/collaboration` hooks maintain WebSocket connections via `websocketService`. Incoming payloads trigger optimistic UI updates in `collaborationStore.ts`.
-  </Card>
-  <Card title="Authentication UI" icon="lock">
-    `features/auth` screens coordinate MFA prompts, backup code entry, and password resets through `authService`.
-  </Card>
-</CardGrid>
-
-## State Stores
-
-- `stores/authStore.ts`: tracks JWT token state, current user metadata, and theme preference persisted in `localStorage`.
-- `stores/collaborationStore.ts`: manages active collaborators per note, dispatched by WebSocket events.
-- `stores/shareLinksStore.ts`: caches share-link metadata to avoid redundant API calls when toggling visibility.
-- `stores/templatesStore.ts` (within templates feature): keeps decrypted templates after first load.
-
-All stores enforce **decrypted data stays in memory**; only identifiers or encrypted payloads persist to storage.
-
-## API Access Patterns
-
-- Each feature module depends on the domain services exported from `services/api` (e.g., `authService`, `contentService`, `socialService`). They all return typed responses validated by shared Zod schemas under `lib/schemas`.
-- On 401 responses, the shared `ApiClient` clears keys, tokens, and salts, then redirects to `/login`.
-- File uploads stream through `attachmentService.ts`, which includes the decrypted note ID and uses `FormData` to avoid JSON encoding large payloads.
-
-<Code
-  code={`import { contentService } from '@/services/api'
-const templates = await contentService.getTemplates()
-// templates arrive encrypted -> decrypt client-side before rendering`}
-  language="ts"
-/>
-
-## Testing Strategy
-
-- Component tests (`*.test.tsx`) render against mocked Zustand stores for deterministic behavior.
-- `CryptoService.test.js` uses the real libsodium WASM bundle to guarantee encryption compatibility.
-- `e2e.test.tsx` exercises the full login + note flow with MSW mocks for backend endpoints.
-
-<Aside type="tip">
-When adding new UI flows, keep API shims inside `services/*` so mocks remain centralized.
+Project rules for this code (shadcn components only, no `.jsx`, no `console.*`, the theme tokens and accessibility checks) are in `AGENTS.md`.
 </Aside>

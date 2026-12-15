@@ -1,99 +1,65 @@
 ---
-title: WebSocket Collaboration
-description: Real-time message protocol served from /ws
+title: WebSocket
+description: The /ws endpoint, its messages and its current limits
 sidebar:
   order: 2
 ---
 
-import { Aside, Card, CardGrid, Code } from '@astrojs/starlight/components';
+import { Aside, Code } from '@astrojs/starlight/components';
 
-## Endpoint & Auth
+The backend serves a WebSocket at `/ws` that relays messages between users who have the same note open. **No LeafLock client uses it yet**: the web app never opens a socket, and notes sync through the REST API. Issue [#891](https://github.com/RelativeSure/LeafLock/issues/891) tracks a crash bug in it and whether to keep it.
 
-- URL: `wss://<frontend-domain>/ws`
-- Backend upgrades requests in `backend/routes.go`.
-- Clients must include a valid JWT (same token issued by `POST /auth/login`).
+<Aside type="caution">
+`/ws` is not under `/api`, so the frontend's Caddy proxy (`frontend/Caddyfile`) and the Helm ingress don't route it. It is reachable only where the backend's port 8080 is exposed directly, as in the default `docker-compose.yml`.
+</Aside>
+
+## Connecting
 
 <Code
-  code={`const token = localStorage.getItem('leaflock_jwt');
-const ws = new WebSocket(\`wss://app.leaflock.example/ws?token=\${token}\`);
-
-ws.addEventListener('open', () => console.log('collaboration ready'));
-ws.addEventListener('close', () => console.log('disconnected'));
-`}
-  language="ts"
+  code={`ws://localhost:8080/ws?note_id=<note uuid>&token=<session token>`}
+  language="text"
 />
 
-`middleware.JWTMiddleware` validates the token before the connection reaches the hub.
+Browsers can't set headers on a WebSocket upgrade, so the session token from `POST /api/v1/auth/login` goes in the query string. The middleware in `backend/routes.go` checks it before upgrading:
 
-## Message Envelope
+| Request | Result |
+| --- | --- |
+| Not a WebSocket upgrade | `426 Upgrade Required` |
+| Missing or invalid token | `401 Unauthorized`, counted by `AuthFailureLimiter` |
+| Valid token | Upgrade, then `HandleWebSocket` (`backend/websocket/handler.go`) |
 
-All frames are JSON objects containing a `type` string and a `payload` object.
+After the upgrade, the handler closes the connection without a message if `note_id` isn't a UUID, or if the user neither owns the note (through `workspaces.owner_id`) nor appears in `collaborations` for it. Deleted notes are refused for the owner. A collaborator's `permission` (`read`, `write`, `admin`) is not checked.
+
+## Messages
+
+Every frame is a JSON `WSMessage` (`backend/websocket/messages.go`):
 
 <Code
   code={`{
-  "type": "note_update",
-  "payload": {
-    "note_id": "b9fa1ed4-9d03-4d56-94f1-8b2b50f5b9de",
-    "content_encrypted": "BASE64...",
-    "user_id": "user-123",
-    "timestamp": "2025-01-15T10:30:00Z"
-  }
+  "type": "edit",
+  "note_id": "b9fa1ed4-9d03-4d56-94f1-8b2b50f5b9de",
+  "user_id": "2f1c0a5e-7d0b-4c1e-9a55-3b8f3c1d2e10",
+  "content": { }
 }`}
   language="json"
 />
 
-The payload stays encrypted—clients decrypt with the note key they already hold in memory.
+| `type` | Sent by | What the server does |
+| --- | --- | --- |
+| `edit` | client | Forwards `content` to the note's other users, with `note_id` and `user_id` set by the server |
+| `cursor` | client | Same as `edit` |
+| `presence` | client | Same as `edit` |
+| `presence` | server | Sent to the note's other users when someone connects or disconnects; `content` is `{"user_id", "status": "online" \| "offline"}` |
+| `notification` | server | Sent by `POST /api/v1/notifications/:user_id` (admin only) to every socket the target user has open |
 
-## Message Types
+Other types are ignored. The server stores nothing it receives on the socket and doesn't look inside `content`; saving a note is still `PUT /api/v1/notes/:id`. A client that sends note text here must encrypt it first, as it does for the REST API.
 
-<CardGrid columns={2}>
-  <Card title="note_update" icon="pencil">
-    Server → Client. Fired when collaborators save a new encrypted note payload. Handler: <code>websocket/messages.go:BroadcastNoteUpdate</code>.
-  </Card>
-  <Card title="cursor_position" icon="cursor">
-    Bidirectional. Tracks caret positions for live presence. Stored transiently inside the hub instance.
-  </Card>
-  <Card title="user_joined / user_left" icon="users">
-    Server → Client notifications emitted by <code>websocket/hub.go</code> when peers connect or disconnect.
-  </Card>
-  <Card title="presence" icon="clock">
-    Client → Server heartbeat. Use every 20 seconds to keep the connection alive (`websocket/handlers.go` updates last-seen timestamps).
-  </Card>
-</CardGrid>
+## Hub
 
-## Collaboration Flow
+`backend/websocket/hub.go` keeps connections in memory in one backend process, so users on different replicas don't see each other. Each connection has a send buffer of 256 messages.
 
-<Code
-  code={`// Broadcast encrypted editor update
-ws.send(JSON.stringify({
-  type: 'note_update',
-  payload: {
-    note_id: noteId,
-    content_encrypted: await cryptoService.encryptData(editorState),
-    version: 12
-  }
-}));
+Known problems, all in #891:
 
-// Receive updates
-ws.addEventListener('message', async (event) => {
-  const message = JSON.parse(event.data);
-  if (message.type === 'note_update') {
-    const decrypted = await cryptoService.decryptData(message.payload.content_encrypted);
-    applyRemoteUpdate(decrypted);
-  }
-});
-`}
-  language="ts"
-/>
-
-Only collaborators listed in the `collaborations` table can join a note channel. Share-link viewers are excluded intentionally.
-
-## Server Components
-
-- `websocket/hub.go` → central fan-out loop that keeps track of rooms and connections.
-- `websocket/client.go` → per-connection goroutine for reading/writing frames with timeouts.
-- `handlers/collaboration.go` → ensures collaborators have RSA keys needed to decrypt shared note content.
-
-<Aside type="note">
-The hub is in-memory. When running multiple backend replicas, ensure sticky sessions (or enable WebSocket-aware load balancing) so clients stay on the same pod.
-</Aside>
+- A full send buffer makes the hub close the channel twice, which panics and stops the backend.
+- No read limit is set, so one frame can be any size.
+- Connections are keyed by user and note, so a second tab on the same note replaces the first.
