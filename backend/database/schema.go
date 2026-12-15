@@ -678,19 +678,9 @@ ALTER TABLE password_reset_tokens DROP COLUMN IF EXISTS user_agent_encrypted;
 ALTER TABLE password_reset_tokens ADD COLUMN IF NOT EXISTS ip_address_hash BYTEA;
 ALTER TABLE password_reset_tokens ADD COLUMN IF NOT EXISTS user_agent_hash BYTEA;
 
--- Note links table for internal note connections ([[note]] syntax)
-CREATE TABLE IF NOT EXISTS note_links (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    source_note_id UUID REFERENCES notes(id) ON DELETE CASCADE NOT NULL,
-    target_note_id UUID REFERENCES notes(id) ON DELETE CASCADE NOT NULL,
-    link_text TEXT, -- Display text for the link (e.g., "My Note Title")
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    UNIQUE(source_note_id, target_note_id) -- Prevent duplicate links
-);
-
--- Note links indexes for fast backlink lookups and graph queries
-CREATE INDEX IF NOT EXISTS idx_note_links_source ON note_links(source_note_id);
-CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_note_id);
+-- The server-side note-link API (#860) stored link text in plaintext. Links
+-- live only in the encrypted note content now, so drop the table and its rows.
+DROP TABLE IF EXISTS note_links;
 
 -- In-app notifications (Phase 2.2)
 CREATE TABLE IF NOT EXISTS notifications (

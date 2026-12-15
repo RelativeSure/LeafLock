@@ -40,6 +40,6 @@ A link is part of the note HTML, which is encrypted before it leaves the browser
 
 The index lives in memory only and is emptied when the vault locks. Backlinks for other notes come from their saved content, so a link appears in the target's **Linked from** list once the linking note has autosaved.
 
-<Aside type="caution">
-The older `/api/v1/notes/:id/links` endpoints and the `note_links` table store link text in plaintext and are not used by the app. Don't build on them; links belong in the encrypted note content.
+<Aside type="note">
+The server has no note-link endpoints. The old `/api/v1/notes/:id/links` API and its `note_links` table stored link text in plaintext and were removed in #860.
 </Aside>
