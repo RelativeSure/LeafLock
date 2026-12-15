@@ -35,7 +35,7 @@ func versionsTestNote(t *testing.T) (*pgxpool.Pool, uuid.UUID, uuid.UUID) {
 	}
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
-		url = "postgres://test:test@localhost:5433/test_notes?sslmode=disable" // secretlint-disable-line
+		url = "postgres://test:test@localhost:5433/leaflock_test?sslmode=disable" // secretlint-disable-line
 	}
 	pool, err := appdb.SetupDatabase(url)
 	if err != nil {
