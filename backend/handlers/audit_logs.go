@@ -66,7 +66,7 @@ type GetAuditLogsResponse struct {
 // @Success 200 {object} GetAuditLogsResponse
 // @Failure 401 {object} map[string]string
 // @Failure 500 {object} map[string]string
-// @Router /api/v1/audit-logs [get]
+// @Router /audit-logs [get]
 func (h *AuditLogHandler) GetUserAuditLogs(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 

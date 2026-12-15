@@ -65,7 +65,7 @@ type CreateNotificationRequest struct {
 // @Success 200 {object} map[string]interface{}
 // @Failure 400 {object} map[string]string
 // @Failure 500 {object} map[string]string
-// @Router /api/v1/notifications [get]
+// @Router /notifications [get]
 func (h *NotificationsHandler) GetNotifications(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()
@@ -170,7 +170,7 @@ func (h *NotificationsHandler) GetNotifications(c *fiber.Ctx) error {
 // @Success 201 {object} Notification
 // @Failure 400 {object} map[string]string
 // @Failure 500 {object} map[string]string
-// @Router /api/v1/notifications/{user_id} [post]
+// @Router /notifications/{user_id} [post]
 func (h *NotificationsHandler) CreateNotification(c *fiber.Ctx) error {
 	targetUserID := c.Params("user_id")
 	ctx := context.Background()
@@ -258,7 +258,7 @@ func (h *NotificationsHandler) CreateNotification(c *fiber.Ctx) error {
 // @Failure 400 {object} map[string]string
 // @Failure 404 {object} map[string]string
 // @Failure 500 {object} map[string]string
-// @Router /api/v1/notifications/{id}/read [post]
+// @Router /notifications/{id}/read [post]
 func (h *NotificationsHandler) MarkAsRead(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	notificationID := c.Params("id")
@@ -296,7 +296,7 @@ func (h *NotificationsHandler) MarkAsRead(c *fiber.Ctx) error {
 // @Produce json
 // @Success 200 {object} map[string]string
 // @Failure 500 {object} map[string]string
-// @Router /api/v1/notifications/read-all [post]
+// @Router /notifications/read-all [post]
 func (h *NotificationsHandler) MarkAllAsRead(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()
@@ -330,7 +330,7 @@ func (h *NotificationsHandler) MarkAllAsRead(c *fiber.Ctx) error {
 // @Failure 400 {object} map[string]string
 // @Failure 404 {object} map[string]string
 // @Failure 500 {object} map[string]string
-// @Router /api/v1/notifications/{id} [delete]
+// @Router /notifications/{id} [delete]
 func (h *NotificationsHandler) DeleteNotification(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	notificationID := c.Params("id")
@@ -367,7 +367,7 @@ func (h *NotificationsHandler) DeleteNotification(c *fiber.Ctx) error {
 // @Produce json
 // @Success 200 {object} map[string]int
 // @Failure 500 {object} map[string]string
-// @Router /api/v1/notifications/unread-count [get]
+// @Router /notifications/unread-count [get]
 func (h *NotificationsHandler) GetUnreadCount(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()

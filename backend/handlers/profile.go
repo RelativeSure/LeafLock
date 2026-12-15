@@ -76,7 +76,7 @@ type UpdateProfileRequest struct {
 // @Success 200 {object} Profile
 // @Failure 401 {object} map[string]string
 // @Failure 500 {object} map[string]string
-// @Router /api/v1/profile [get]
+// @Router /profile [get]
 func (h *ProfileHandler) GetProfile(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()
@@ -117,7 +117,7 @@ func (h *ProfileHandler) GetProfile(c *fiber.Ctx) error {
 // @Failure 400 {object} map[string]string
 // @Failure 401 {object} map[string]string
 // @Failure 500 {object} map[string]string
-// @Router /api/v1/profile [put]
+// @Router /profile [put]
 func (h *ProfileHandler) UpdateProfile(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()
@@ -195,7 +195,7 @@ func (h *ProfileHandler) UpdateProfile(c *fiber.Ctx) error {
 // @Failure 400 {object} map[string]string
 // @Failure 401 {object} map[string]string
 // @Failure 500 {object} map[string]string
-// @Router /api/v1/profile/avatar-type [post]
+// @Router /profile/avatar-type [post]
 func (h *ProfileHandler) SetAvatarType(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()
