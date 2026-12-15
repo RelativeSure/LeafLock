@@ -11,5 +11,6 @@
 // must encrypt note text before sending it. State lives in memory in one
 // process, so replicas don't share connections.
 //
-// No client uses this yet, and the hub has known bugs (#891).
+// It is meant for live collaborative editing. No client uses it yet; #893
+// lists what that needs, and #891 the hub's known bugs.
 package websocket
