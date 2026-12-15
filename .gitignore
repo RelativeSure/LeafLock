@@ -49,7 +49,6 @@ coverage/
 *.cov
 
 megalinter-reports/
-frontend/src/components/__tests__/
 *.env.local
 *.env.production
 
