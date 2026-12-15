@@ -1,7 +1,6 @@
 import { useState, useMemo, useEffect } from 'react'
 import { useNotesStore } from '@/stores/notesStore'
 import { useDecryptedNotes } from '@/hooks/use-decrypted-notes'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -230,7 +229,7 @@ export function SidebarNoteList() {
         </div>
       )}
 
-      <ScrollArea className="flex-1 max-h-[40vh]">
+      <div className="max-h-[40vh] min-w-0 flex-1 overflow-y-auto">
         {/* Compact note count for collapsed state */}
         <div className="group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:py-2 group-data-[collapsible=icon]:text-xs group-data-[collapsible=icon]:text-muted-foreground hidden">
           <FileText className="h-3 w-3 mr-1" />
@@ -341,7 +340,7 @@ export function SidebarNoteList() {
             })
           )}
         </SidebarMenu>
-      </ScrollArea>
+      </div>
 
       {selecting && <BulkActionsBar selectedIds={selectedIds} onDone={stopSelecting} />}
     </div>

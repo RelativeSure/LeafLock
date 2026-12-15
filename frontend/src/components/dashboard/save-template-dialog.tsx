@@ -75,7 +75,7 @@ export function SaveTemplateDialog({ open, onOpenChange, content, tags }: SaveTe
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-5 w-5 p-0 ml-1 hover:text-danger"
+                      className="h-5 w-5 p-0 ml-1 hover:text-destructive"
                       onClick={() => handleRemoveTag(tag)}
                     >
                       <X className="h-3 w-3" />
@@ -88,7 +88,7 @@ export function SaveTemplateDialog({ open, onOpenChange, content, tags }: SaveTe
 
           <div className="flex items-center justify-between p-3 border border-border rounded-lg">
             <div className="flex items-center gap-3">
-              <Globe className="h-5 w-5 text-muted" />
+              <Globe className="h-5 w-5 text-muted-foreground" />
               <div>
                 <p className="text-sm font-medium">Share Publicly</p>
                 <p className="text-xs text-muted-foreground">

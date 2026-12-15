@@ -18,8 +18,8 @@ export function CollaborationBar({ noteId }: CollaborationBarProps) {
   }
 
   return (
-    <div className="flex items-center gap-2 px-4 py-2 border-b border-border bg-surface/50 animate-slide-in">
-      <Users className="h-4 w-4 text-muted" />
+    <div className="flex items-center gap-2 px-4 py-2 border-b border-border bg-muted/50 animate-in fade-in slide-in-from-top-1">
+      <Users className="h-4 w-4 text-muted-foreground" />
       <span className="text-sm text-muted-foreground">{activeUsers.length} people editing</span>
 
       <TooltipProvider>

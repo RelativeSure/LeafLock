@@ -221,23 +221,12 @@ export function NoteEditor() {
     }
   }
 
+  // Autosave covers Cmd/Ctrl+S; just keep the browser's save dialog away.
+  // Print (P) and bookmark (D) stay with the browser.
   useEffect(() => {
+    if (!selectedNote) return
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!selectedNote) return
-
-      const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0
-      const modifier = isMac ? e.metaKey : e.ctrlKey
-
-      if (modifier && e.key === 's') {
-        e.preventDefault()
-        // Autosave already handles it; just keep the browser's save dialog away.
-      } else if (modifier && e.key === 'p') {
-        e.preventDefault()
-        handleTogglePin()
-      } else if (modifier && e.key === 'd') {
-        e.preventDefault()
-        handleDelete()
-      }
+      if ((e.metaKey || e.ctrlKey) && e.key === 's') e.preventDefault()
     }
 
     window.addEventListener('keydown', handleKeyDown)
@@ -679,7 +668,7 @@ export function NoteEditor() {
                 Version history
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={handleDelete} className="text-danger">
+              <DropdownMenuItem onClick={handleDelete} className="text-destructive">
                 <Trash2 className="h-4 w-4 mr-2" />
                 Move to Trash
               </DropdownMenuItem>
@@ -720,7 +709,7 @@ export function NoteEditor() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-5 w-5 p-0 ml-1 hover:text-danger"
+                  className="h-5 w-5 p-0 ml-1 hover:text-destructive"
                   onClick={() => handleRemoveTag(tag)}
                 >
                   <X className="h-3 w-3" />

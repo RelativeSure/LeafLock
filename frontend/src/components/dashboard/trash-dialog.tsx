@@ -182,7 +182,7 @@ export function TrashDialog({ open, onOpenChange }: TrashDialogProps = {}) {
                 {(trashedNotes || []).map((note) => (
                   <div
                     key={note.id}
-                    className="p-3 rounded-lg border border-border hover:bg-accent transition-smooth"
+                    className="p-3 rounded-lg border border-border hover:bg-accent transition-colors"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex-1 min-w-0">
