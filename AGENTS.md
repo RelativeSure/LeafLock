@@ -113,7 +113,7 @@ Add new shadcn components with `pnpm dlx shadcn@latest add <component>`; check <
 
 ## Documentation
 
-- Don't create standalone `.md` files. Update `AGENTS.md`, `README.md`, or the Astro docs in `docs/src/content/docs/`.
+- Don't create standalone `.md` files. Update `AGENTS.md`, `README.md`, or the Astro docs in `docs/src/content/docs/`. Agent skills in `.claude/skills/` are the exception.
 - Docs must be LeafLock-specific: real file paths, real env vars, copy-paste commands. No general tutorials, marketing or emoji. Feature pages run 50-150 lines.
 
 ## Verifying changes
@@ -124,6 +124,7 @@ Run checks for what you touched, and report real output:
 - Frontend: typecheck, lint, tests and build. Run them on the Node version CI uses (26). Vitest passes `--no-experimental-webstorage` because Node 25+ ships a global `localStorage` that hides jsdom's.
 - Behaviour changes: run the stack (`make up`) and hit the real API, or drive a browser. Unit tests alone don't prove an endpoint works. For UI flows, add or extend a spec in `frontend/tests/e2e` and run `make e2e` (CI runs it in `ci-e2e.yml`). The suite shares one account set up in `global.setup.ts`: use unique note titles and don't assert on totals.
 - Helm: `helm lint`, `helm template`, and an install on a throwaway kind cluster created with its own `--kubeconfig` file. Never modify `~/.kube`.
+- Text: check every comment, doc, UI string, error and log message, test name, commit and PR description you add or change against `.claude/skills/plain-writing/SKILL.md` (Claude Code loads it as the `plain-writing` skill; other agents read the file). Above all, every claim must match the code as it is now.
 
 ## Known gaps
 
