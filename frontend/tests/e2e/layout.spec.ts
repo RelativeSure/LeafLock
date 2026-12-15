@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { openUnlocked, unique, writeNote } from './helpers'
+import { apiPost, openUnlocked, toast, unique, writeNote } from './helpers'
 
 // #865: the desktop layout is the stock shadcn sidebar, with no resizable panels
 test.use({ viewport: { width: 1280, height: 800 } })
@@ -86,4 +86,73 @@ test('Cmd/Ctrl+D and Cmd/Ctrl+P no longer trash or pin the note', async ({ page 
 
   await expect(page.getByPlaceholder('Add Title')).toHaveValue(name)
   await expect(page.getByRole('button', { name: 'Pin', exact: true })).toBeVisible()
+})
+
+// The sidebar's own groups (notes list, folders, tags)
+const nav = (page: Page) => page.locator('[data-sidebar="sidebar"]')
+const listed = (page: Page, title: string) =>
+  nav(page).locator('[data-sidebar="menu-button"]', { hasText: title })
+
+test('a tag in the sidebar filters the notes list; All Notes clears it', async ({ page }) => {
+  const tagged = unique('Tagged')
+  const other = unique('Untagged')
+  const tag = unique('filter-tag')
+  await openUnlocked(page)
+  await page.getByRole('button', { name: 'New Note' }).first().click()
+  await writeNote(page, tagged, 'has the tag')
+  await page.getByRole('button', { name: 'Add Tag' }).click()
+  await page.getByLabel('Create New Tag').fill(tag)
+  await page.getByLabel('Create New Tag').press('Enter')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'New Note' }).first().click()
+  await writeNote(page, other, 'no tag')
+
+  await nav(page).getByRole('button', { name: tag }).click()
+  await expect(listed(page, tagged)).toBeVisible()
+  await expect(listed(page, other)).toHaveCount(0)
+
+  await nav(page).getByRole('button', { name: 'All Notes' }).click()
+  await expect(listed(page, tagged)).toBeVisible()
+  await expect(listed(page, other)).toBeVisible()
+})
+
+test('Move to folder from the note menu and from the editor', async ({ page }) => {
+  const title = unique('Mover')
+  const folderName = unique('Target folder')
+  await openUnlocked(page)
+  await apiPost(page, '/folders', { name: folderName })
+  // Reload so the sidebar knows the new folder
+  await page.reload()
+  await openUnlocked(page)
+  await page.getByRole('button', { name: 'New Note' }).first().click()
+  await writeNote(page, title, 'moving')
+
+  // Right-click menu in the notes list
+  await listed(page, title).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move to folder' }).click()
+  await page.getByRole('menuitemradio', { name: folderName }).click()
+  await expect(toast(page, `Moved to ${folderName}`)).toBeVisible()
+
+  await nav(page).getByRole('button', { name: folderName }).click()
+  await expect(listed(page, title)).toBeVisible()
+
+  // Editor's note actions: take it out again
+  await page.getByRole('button', { name: 'Note actions' }).click()
+  await page.getByRole('menuitem', { name: 'Move to folder' }).click()
+  await page.getByRole('menuitemradio', { name: 'No folder' }).click()
+  await expect(toast(page, 'Took the note out of its folder')).toBeVisible()
+  await expect(listed(page, title)).toHaveCount(0)
+})
+
+test('/account redirects to Settings, which has no second sidebar', async ({ page }) => {
+  await openUnlocked(page)
+  await page.goto('/account?tab=security')
+  await expect(page).toHaveURL(/\/settings\?tab=security/)
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Security' })).toHaveAttribute('data-state', 'active')
+
+  await expect(page.locator('[data-sidebar="sidebar"]')).toHaveCount(1)
+  const panel = await nav(page).boundingBox()
+  const heading = await page.getByRole('heading', { name: 'Settings', exact: true }).boundingBox()
+  expect(heading!.x).toBeGreaterThanOrEqual(panel!.x + panel!.width)
 })

@@ -10,7 +10,6 @@ import {
   Trash2,
   FileText,
   MoreHorizontal,
-  User,
   SunMoon,
   Network,
 } from 'lucide-react'
@@ -25,11 +24,11 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
-  SidebarSeparator,
   SidebarGroup,
   SidebarGroupLabel,
   SidebarGroupContent,
   SidebarGroupAction,
+  SidebarMenuBadge,
 } from '@/components/ui/sidebar'
 import { SidebarNoteList } from './sidebar-note-list'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -80,8 +79,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     createFolder,
     openDraftNote,
     selectedFolder,
+    selectedTag,
+    notes,
     isLoading,
   } = useNotesStore()
+  const activeNotes = React.useMemo(() => notes.filter((n) => !n.isTrashed), [notes])
+  const countIn = (match: (note: (typeof activeNotes)[number]) => boolean) =>
+    activeNotes.filter(match).length
   const [isCreateFolderOpen, setIsCreateFolderOpen] = React.useState(false)
   // Opened when a note can't be created because encryption is locked
   const [newFolderName, setNewFolderName] = React.useState('')
@@ -152,21 +156,28 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           </SidebarMenu>
         </SidebarHeader>
         <SidebarContent>
-          {/* Combined Actions Dropdown - Replaces Quick Actions and Platform */}
           <SidebarGroup>
             <SidebarMenu>
               <SidebarMenuItem>
+                <SidebarMenuButton
+                  tooltip="All Notes"
+                  isActive={location.pathname === '/' && !selectedFolder && !selectedTag}
+                  onClick={() => {
+                    selectFolder(null)
+                    navigate({ to: '/' })
+                  }}
+                >
+                  <Home />
+                  <span>All Notes</span>
+                </SidebarMenuButton>
+                <SidebarMenuBadge>{activeNotes.length}</SidebarMenuBadge>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <SidebarMenuButton
-                      tooltip="More Actions"
-                      className="justify-center w-10 h-10 p-0 hover:bg-accent hover:text-accent-foreground transition-colors group-data-[collapsible=icon]:w-full group-data-[collapsible=icon]:px-2"
-                      aria-label="More Actions"
-                    >
-                      <MoreHorizontal className="w-5 h-5" />
-                      <span className="hidden group-data-[collapsible=icon]:block group-data-[collapsible=icon]:ml-2">
-                        More
-                      </span>
+                    <SidebarMenuButton tooltip="More actions" aria-label="More actions">
+                      <MoreHorizontal />
+                      <span>More</span>
                     </SidebarMenuButton>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent side="right" align="start" sideOffset={8} className="w-48">
@@ -189,43 +200,29 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                       <Trash2 className="mr-2 h-4 w-4" />
                       Trash
                     </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={() => {
-                        selectFolder(null)
-                        navigate({ to: '/' })
-                      }}
-                      className={
-                        location.pathname === '/' && selectedFolder === null ? 'bg-accent' : ''
-                      }
-                    >
-                      <Home className="mr-2 h-4 w-4" />
-                      All Notes
-                    </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroup>
 
-          <SidebarSeparator />
-
-          <SidebarGroup>
+          {/* The list takes the free height and scrolls inside it; the rail hides it */}
+          <SidebarGroup className="min-h-48 flex-1 group-data-[collapsible=icon]:hidden">
             <SidebarGroupLabel>Notes</SidebarGroupLabel>
-            <SidebarGroupContent>
+            <SidebarGroupContent className="flex min-h-0 flex-1 flex-col">
               <SidebarNoteList />
             </SidebarGroupContent>
           </SidebarGroup>
 
-          <SidebarSeparator />
-
-          <Collapsible defaultOpen className="group/collapsible">
-            <SidebarGroup className="group-data-[collapsible=icon]:px-1">
+          <Collapsible
+            defaultOpen
+            className="group/collapsible shrink-0 group-data-[collapsible=icon]:hidden"
+          >
+            <SidebarGroup>
               <SidebarGroupLabel asChild>
-                <CollapsibleTrigger className="group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2">
-                  <span className="group-data-[collapsible=icon]:hidden">Folders</span>
-                  <span className="hidden group-data-[collapsible=icon]:block text-xs">F</span>
-                  <ChevronRight className="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90 group-data-[collapsible=icon]:hidden" />
+                <CollapsibleTrigger>
+                  Folders
+                  <ChevronRight className="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90" />
                 </CollapsibleTrigger>
               </SidebarGroupLabel>
 
@@ -288,16 +285,17 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                             navigate({ to: '/' })
                           }}
                           isActive={selectedFolder === folder.id}
-                          className="group-data-[collapsible=icon]:justify-center"
                         >
-                          <div
-                            className="h-2 w-2 rounded-full"
+                          <span
+                            aria-hidden
+                            className="size-2 shrink-0 rounded-full"
                             style={{ backgroundColor: folder.color }}
                           />
-                          <span className="group-data-[collapsible=icon]:hidden">
-                            {folder.name}
-                          </span>
+                          <span>{folder.name}</span>
                         </SidebarMenuButton>
+                        <SidebarMenuBadge>
+                          {countIn((n) => n.folderId === folder.id)}
+                        </SidebarMenuBadge>
                       </SidebarMenuItem>
                     ))}
                     {folders.length === 0 && (
@@ -311,13 +309,15 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             </SidebarGroup>
           </Collapsible>
 
-          <Collapsible defaultOpen className="group/collapsible">
-            <SidebarGroup className="group-data-[collapsible=icon]:px-1">
+          <Collapsible
+            defaultOpen
+            className="group/collapsible shrink-0 group-data-[collapsible=icon]:hidden"
+          >
+            <SidebarGroup>
               <SidebarGroupLabel asChild>
-                <CollapsibleTrigger className="group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2">
-                  <span className="group-data-[collapsible=icon]:hidden">Tags</span>
-                  <span className="hidden group-data-[collapsible=icon]:block text-xs">T</span>
-                  <ChevronRight className="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90 group-data-[collapsible=icon]:hidden" />
+                <CollapsibleTrigger>
+                  Tags
+                  <ChevronRight className="ml-auto transition-transform group-data-[state=open]/collapsible:rotate-90" />
                 </CollapsibleTrigger>
               </SidebarGroupLabel>
               <CollapsibleContent>
@@ -326,16 +326,19 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                     {tags.map((tag) => (
                       <SidebarMenuItem key={tag.id}>
                         <SidebarMenuButton
-                          tooltip={tag.name}
                           onClick={() => {
-                            selectTag(tag.name)
+                            selectTag(selectedTag === tag.name ? null : tag.name)
                             navigate({ to: '/' })
                           }}
-                          className="group-data-[collapsible=icon]:justify-center w-10 h-10 p-0 hover:bg-accent hover:text-accent-foreground transition-colors"
-                          aria-label={`Filter by tag: ${tag.name}`}
+                          isActive={selectedTag === tag.name}
+                          aria-pressed={selectedTag === tag.name}
                         >
-                          <Tag className="w-5 h-5" />
+                          <Tag />
+                          <span>{tag.name}</span>
                         </SidebarMenuButton>
+                        <SidebarMenuBadge>
+                          {countIn((n) => n.tags?.includes(tag.name) ?? false)}
+                        </SidebarMenuBadge>
                       </SidebarMenuItem>
                     ))}
                     {tags.length === 0 && (
@@ -349,17 +352,17 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             </SidebarGroup>
           </Collapsible>
 
-          <SidebarGroup className="mt-auto">
+          <SidebarGroup className="mt-auto shrink-0">
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton
                   asChild
-                  tooltip="Account"
-                  className="justify-center w-10 h-10 p-0 hover:bg-accent hover:text-accent-foreground transition-colors"
-                  aria-label="Account"
+                  tooltip="Settings"
+                  isActive={location.pathname === '/settings'}
                 >
-                  <Link to="/account">
-                    <Settings className="w-5 h-5" />
+                  <Link to="/settings">
+                    <Settings />
+                    <span>Settings</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
@@ -389,10 +392,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                   align="end"
                   sideOffset={4}
                 >
-                  <DropdownMenuItem onClick={() => navigate({ to: '/account' })}>
-                    <User className="mr-2 h-4 w-4" />
-                    Account
-                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => navigate({ to: '/settings' })}>
                     <Settings className="mr-2 h-4 w-4" />
                     Settings

@@ -1,20 +1,11 @@
 /**
- * SettingsPage Component with Collapsible Sidebar
- *
- * Purpose: Comprehensive settings interface with collapsible sidebar navigation.
- * Provides centralized location for managing user account, security, data backup/restore,
- * application preferences, and folder/tag management.
- *
- * Architecture:
- * - Collapsible sidebar with all settings navigation
- * - Main content area with tabbed interface
- * - URL-based tab state management
- * - Consistent with main app and account page sidebar behavior
+ * Settings: profile, backup, security, preferences, folders and tags, as tabs
+ * inside the normal app layout. The tab lives in the URL (?tab=); /account
+ * redirects here.
  */
 
 import * as React from 'react'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { SettingsLayout } from '@/components/layout/settings-layout'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { UserAvatar } from '@/components/ui/user-avatar'
@@ -55,10 +46,6 @@ export function SettingsPage() {
   const search = useSearch({ strict: false }) as SettingsSearchParams
   const activeTab = search.tab || 'profile'
   const [isUpdatingProfile, setIsUpdatingProfile] = React.useState(false)
-
-  const handleBackToApp = () => {
-    navigate({ to: '/' })
-  }
 
   const handleProfilePictureChange = (type: 'gravatar' | 'initials') => {
     setIsUpdatingProfile(true)
@@ -407,29 +394,32 @@ export function SettingsPage() {
   )
 
   return (
-    <SettingsLayout
-      title="Settings"
-      description="Configure your LeafLock experience"
-      onBack={handleBackToApp}
-    >
-      <Tabs
-        value={activeTab}
-        onValueChange={(value) => navigate({ to: '/settings', search: { tab: value } })}
-      >
-        <TabsList className="mb-6 flex h-auto w-full flex-wrap md:grid md:grid-cols-5">
-          <TabsTrigger value="profile">Profile</TabsTrigger>
-          <TabsTrigger value="backup">Backup</TabsTrigger>
-          <TabsTrigger value="security">Security</TabsTrigger>
-          <TabsTrigger value="preferences">Preferences</TabsTrigger>
-          <TabsTrigger value="folders">Folders & Tags</TabsTrigger>
-        </TabsList>
+    <div className="flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-4xl p-4 sm:p-6">
+        <header className="mb-6">
+          <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+          <p className="text-sm text-muted-foreground">Configure your LeafLock experience</p>
+        </header>
+        <Tabs
+          value={activeTab}
+          onValueChange={(value) => navigate({ to: '/settings', search: { tab: value } })}
+        >
+          {/* Phones: the five tabs wrap onto two rows instead of squeezing */}
+          <TabsList className="mb-6 h-auto w-full flex-wrap">
+            <TabsTrigger value="profile">Profile</TabsTrigger>
+            <TabsTrigger value="backup">Backup</TabsTrigger>
+            <TabsTrigger value="security">Security</TabsTrigger>
+            <TabsTrigger value="preferences">Preferences</TabsTrigger>
+            <TabsTrigger value="folders">Folders & Tags</TabsTrigger>
+          </TabsList>
 
-        {renderProfileTab()}
-        {renderBackupTab()}
-        {renderSecurityTab()}
-        {renderPreferencesTab()}
-        {renderFoldersTab()}
-      </Tabs>
-    </SettingsLayout>
+          {renderProfileTab()}
+          {renderBackupTab()}
+          {renderSecurityTab()}
+          {renderPreferencesTab()}
+          {renderFoldersTab()}
+        </Tabs>
+      </div>
+    </div>
   )
 }

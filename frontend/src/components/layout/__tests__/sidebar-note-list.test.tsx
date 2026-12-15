@@ -91,6 +91,15 @@ vi.mock('@/components/ui/context-menu', () => ({
     </button>
   ),
   ContextMenuSeparator: () => <hr data-testid="context-menu-separator" />,
+  ContextMenuSub: ({ children }: any) => <div>{children}</div>,
+  ContextMenuSubTrigger: ({ children }: any) => <div>{children}</div>,
+  ContextMenuSubContent: ({ children }: any) => <div>{children}</div>,
+  ContextMenuRadioGroup: ({ children }: any) => <div role="radiogroup">{children}</div>,
+  ContextMenuRadioItem: ({ children, value }: any) => (
+    <div role="menuitemradio" data-value={value}>
+      {children}
+    </div>
+  ),
   ContextMenuTrigger: ({ children, asChild }: any) => {
     if (asChild) {
       return React.cloneElement(children, { 'data-testid': 'context-trigger' })
@@ -101,6 +110,7 @@ vi.mock('@/components/ui/context-menu', () => ({
 
 vi.mock('lucide-react', () => ({
   FileText: () => <span data-testid="icon-file-text">file</span>,
+  FolderInput: () => <span data-testid="icon-folder-input">move</span>,
   Lock: () => <span data-testid="icon-lock">lock</span>,
   Pin: () => <span data-testid="icon-pin">pin</span>,
   ArrowUpDown: () => <span data-testid="icon-arrow-up-down">sort</span>,
@@ -378,6 +388,44 @@ describe('SidebarNoteList', () => {
       render(<SidebarNoteList />)
       expect(screen.getByText('Third Note')).toBeInTheDocument()
       expect(screen.queryByText('First Note Decrypted')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('Tag filtering', () => {
+    it('shows only notes with the selected tag', () => {
+      vi.mocked(useNotesStore).mockReturnValue({
+        notes: mockNotes,
+        selectedNote: null,
+        selectedFolder: null,
+        selectedTag: 'work',
+        selectNote: selectNoteMock,
+        updateNote: updateNoteMock,
+        moveToTrash: moveToTrashMock,
+      } as any)
+
+      render(<SidebarNoteList />)
+      expect(screen.getByText('Second Note')).toBeInTheDocument()
+      expect(screen.queryByText('First Note Decrypted')).not.toBeInTheDocument()
+      expect(screen.queryByText('Third Note')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('Move to folder', () => {
+    it('lists No folder and every folder in the note menu', () => {
+      vi.mocked(useNotesStore).mockReturnValue({
+        notes: mockNotes,
+        folders: [{ id: 'folder-9', name: 'Archive', color: '#000' }],
+        selectedNote: null,
+        selectedFolder: null,
+        selectNote: selectNoteMock,
+        updateNote: updateNoteMock,
+        moveToTrash: moveToTrashMock,
+      } as any)
+
+      render(<SidebarNoteList />)
+      expect(screen.getAllByText('Move to folder').length).toBeGreaterThan(0)
+      expect(screen.getAllByText('No folder').length).toBeGreaterThan(0)
+      expect(screen.getAllByText('Archive').length).toBeGreaterThan(0)
     })
   })
 

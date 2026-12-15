@@ -68,9 +68,12 @@ test('dialogs and settings fit the screen', async ({ page }) => {
   await page.goto('/settings')
   const tabs = page.getByRole('tab')
   await expect(tabs.first()).toBeVisible()
-  // Every tab is fully on screen and none overlap
+  // Every tab is fully on screen, keeps its whole label, and none overlap
   const boxes = []
   for (const tab of await tabs.all()) boxes.push(await tab.boundingBox())
+  for (const tab of await tabs.all()) {
+    expect(await tab.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  }
   for (const [i, b] of boxes.entries()) {
     expect(b && b.x >= 0 && b.x + b.width <= 390).toBe(true)
     for (const other of boxes.slice(i + 1)) {
