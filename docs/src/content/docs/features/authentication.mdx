@@ -97,10 +97,10 @@ It is the root key for:
 
 - session and pending-MFA encryption in Redis (`auth.NewService`)
 - TOTP secret encryption (`auth.NewService`)
-- server-side encryption of share links, attachments and templates (`handlerKey` in `routes.go` and `main.go`)
+- server-side encryption of share links and templates (`handlerKey` in `routes.go` and `main.go`)
 
 <Aside type="caution">
-Rotating `AUTH_SECRET` logs every user out, makes stored TOTP secrets undecryptable (users with MFA cannot finish login until MFA is reset), and makes existing share links, attachments and templates unreadable. Treat it as permanent per deployment.
+Rotating `AUTH_SECRET` logs every user out, makes stored TOTP secrets undecryptable (users with MFA cannot finish login until MFA is reset), and makes existing share links and templates unreadable. Treat it as permanent per deployment.
 </Aside>
 
 <Code code={`AUTH_SECRET=$(openssl rand -hex 32)`} language="bash" />

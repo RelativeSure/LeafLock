@@ -129,50 +129,6 @@ func TestFoldersHandler_DeleteInvalidID(t *testing.T) {
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
-// TestAttachmentsHandler_GetAttachments tests fetching attachments
-func TestAttachmentsHandler_GetAttachments(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewAttachmentsHandler(pool, cryptoSvc)
-	app := fiber.New()
-
-	noteID := uuid.New()
-	app.Get("/notes/:id/attachments", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.GetAttachments(c)
-	})
-
-	req := httptest.NewRequest("GET", "/notes/"+noteID.String()+"/attachments", nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	// May return error or empty list, but handler is exercised
-	assert.NotEqual(t, 0, resp.StatusCode)
-}
-
-// TestAttachmentsHandler_DeleteInvalidID tests delete with invalid ID
-func TestAttachmentsHandler_DeleteInvalidID(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewAttachmentsHandler(pool, cryptoSvc)
-	app := fiber.New()
-
-	app.Delete("/attachments/:id", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.DeleteAttachment(c)
-	})
-
-	req := httptest.NewRequest("DELETE", "/attachments/invalid-uuid", nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
-}
-
 // TestCollaborationHandler_GetCollaborators tests fetching collaborators
 func TestCollaborationHandler_GetCollaborators(t *testing.T) {
 	pool, cleanup := setupTestDB(t)
@@ -241,27 +197,6 @@ func TestCollaborationHandler_ShareNoteInvalidJSON(t *testing.T) {
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
-// TestAttachmentsHandler_DownloadInvalidID tests download with invalid ID
-func TestAttachmentsHandler_DownloadInvalidID(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewAttachmentsHandler(pool, cryptoSvc)
-	app := fiber.New()
-
-	app.Get("/attachments/:id/download", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.DownloadAttachment(c)
-	})
-
-	req := httptest.NewRequest("GET", "/attachments/invalid-uuid/download", nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
-}
-
 // TestFoldersHandler_CreateInvalidData tests create with missing data
 func TestFoldersHandler_CreateInvalidData(t *testing.T) {
 	pool, cleanup := setupTestDB(t)
@@ -303,27 +238,6 @@ func TestCollaborationHandler_ShareNoteInvalidID(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := app.Test(req, -1)
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
-}
-
-// TestAttachmentsHandler_UploadInvalidNoteID tests upload with invalid note ID
-func TestAttachmentsHandler_UploadInvalidNoteID(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewAttachmentsHandler(pool, cryptoSvc)
-	app := fiber.New()
-
-	app.Post("/notes/:id/attachments", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.UploadAttachment(c)
-	})
-
-	req := httptest.NewRequest("POST", "/notes/invalid-uuid/attachments", nil)
-	resp, err := app.Test(req, -1)
-
 	require.NoError(t, err)
 	assert.Equal(t, 400, resp.StatusCode)
 }
@@ -372,29 +286,6 @@ func TestFoldersHandler_DeleteNotFound(t *testing.T) {
 	assert.NotEqual(t, 0, resp.StatusCode)
 }
 
-// TestAttachmentsHandler_DeleteNotFound tests delete non-existent attachment
-func TestAttachmentsHandler_DeleteNotFound(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewAttachmentsHandler(pool, cryptoSvc)
-	app := fiber.New()
-
-	randomID := uuid.New()
-	app.Delete("/attachments/:id", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.DeleteAttachment(c)
-	})
-
-	req := httptest.NewRequest("DELETE", "/attachments/"+randomID.String(), nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	// Likely 404
-	assert.NotEqual(t, 0, resp.StatusCode)
-}
-
 // TestCollaborationHandler_RemoveNotFound tests remove non-existent collaborator
 func TestCollaborationHandler_RemoveNotFound(t *testing.T) {
 	pool, cleanup := setupTestDB(t)
@@ -417,27 +308,6 @@ func TestCollaborationHandler_RemoveNotFound(t *testing.T) {
 	require.NoError(t, err)
 	// Likely 404
 	assert.NotEqual(t, 0, resp.StatusCode)
-}
-
-// TestAttachmentsHandler_GetAttachmentsInvalidNoteID tests get with invalid note ID
-func TestAttachmentsHandler_GetAttachmentsInvalidNoteID(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewAttachmentsHandler(pool, cryptoSvc)
-	app := fiber.New()
-
-	app.Get("/notes/:id/attachments", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.GetAttachments(c)
-	})
-
-	req := httptest.NewRequest("GET", "/notes/invalid-uuid/attachments", nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
 }
 
 // TestFoldersHandler_CreateValidData tests create with valid minimal data
@@ -485,29 +355,6 @@ func TestCollaborationHandler_ShareNoteValidData(t *testing.T) {
 	require.NoError(t, err)
 	// May fail due to note not existing
 	assert.NotEqual(t, 0, resp.StatusCode)
-}
-
-// TestAttachmentsHandler_UploadNoFile tests upload without file
-func TestAttachmentsHandler_UploadNoFile(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewAttachmentsHandler(pool, cryptoSvc)
-	app := fiber.New()
-
-	noteID := uuid.New()
-	app.Post("/notes/:id/attachments", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.UploadAttachment(c)
-	})
-
-	req := httptest.NewRequest("POST", "/notes/"+noteID.String()+"/attachments", nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	// Likely 400 due to missing file
-	assert.NotEqual(t, 200, resp.StatusCode)
 }
 
 // TestFoldersHandler_MoveNoteInvalidJSON tests move with invalid JSON

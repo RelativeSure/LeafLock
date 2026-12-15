@@ -289,14 +289,9 @@ CREATE TABLE IF NOT EXISTS note_versions (
     UNIQUE(note_id, version_number)
 );
 
--- Encrypted search index (searchable encryption)
-CREATE TABLE IF NOT EXISTS search_index (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    note_id UUID REFERENCES notes(id) ON DELETE CASCADE,
-    keyword_hash BYTEA NOT NULL, -- HMAC of keyword
-    position INT,
-    created_at TIMESTAMPTZ DEFAULT NOW()
-);
+-- search_index held an HMAC keyword index that nothing ever built; search
+-- runs in the browser on decrypted notes (#861)
+DROP TABLE IF EXISTS search_index;
 
 -- Collaboration table for shared notes
 CREATE TABLE IF NOT EXISTS collaborations (
@@ -329,18 +324,9 @@ ALTER TABLE audit_log DROP COLUMN IF EXISTS metadata_encrypted;
 ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS ip_address_hash BYTEA;
 ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS user_agent_hash BYTEA;
 
--- File attachments with encryption
-CREATE TABLE IF NOT EXISTS attachments (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    note_id UUID REFERENCES notes(id) ON DELETE CASCADE,
-    filename_encrypted BYTEA NOT NULL,
-    content_encrypted BYTEA NOT NULL, -- Store encrypted files in DB for simplicity
-    mime_type TEXT,
-    size_bytes BIGINT,
-    checksum BYTEA NOT NULL, -- SHA-256 of encrypted content
-    created_by UUID REFERENCES users(id),
-    created_at TIMESTAMPTZ DEFAULT NOW()
-);
+-- Attachments were encrypted with the server key, not end to end, and had no
+-- UI (#861). Redo them in the browser if they come back.
+DROP TABLE IF EXISTS attachments;
 
 -- Encryption keys rotation table
 CREATE TABLE IF NOT EXISTS key_rotations (
@@ -497,9 +483,7 @@ CREATE INDEX IF NOT EXISTS idx_users_admin_flag ON users(is_admin) WHERE is_admi
 CREATE INDEX IF NOT EXISTS idx_users_email_hash ON users(email_hash) WHERE email_hash IS NOT NULL;
 
 -- Search index optimization
-CREATE INDEX IF NOT EXISTS idx_search_keyword ON search_index(keyword_hash);
 CREATE INDEX IF NOT EXISTS idx_note_versions_note ON note_versions(note_id);
-CREATE INDEX IF NOT EXISTS idx_attachments_note ON attachments(note_id);
 CREATE INDEX IF NOT EXISTS idx_templates_user ON templates(user_id);
 
 -- Migration tracking index for fast version checks

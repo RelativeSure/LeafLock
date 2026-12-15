@@ -155,32 +155,6 @@ func (h *TagsHandler) GetNotesByTag(c *fiber.Ctx) error {
 	return h.handler().GetNotesByTag(c)
 }
 
-// ImportExportHandler compatibility wrapper.
-type ImportExportHandler struct {
-	db     appdb.Database
-	crypto *appcrypto.CryptoService
-}
-
-func (h *ImportExportHandler) handler() *handlers.ImportExportHandler {
-	return handlers.NewImportExportHandler(h.db, h.crypto)
-}
-
-func (h *ImportExportHandler) GetStorageInfo(c *fiber.Ctx) error {
-	return h.handler().GetStorageInfo(c)
-}
-
-func (h *ImportExportHandler) ImportNote(c *fiber.Ctx) error {
-	return h.handler().ImportNote(c)
-}
-
-func (h *ImportExportHandler) ExportNote(c *fiber.Ctx) error {
-	return h.handler().ExportNote(c)
-}
-
-func (h *ImportExportHandler) BulkImport(c *fiber.Ctx) error {
-	return h.handler().BulkImport(c)
-}
-
 // Collaboration handler compatibility wrapper.
 type CollaborationHandler struct {
 	db     appdb.Database
