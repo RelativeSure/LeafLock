@@ -828,7 +828,7 @@ func (h *NotesHandler) GetNoteVersions(c *fiber.Ctx) error {
 // @Failure 400 {object} map[string]interface{} "Invalid note ID or version"
 // @Failure 404 {object} map[string]interface{} "Version not found"
 // @Failure 500 {object} map[string]interface{} "Internal server error"
-// @Router /notes/{id}/versions/{version}/restore [post]
+// @Router /notes/{id}/versions/{version} [post]
 func (h *NotesHandler) RestoreNoteVersion(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	noteID, err := uuid.Parse(c.Params("id"))

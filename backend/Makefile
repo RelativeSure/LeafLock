@@ -1,6 +1,6 @@
 # Makefile for LeafLock backend testing and development
 
-.PHONY: test test-unit test-integration test-security test-coverage test-benchmark test-race clean deps build run help
+.PHONY: test test-unit test-integration test-security test-coverage test-benchmark test-race clean deps build run help swagger
 
 # Colors for output
 GREEN := \033[0;32m
@@ -81,6 +81,10 @@ fmt: ## Format Go code
 	  -not -path "./.gopath/*" \
 	  -print0 | xargs -0 $(GOFMT) -s -w
 	@echo "$(GREEN)Code formatted$(NC)"
+
+swagger: ## Regenerate the API spec in docs/ (served at /api/v1/docs/openapi.json)
+	go run github.com/swaggo/swag/cmd/swag@v1.16.6 init -g main.go -o docs
+	cp docs/swagger.json docs/openapi.json
 
 lint: ## Run linters
 	@echo "$(GREEN)Running linters...$(NC)"

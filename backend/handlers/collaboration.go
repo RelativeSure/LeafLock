@@ -403,7 +403,7 @@ func (h *CollaborationHandler) RemoveCollaborator(c *fiber.Ctx) error {
 // @Security BearerAuth
 // @Success 200 {object} map[string]interface{} "List of shared notes"
 // @Failure 500 {object} map[string]interface{} "Internal server error"
-// @Router /notes/shared [get]
+// @Router /collaborations [get]
 func (h *CollaborationHandler) GetSharedNotes(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()

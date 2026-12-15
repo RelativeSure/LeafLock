@@ -15,6 +15,10 @@ definitions:
     type: object
   auth.AuthResponse:
     properties:
+      encryption_salt:
+        type: string
+      encryption_version:
+        type: integer
       expires_at:
         type: string
       is_admin:
@@ -90,86 +94,60 @@ definitions:
     - email
     - password
     type: object
-  handlers.Announcement:
+  handlers.AuditLogEntry:
     properties:
-      active:
-        type: boolean
-      content:
+      action:
         type: string
       created_at:
         type: string
-      created_by:
-        type: string
-      dismissible:
-        type: boolean
-      end_date:
-        type: string
       id:
         type: string
-      priority:
-        type: integer
-      start_date:
-        type: string
-      style:
+      metadata:
         additionalProperties: true
         type: object
-      title:
+      resource_id:
         type: string
-      updated_at:
+      resource_type:
         type: string
-      visibility:
-        description: '''all'' or ''logged_in'''
+      user_email:
+        description: Joined from users table
         type: string
-    type: object
-  handlers.BulkImportRequest:
-    properties:
-      files:
-        items:
-          $ref: '#/definitions/handlers.ImportRequest'
-        maxItems: 50
-        minItems: 1
-        type: array
-    required:
-    - files
-    type: object
-  handlers.CreateAnnouncementRequest:
-    properties:
-      active:
-        type: boolean
-      content:
+      user_id:
         type: string
-      dismissible:
-        type: boolean
-      end_date:
-        type: string
-      priority:
-        type: integer
-      start_date:
-        type: string
-      style:
-        additionalProperties: true
-        type: object
-      title:
-        type: string
-      visibility:
-        enum:
-        - all
-        - logged_in
-        type: string
-    required:
-    - content
-    - title
-    - visibility
     type: object
   handlers.CreateNoteRequest:
     properties:
       content_encrypted:
         type: string
+      encryption_version:
+        type: integer
+      is_pinned:
+        type: boolean
+      pinned_order:
+        type: integer
       title_encrypted:
         type: string
     required:
     - content_encrypted
     - title_encrypted
+    type: object
+  handlers.CreateNotificationRequest:
+    properties:
+      action_url:
+        type: string
+      message:
+        type: string
+      metadata:
+        additionalProperties: true
+        type: object
+      title:
+        type: string
+      type:
+        type: string
+    required:
+    - message
+    - title
+    - type
     type: object
   handlers.CreateShareLinkRequest:
     properties:
@@ -229,36 +207,66 @@ definitions:
         additionalProperties: true
         type: object
     type: object
-  handlers.ExportRequest:
+  handlers.GetAuditLogsResponse:
     properties:
-      format:
-        enum:
-        - markdown
-        - text
-        - html
-        - json
-        type: string
-    required:
-    - format
+      has_more:
+        type: boolean
+      limit:
+        type: integer
+      logs:
+        items:
+          $ref: '#/definitions/handlers.AuditLogEntry'
+        type: array
+      offset:
+        type: integer
+      total:
+        type: integer
     type: object
-  handlers.ImportRequest:
+  handlers.Notification:
     properties:
-      content:
+      action_url:
         type: string
-      filename:
+      created_at:
         type: string
-      format:
-        enum:
-        - markdown
-        - text
-        - html
-        - json
+      id:
+        type: string
+      is_read:
+        type: boolean
+      message:
+        type: string
+      metadata:
+        additionalProperties: true
+        type: object
+      read_at:
         type: string
       title:
         type: string
-    required:
-    - content
-    - format
+      type:
+        type: string
+      user_id:
+        type: string
+    type: object
+  handlers.Profile:
+    properties:
+      avatar_url:
+        type: string
+      bio:
+        type: string
+      created_at:
+        type: string
+      display_name:
+        type: string
+      email:
+        type: string
+      gravatar_url:
+        description: Computed Gravatar URL
+        type: string
+      id:
+        type: string
+      last_login:
+        type: string
+      profile_picture_type:
+        type: string
     type: object
   handlers.ShareLinkResponse:
     properties:
@@ -289,6 +297,17 @@ definitions:
     type: object
   handlers.ShareNoteRequest:
     properties:
+      can_comment:
+        type: boolean
+      can_delete:
+        type: boolean
+      can_edit:
+        type: boolean
+      can_share:
+        type: boolean
+      expires_at:
+        description: ISO 8601 format
+        type: string
       permission:
         enum:
         - read
@@ -301,48 +320,91 @@ definitions:
     - permission
     - user_email
     type: object
-  handlers.UpdateAnnouncementRequest:
+  handlers.TogglePinRequest:
     properties:
-      active:
+      is_pinned:
         type: boolean
-      content:
-        type: string
-      dismissible:
-        type: boolean
-      end_date:
-        type: string
-      priority:
+      pinned_order:
         type: integer
-      start_date:
-        type: string
-      style:
-        additionalProperties: true
-        type: object
-      title:
-        type: string
-      visibility:
-        enum:
-        - all
-        - logged_in
-        type: string
     type: object
   handlers.UpdateNoteRequest:
     properties:
       content_encrypted:
         type: string
+      encryption_version:
+        type: integer
+      is_pinned:
+        type: boolean
+      pinned_order:
+        type: integer
       title_encrypted:
         type: string
     required:
     - content_encrypted
     - title_encrypted
     type: object
+  handlers.UpdateProfileRequest:
+    properties:
+      avatar_url:
+        type: string
+      bio:
+        type: string
+      display_name:
+        type: string
+    type: object
   handlers.UpdateSettingsRequest:
     properties:
+      autoSave:
+        type: boolean
+      autoSaveInterval:
+        type: integer
+      defaultNoteBehavior:
+        type: string
+      defaultView:
+        type: string
+      emailNotifications:
+        type: boolean
+      encryptionEnabled:
+        type: boolean
+      language:
+        type: string
+      notificationsEnabled:
+        type: boolean
+      profilePicture:
+        properties:
+          customUrl:
+            type: string
+          type:
+            type: string
+        type: object
       theme:
         type: string
     type: object
   handlers.UserSettings:
     properties:
+      autoSave:
+        type: boolean
+      autoSaveInterval:
+        type: integer
+      defaultNoteBehavior:
+        type: string
+      defaultView:
+        type: string
+      emailNotifications:
+        type: boolean
+      encryptionEnabled:
+        type: boolean
+      language:
+        type: string
+      notificationsEnabled:
+        type: boolean
+      profilePicture:
+        properties:
+          customUrl:
+            type: string
+          type:
+            type: string
+        type: object
       theme:
         type: string
     type: object
@@ -419,228 +481,44 @@ paths:
       summary: Export user data
       tags:
       - Account
-  /api/v1/admin/announcements:
+  /audit-logs:
     get:
       consumes:
       - application/json
-      description: Get all announcements including inactive ones for management
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/handlers.Announcement'
-            type: array
-        "401":
-          description: Unauthorized
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "403":
-          description: Forbidden
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      security:
-      - BearerAuth: []
-      summary: Get all announcements
-      tags:
-      - announcements
-    post:
-      consumes:
-      - application/json
-      description: Create a new system announcement
+      description: Retrieve audit logs for the authenticated user
       parameters:
-      - description: Announcement data
-        in: body
-        name: announcement
-        required: true
-        schema:
-          $ref: '#/definitions/handlers.CreateAnnouncementRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/handlers.Announcement'
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "401":
-          description: Unauthorized
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "403":
-          description: Forbidden
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      security:
-      - BearerAuth: []
-      summary: Create announcement
-      tags:
-      - announcements
-  /api/v1/admin/announcements/{id}:
-    delete:
-      consumes:
-      - application/json
-      description: Delete an announcement
-      parameters:
-      - description: Announcement ID
-        in: path
-        name: id
-        required: true
-        type: string
+      - default: 50
+        description: Limit
+        in: query
+        name: limit
+        type: integer
+      - default: 0
+        description: Offset
+        in: query
+        name: offset
+        type: integer
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            additionalProperties:
-              type: string
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties:
-              type: string
-            type: object
+            $ref: '#/definitions/handlers.GetAuditLogsResponse'
         "401":
           description: Unauthorized
           schema:
             additionalProperties:
               type: string
             type: object
-        "403":
-          description: Forbidden
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "404":
-          description: Not Found
-          schema:
-            additionalProperties:
-              type: string
-            type: object
         "500":
           description: Internal Server Error
           schema:
             additionalProperties:
               type: string
             type: object
-      security:
-      - BearerAuth: []
-      summary: Delete announcement
+      summary: Get user's own audit logs
       tags:
-      - announcements
-    put:
-      consumes:
-      - application/json
-      description: Update an existing announcement
-      parameters:
-      - description: Announcement ID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Updated announcement data
-        in: body
-        name: announcement
-        required: true
-        schema:
-          $ref: '#/definitions/handlers.UpdateAnnouncementRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "401":
-          description: Unauthorized
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "403":
-          description: Forbidden
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "404":
-          description: Not Found
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      security:
-      - BearerAuth: []
-      summary: Update announcement
-      tags:
-      - announcements
-  /api/v1/announcements:
-    get:
-      consumes:
-      - application/json
-      description: Get all active announcements visible to the current user
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/handlers.Announcement'
-            type: array
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      summary: Get active announcements
-      tags:
-      - announcements
+      - Audit Logs
   /auth/login:
     post:
       consumes:
@@ -982,7 +860,8 @@ paths:
       - Authentication
   /auth/registration:
     get:
-      description: Check if new user registration is allowed
+      description: Check if new user registration is allowed (requires both env var
+        and database setting)
       produces:
       - application/json
       responses:
@@ -995,6 +874,27 @@ paths:
       summary: Get registration status
       tags:
       - Authentication
+  /collaborations:
+    get:
+      description: Get all notes shared with the authenticated user
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: List of shared notes
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get shared notes
+      tags:
+      - Collaboration
   /notes:
     get:
       description: Get all notes for the authenticated user
@@ -1241,46 +1141,6 @@ paths:
       summary: Remove collaborator from note
       tags:
       - Collaboration
-  /notes/{id}/export:
-    post:
-      consumes:
-      - application/json
-      description: Export a note as markdown, text, HTML, or JSON
-      parameters:
-      - description: Note ID
-        in: path
-        name: id
-        required: true
-        type: string
-      - description: Export format
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/handlers.ExportRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: Note exported successfully
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Invalid request
-          schema:
-            additionalProperties: true
-            type: object
-        "404":
-          description: Note not found
-          schema:
-            additionalProperties: true
-            type: object
-      security:
-      - BearerAuth: []
-      summary: Export a note in various formats
-      tags:
-      - Import/Export
   /notes/{id}/permanent:
     delete:
       description: Permanently delete a note from trash (cannot be recovered)
@@ -1318,6 +1178,51 @@ paths:
       summary: Permanently delete a note
       tags:
       - Notes
+  /notes/{id}/pin:
+    post:
+      consumes:
+      - application/json
+      description: Pin or unpin a note for quick access
+      parameters:
+      - description: Note ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Pin status
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.TogglePinRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Pin status updated
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Invalid request
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Note not found
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Toggle pin status of a note
+      tags:
+      - Notes
   /notes/{id}/restore:
     post:
       description: Restore a deleted note back to active state
@@ -1353,6 +1258,53 @@ paths:
       security:
       - BearerAuth: []
       summary: Restore a note from trash
+      tags:
+      - Notes
+  /notes/{id}/retention:
+    put:
+      consumes:
+      - application/json
+      description: Update how many versions to keep for a note (10, 20, or 50)
+      parameters:
+      - description: Note ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 'Retention policy (retention_policy: 10|20|50)'
+        in: body
+        name: retention
+        required: true
+        schema:
+          additionalProperties:
+            type: integer
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Retention policy updated
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Invalid parameters
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Note not found
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Update note version retention policy
       tags:
       - Notes
   /notes/{id}/share:
@@ -1502,7 +1454,44 @@ paths:
       summary: Get note version history
       tags:
       - Notes
-  /notes/{id}/versions/{version}/restore:
+  /notes/{id}/versions/{version}:
+    get:
+      description: One version's encrypted title and content, for previewing it or
+        comparing it with the current note
+      parameters:
+      - description: Note ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Version number
+        in: path
+        name: version
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The version
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Invalid note ID or version
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Version not found
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get one note version
+      tags:
+      - Notes
     post:
       description: Restore a note to a previous version from history
       parameters:
@@ -1544,79 +1533,35 @@ paths:
       summary: Restore note to specific version
       tags:
       - Notes
-  /notes/bulk-import:
-    post:
-      consumes:
-      - application/json
-      description: Import multiple notes from various formats
+  /notes/{id}/versions/{versionId}:
+    delete:
+      description: Delete a specific version from note history
       parameters:
-      - description: Bulk import data
-        in: body
-        name: request
+      - description: Note ID
+        in: path
+        name: id
         required: true
-        schema:
-          $ref: '#/definitions/handlers.BulkImportRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Notes imported successfully
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Invalid request
-          schema:
-            additionalProperties: true
-            type: object
-      security:
-      - BearerAuth: []
-      summary: Import multiple notes at once
-      tags:
-      - Import/Export
-  /notes/import:
-    post:
-      consumes:
-      - application/json
-      description: Import a note from markdown, text, HTML, or JSON format
-      parameters:
-      - description: Import data
-        in: body
-        name: request
+        type: string
+      - description: Version ID to delete
+        in: path
+        name: versionId
         required: true
-        schema:
-          $ref: '#/definitions/handlers.ImportRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Note imported successfully
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Invalid request
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Import failed
-          schema:
-            additionalProperties: true
-            type: object
-      security:
-      - BearerAuth: []
-      summary: Import a note from various formats
-      tags:
-      - Import/Export
-  /notes/shared:
-    get:
-      description: Get all notes shared with the authenticated user
+        type: string
       produces:
       - application/json
       responses:
         "200":
-          description: List of shared notes
+          description: Version deleted successfully
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Invalid parameters
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Version not found
           schema:
             additionalProperties: true
             type: object
@@ -1627,9 +1572,120 @@ paths:
             type: object
       security:
       - BearerAuth: []
-      summary: Get shared notes
+      summary: Delete a specific note version
       tags:
-      - Collaboration
+      - Notes
+  /notes/bulk/delete:
+    post:
+      consumes:
+      - application/json
+      description: Soft delete multiple notes at once (move to trash)
+      parameters:
+      - description: Array of note IDs to delete
+        in: body
+        name: noteIds
+        required: true
+        schema:
+          items:
+            type: string
+          type: array
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Bulk delete results
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Invalid request
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Bulk soft delete notes
+      tags:
+      - Notes
+  /notes/bulk/permanent-delete:
+    post:
+      consumes:
+      - application/json
+      description: Permanently delete multiple notes from trash (cannot be recovered)
+      parameters:
+      - description: Array of note IDs to permanently delete
+        in: body
+        name: noteIds
+        required: true
+        schema:
+          items:
+            type: string
+          type: array
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Bulk permanent delete results
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Invalid request
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Bulk permanently delete notes
+      tags:
+      - Notes
+  /notes/bulk/restore:
+    post:
+      consumes:
+      - application/json
+      description: Restore multiple notes from trash at once
+      parameters:
+      - description: Array of note IDs to restore
+        in: body
+        name: noteIds
+        required: true
+        schema:
+          items:
+            type: string
+          type: array
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Bulk restore results
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Invalid request
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Bulk restore notes from trash
+      tags:
+      - Notes
   /notes/trash:
     get:
       description: Get all deleted notes for the authenticated user
@@ -1651,6 +1707,327 @@ paths:
       summary: Get trash notes
       tags:
       - Notes
+  /notifications:
+    get:
+      consumes:
+      - application/json
+      description: Retrieve all notifications for the authenticated user
+      parameters:
+      - default: 50
+        description: Limit
+        in: query
+        name: limit
+        type: integer
+      - default: 0
+        description: Offset
+        in: query
+        name: offset
+        type: integer
+      - default: false
+        description: Only unread notifications
+        in: query
+        name: unread_only
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get user notifications
+      tags:
+      - Notifications
+  /notifications/{id}:
+    delete:
+      consumes:
+      - application/json
+      description: Delete a specific notification
+      parameters:
+      - description: Notification ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Delete notification
+      tags:
+      - Notifications
+  /notifications/{id}/read:
+    post:
+      consumes:
+      - application/json
+      description: Mark a specific notification as read
+      parameters:
+      - description: Notification ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Mark notification as read
+      tags:
+      - Notifications
+  /notifications/{user_id}:
+    post:
+      consumes:
+      - application/json
+      description: Create a new notification for a specific user
+      parameters:
+      - description: User ID
+        in: path
+        name: user_id
+        required: true
+        type: string
+      - description: Notification data
+        in: body
+        name: notification
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.CreateNotificationRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/handlers.Notification'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Create notification
+      tags:
+      - Notifications
+  /notifications/read-all:
+    post:
+      consumes:
+      - application/json
+      description: Mark all notifications as read for the authenticated user
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Mark all notifications as read
+      tags:
+      - Notifications
+  /notifications/unread-count:
+    get:
+      consumes:
+      - application/json
+      description: Get the count of unread notifications for the authenticated user
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: integer
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get unread notification count
+      tags:
+      - Notifications
+  /profile:
+    get:
+      consumes:
+      - application/json
+      description: Retrieve the authenticated user's profile information
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handlers.Profile'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get user profile
+      tags:
+      - Profile
+    put:
+      consumes:
+      - application/json
+      description: Update the authenticated user's profile information
+      parameters:
+      - description: Profile data
+        in: body
+        name: profile
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.UpdateProfileRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handlers.Profile'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Update user profile
+      tags:
+      - Profile
+  /profile/avatar-type:
+    post:
+      consumes:
+      - application/json
+      description: Set whether to use Gravatar or custom avatar
+      parameters:
+      - description: 'Avatar type: gravatar or custom'
+        in: body
+        name: type
+        required: true
+        schema:
+          additionalProperties:
+            type: string
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Set avatar type
+      tags:
+      - Profile
   /settings:
     get:
       description: Get authenticated user's preferences including theme
@@ -1745,6 +2122,11 @@ paths:
           schema:
             additionalProperties: true
             type: object
+        "400":
+          description: Invalid share link ID
+          schema:
+            additionalProperties: true
+            type: object
         "404":
           description: Share link not found
           schema:
@@ -1778,6 +2160,11 @@ paths:
       responses:
         "200":
           description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Invalid share link ID
           schema:
             additionalProperties: true
             type: object
@@ -1821,33 +2208,13 @@ paths:
       summary: Access a note via share link (public endpoint)
       tags:
       - ShareLinks
-  /user/storage:
-    get:
-      description: Get current storage usage and limit for the user
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: Storage information
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Failed to get storage info
-          schema:
-            additionalProperties: true
-            type: object
-      security:
-      - BearerAuth: []
-      summary: Get user storage information
-      tags:
-      - Import/Export
 schemes:
 - http
 - https
 securityDefinitions:
   BearerAuth:
-    description: Type "Bearer" followed by a space and JWT token.
+    description: Type "Bearer" followed by a space and the session token returned
+      by /auth/login.
     in: header
     name: Authorization
     type: apiKey
