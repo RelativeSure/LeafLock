@@ -1,156 +1,74 @@
 ---
-title: Kubernetes Deployment
-description: Helm-based Kubernetes rollout for LeafLock
+title: Kubernetes (Helm)
+description: Install LeafLock on Kubernetes with the chart in helm/leaflock
 sidebar:
   order: 3
 ---
 
-import { Aside, Card, CardGrid, Code, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Aside, Code } from '@astrojs/starlight/components';
 
-## Before You Start
+The chart lives in `helm/leaflock`. It runs the backend and the Caddy frontend, and by default bundles PostgreSQL and Redis as StatefulSets on the official images. Every value is documented in `helm/leaflock/values.yaml` and `helm/leaflock/README.md`; this page covers the ones you must decide.
 
-<CardGrid columns={2}>
-  <Card title="Cluster" icon="kubernetes">
-    Kubernetes 1.24+, <code>kubectl</code> context with admin rights, and working Ingress or LoadBalancer.
-  </Card>
-  <Card title="Tooling" icon="hammer">
-    Helm 3.x, access to a container registry for custom images, and <code>openssl</code> (or <code>pwgen</code>) for secrets.
-  </Card>
-</CardGrid>
-
-LeafLock ships a Helm chart under `helm/`. All examples assume the repo root as working directory.
-
-## Install Secrets
-
-The backend refuses to boot without strong secrets. Generate them once per cluster:
+## Install
 
 <Code
-  code={`kubectl create namespace leaflock
-
-kubectl create secret generic leaflock-secrets \\
-  --namespace leaflock \\
-  --from-literal=postgres-password=$(openssl rand -base64 32) \\
-  --from-literal=redis-password=$(openssl rand -base64 32) \\
-  --from-literal=jwt-secret=$(openssl rand -base64 64) \\
-  --from-literal=encryption-key=$(openssl rand -base64 32) \\
-  --from-literal=admin-password=$(openssl rand -base64 32)`}
+  code={`helm install leaflock ./helm/leaflock \\
+  --namespace leaflock --create-namespace \\
+  --set config.backend.corsOrigins=https://notes.example.com \\
+  --set config.backend.frontendUrl=https://notes.example.com \\
+  --set ingress.enabled=true`}
   language="bash"
 />
 
-Secrets map directly to `config.LoadConfig()` fields (`JWT_SECRET`, `SERVER_ENCRYPTION_KEY`, etc.). Weak values trigger startup failures—check backend logs if pods restart.
+`helm/leaflock/values-dev.yaml` and `values-prod.yaml` are starting points for the two cases. Check a render before installing: `helm lint helm/leaflock && helm template helm/leaflock -f helm/leaflock/values-dev.yaml`.
 
-## Helm Values That Matter
+## AUTH_SECRET
 
-<Tabs>
-  <TabItem label="Minimal Deploy">
-<Code
-  code={`helm upgrade --install leaflock ./helm \\
-  --namespace leaflock \\
-  --set ingress.host=leaflock.example.com \\
-  --set backend.jwtSecretFromSecret=leaflock-secrets:jwt-secret \\
-  --set backend.encryptionKeyFromSecret=leaflock-secrets:encryption-key \\
-  --set database.passwordFromSecret=leaflock-secrets:postgres-password \\
-  --set redis.passwordFromSecret=leaflock-secrets:redis-password`}
-  language="bash"
-/>
-</TabItem>
-  <TabItem label="Bring Your Own DB/Redis">
-<Code
-  code={`helm upgrade --install leaflock ./helm \\
-  --namespace leaflock \\
-  --set database.enabled=false \\
-  --set redis.enabled=false \\
-  --set backend.databaseUrl="postgres://USER:PASSWORD@db.internal:5432/leaflock?sslmode=require" \\
-  --set backend.redisUrl="redis.internal:6379" \\
-  --set backend.redisPasswordFromSecret=leaflock-secrets:redis-password`}
-  language="bash"
-/>
-</TabItem>
-</Tabs>
+`AUTH_SECRET` keys sessions, MFA secrets, share links and templates. Pick one source under `secrets`:
 
-Key chart values:
-
-- `backend.replicaCount`: default 2; enable HPA via `backend.autoscaling.enabled=true`.
-- `frontend.corsOrigins`: must match your HTTPS origin; defaults to `https://leaflock.example.com`.
-- `ingress.className`: align with your ingress controller (e.g., `nginx`, `alb`).
-- `metrics.enabled`: set to `true` to expose `/metrics` from the backend (requires Prometheus scrape config).
-
-Refer to `helm/values.yaml` for additional flags. Set `AUTH_SECRET` (at least 32 characters) for the backend; see [Authentication](/features/authentication/#auth_secret).
-
-## Probes & Services
-
-- **Backend liveness** → `/api/v1/health/live`; readiness → `/api/v1/health/ready` (checks PostgreSQL + Redis via `server/ReadyState`).
-- **Frontend health** → `/health` served by Caddy.
-- LoadBalancer/Ingress terminates TLS; backend is never exposed publicly.
-
-<Code
-  code={`kubectl get pods -n leaflock
-kubectl port-forward svc/backend 8080:8080 -n leaflock
-curl http://localhost:8080/api/v1/health/ready`}
-  language="bash"
-/>
-
-<Aside type="tip">
-If readiness flap occurs, inspect `backend` logs for failed migrations. The pod exits only after migrations + template seeding succeed.
-</Aside>
-
-## Example Ingress
-
-<Code
-  code={`apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: leaflock
-  namespace: leaflock
-  annotations:
-    cert-manager.io/cluster-issuer: letsencrypt
-spec:
-  ingressClassName: nginx
-  rules:
-    - host: leaflock.example.com
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: frontend
-                port:
-                  number: 80
-  tls:
-    - hosts:
-        - leaflock.example.com
-      secretName: leaflock-tls`}
-  language="yaml"
-/>
-
-## Rolling Updates & Scale
-
-- `helm upgrade leaflock ./helm --set image.tag=v1.6.0` triggers a zero-downtime rolling deployment.
-- Horizontal Pod Autoscaler (HPA) targets CPU by default; tune `backend.autoscaling.targetCPUUtilizationPercentage` to match workload.
-- For bursty WebSocket usage, increase `backend.resources.requests.cpu` to avoid throttling collaboration broadcasts.
-
-<Code
-  code={`kubectl rollout status deploy/backend -n leaflock
-kubectl autoscale deploy backend --cpu-percent=60 --min=2 --max=10 -n leaflock`}
-  language="bash"
-/>
-
-## Observatory Hooks
-
-- Enable metrics: `--set metrics.enabled=true` and configure your Prometheus scrape.
-- Logs: `kubectl logs deploy/backend -n leaflock --tail=200 -f` for Go request logs with `X-Request-ID`.
-- Audit database health: `kubectl exec deploy/postgres -n leaflock -- pg_isready -U postgres`.
-
-Hooking the backend into Grafana Loki? Use the existing structured JSON logs emitted by `utils.InfoLogger`.
-
-## Troubleshooting
-
-- **Pods crashloop with “fatal: JWT_SECRET required”**: secret keys missing or blank; re-create `leaflock-secrets`.
-- **Ingress shows 502**: backend readiness likely failing—verify database connectivity and Redis password alignment.
-- **WebSocket disconnects**: ensure sticky sessions (or consistent hashing) on the ingress controller; collaboration uses `/ws` upgrades routed to the backend service.
-- **Slow migrations**: large databases may exceed default readiness timeout; increase `backend.readinessProbe.initialDelaySeconds`.
+| Value | Effect |
+| --- | --- |
+| `secrets.existingSecret` (+ `existingSecretKey`, default `auth-secret`) | Read it from a Secret you manage, for example with External Secrets or Sealed Secrets |
+| `secrets.authSecret` | Store a literal value in the chart's Secret |
+| `secrets.autoGenerate: true` (default) | Generate 64 random characters on first install and keep them on upgrade |
 
 <Aside type="caution">
-LeafLock assumes private networking between backend, database, and Redis. Do not expose those services publicly—use security groups, NetworkPolicies, or service mesh policies to restrict traffic.
+Don't change `AUTH_SECRET` after users have signed up: everyone is logged out, and MFA secrets, share links and templates become unreadable. Back the Secret up with the database.
 </Aside>
+
+## Database and Redis
+
+The bundled StatefulSets are on by default (`postgresql.enabled`, `redis.enabled`). For managed services, turn them off and set:
+
+- `externalDatabase.url`, or `externalDatabase.existingSecret` holding a `DATABASE_URL`
+- `externalRedis.url` (`host:port` or `redis://…`), with `externalRedis.existingSecret` for the password
+
+Keep the PostgreSQL major version in step with `docker-compose.yml`. A major upgrade needs a dump and restore.
+
+## Backend settings
+
+`config.backend` becomes the backend's ConfigMap. The ones that matter most:
+
+- `corsOrigins` and `frontendUrl`: your public origin
+- `trustedProxies`: CIDRs allowed to set `X-Forwarded-For`; the client is the rightmost untrusted hop
+- `enableRegistration`, `maxLoginAttempts`, `lockoutMinutes`
+- `config.smtp`: outgoing mail for password resets, password from `config.smtp.existingSecret`
+
+## Probes
+
+The backend uses `/api/v1/health/live` for liveness and `/api/v1/health/ready` for readiness (templates seeded, Redis reachable).
+
+<Aside type="note">
+`config.backend.enableMetrics` turns on the Prometheus middleware, but the backend does not serve a `/metrics` endpoint yet, so the ServiceMonitor (`monitoring.serviceMonitor`) finds nothing to scrape. Tracked in #873.
+</Aside>
+
+## Testing the chart
+
+Install it on a throwaway kind cluster that has its own kubeconfig, so your default context is untouched:
+
+<Code
+  code={`kind create cluster --name leaflock-test --kubeconfig /tmp/kind-leaflock
+helm install leaflock ./helm/leaflock -f helm/leaflock/values-dev.yaml --kubeconfig /tmp/kind-leaflock
+kind delete cluster --name leaflock-test --kubeconfig /tmp/kind-leaflock`}
+  language="bash"
+/>

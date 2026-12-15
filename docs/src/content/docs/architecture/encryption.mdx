@@ -1,85 +1,36 @@
 ---
 title: Encryption Architecture
-description: LeafLock's end-to-end encryption implementation
+description: What LeafLock encrypts, where, and with which keys
 sidebar:
   order: 3
 ---
 
-import { Code, Aside, Card, CardGrid } from '@astrojs/starlight/components';
+import { Code, Aside } from '@astrojs/starlight/components';
 
-## Zero-Knowledge Architecture
+Note titles and content are encrypted in the browser with a key derived from the user's password. The server stores and returns ciphertext and never receives that key. A few other fields are encrypted on the server with a key derived from `AUTH_SECRET`; the server can read those.
 
-<Card title="Core Principle" icon="lock">
-LeafLock implements zero-knowledge end-to-end encryption. All note content is encrypted client-side before transmission. The server never has access to plaintext data or encryption keys.
-</Card>
+## Algorithms
 
-## Encryption Algorithms
+| Where | What | Library |
+| --- | --- | --- |
+| Browser | Note encryption: XChaCha20-Poly1305 (`crypto_aead_xchacha20poly1305_ietf`), 32-byte key, 24-byte random nonce | `libsodium-wrappers-sumo` |
+| Browser | Key derivation: `crypto_pwhash` (Argon2id) at libsodium's INTERACTIVE limits | `libsodium-wrappers-sumo` |
+| Server | Password hashing: Argon2id, 64 MB, 3 iterations, 4 threads, 32-byte salt and hash | `golang.org/x/crypto/argon2` |
+| Server | Server-side encryption: XChaCha20-Poly1305 with keys derived from `AUTH_SECRET` | `golang.org/x/crypto/chacha20poly1305` |
 
-<CardGrid>
-  <Card title="Client-Side" icon="shield">
-    **XChaCha20-Poly1305**
-    - Via libsodium-wrappers
-    - 32-byte key (256-bit)
-    - 24-byte nonce (192-bit)
-    - AEAD with Poly1305 MAC
-  </Card>
-  <Card title="Passwords" icon="key">
-    **Argon2id**
-    - Memory: 64MB
-    - Iterations: 3
-    - Parallelism: 4
-    - Salt: 16 bytes
-    - Output: 32 bytes
-  </Card>
-  <Card title="Server-Side" icon="server">
-    **ChaCha20-Poly1305**
-    - Via `golang.org/x/crypto`
-    - Encrypts metadata only
-    - Uses `SERVER_ENCRYPTION_KEY`
-    - Not zero-knowledge
-  </Card>
-</CardGrid>
+## In the browser
 
-## Client-Side Encryption
+Code: `frontend/src/lib/encryption-utils.ts`.
 
-**Implementation**: `frontend/src/App.tsx` - `CryptoService` class
+1. `POST /auth/login` returns `encryption_salt`. The browser derives the note key from the password and that salt with `crypto_pwhash` (a salt of another length is first hashed down to 16 bytes with `crypto_generichash`).
+2. Encrypting: a random 24-byte nonce, then `crypto_aead_xchacha20poly1305_ietf_encrypt`. The stored value is base64 of nonce + ciphertext.
+3. Decrypting reverses this.
 
-### Encryption Flow
+<Code code={`const nonce = s.randombytes_buf(s.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES)
+const ciphertext = s.crypto_aead_xchacha20poly1305_ietf_encrypt(message, null, null, nonce, key)
+// stored: base64(nonce || ciphertext)`} language="typescript" />
 
-<Code code={`// Generate nonce (24 bytes for XChaCha20)
-const nonce = new Uint8Array(sodium.crypto_secretbox_NONCEBYTES)  // 24 bytes
-crypto.getRandomValues(nonce)  // Web Crypto API (not libsodium)
-
-// Encrypt with XChaCha20-Poly1305
-const messageBytes = sodium.from_string(plaintext)
-const ciphertext = sodium.crypto_secretbox_easy(messageBytes, nonce, masterKey)
-
-// Combine nonce + ciphertext
-const combined = new Uint8Array(nonce.length + ciphertext.length)
-combined.set(nonce)
-combined.set(ciphertext, nonce.length)
-
-// Base64 encode for transmission
-const encryptedData = sodium.to_base64(combined, sodium.base64_variants.ORIGINAL)`} language="typescript" />
-
-### Decryption Flow
-
-<Code code={`// Decode base64
-const combined = sodium.from_base64(encryptedData, sodium.base64_variants.ORIGINAL)
-
-// Extract nonce (first 24 bytes) and ciphertext
-const nonce = combined.slice(0, sodium.crypto_secretbox_NONCEBYTES)
-const ciphertext = combined.slice(sodium.crypto_secretbox_NONCEBYTES)
-
-// Decrypt with XChaCha20-Poly1305
-const decrypted = sodium.crypto_secretbox_open_easy(ciphertext, nonce, masterKey)
-
-// Convert bytes to string
-return sodium.to_string(decrypted)`} language="typescript" />
-
-<Aside type="note">
-**Nonce Generation**: Uses Web Crypto API (`crypto.getRandomValues`) instead of libsodium's `randombytes_buf()` to avoid timing issues during concurrent operations.
-</Aside>
+Without a key, the encryption helpers throw `EncryptionLockedError`; code that creates encrypted data calls `ensureUnlocked()` first, which opens the unlock prompt.
 
 ### Locking
 
@@ -91,127 +42,46 @@ The derived key lives only in the tab's `sessionStorage` (`frontend/src/lib/encr
 
 **Lock notes** first lets pending saves finish while the key is still loaded (`lockNow()` and `onBeforeLock()` in `frontend/src/stores/unlockStore.ts`), so an edit typed just before locking is kept. Then it clears the key. The open note shows "This note is encrypted", and the in-memory note index (titles and links) is emptied. **Unlock notes** in the same place asks for the password again.
 
-## Password Hashing
+## On the server
 
-**Backend Implementation**: `backend/crypto/password.go`
+`backend/crypto/crypto.go` encrypts with keys derived from `AUTH_SECRET` (`handlerKey` in `routes.go` and `main.go`, and separate session and MFA keys in `auth.NewService`). The server can decrypt all of these:
 
-<Code code={`// Hash password with Argon2id
-hash := argon2.IDKey(
-    []byte(password),
-    salt,              // 16 bytes
-    3,                 // iterations (time cost)
-    64*1024,           // memory cost (64MB = 65536 KB)
-    4,                 // parallelism (4 threads)
-    32,                // hash length (32 bytes)
-)
+| Data | How it's stored |
+| --- | --- |
+| Note title and content, version history | Ciphertext from the browser |
+| Sessions | Encrypted in Redis at `session:v2:<base64url of SHA-256(token)>`, 24 hours |
+| MFA secrets | Encrypted with the MFA key |
+| Share-link metadata, templates, tag and folder names | Encrypted with the handler key |
+| Share-link tokens | SHA-256 only |
+| Email address | Plaintext (`users.email_plaintext`), plus `email_hash` for lookups |
+| Audit-log IP and user agent | SHA-256 |
 
-// Encoded format
-// $argon2id$v=19$m=65536,t=3,p=4$<base64-salt>$<base64-hash>
-
-// Verification uses crypto/subtle.ConstantTimeCompare (timing attack prevention)`} language="go" />
-
-## Data Encryption Boundaries
-
-| Data Type | Encrypted Where | Key Used | Algorithm |
-|-----------|----------------|----------|-----------|
-| Note title | Client | Master key | XChaCha20-Poly1305 |
-| Note content | Client | Master key | XChaCha20-Poly1305 |
-| Folder names | Client | Master key | XChaCha20-Poly1305 |
-| Tag names | Client | Master key | XChaCha20-Poly1305 |
-| Attachments | Client | Master key | XChaCha20-Poly1305 |
-| Email address | Server | Server key | ChaCha20-Poly1305 |
-| Session data | Server | Server key | ChaCha20-Poly1305 |
-| Audit log IPs | Server | Server key | ChaCha20-Poly1305 |
-
-<Aside>
-**Master Key**: Derived from user password using Argon2id. Exists only in browser memory during session. Never transmitted to server.
+<Aside type="caution">
+Changing `AUTH_SECRET` logs everyone out and makes MFA secrets, share links and templates unreadable. Note content is unaffected: it depends on the user's password, not on `AUTH_SECRET`.
 </Aside>
 
-## Database Storage
+## Authentication
 
-### Users Table Encryption
+Sessions use opaque 256-bit tokens sent as `Authorization: Bearer <token>`; there are no JWTs. `RequireSession` (`backend/auth/session_middleware.go`) looks the session up in Redis and puts `user_id`, `is_admin` and `token` in the request locals. See [Authentication](/features/authentication/).
 
-<Code code={`CREATE TABLE users (
-    id UUID PRIMARY KEY,
-    email_hash BYTEA UNIQUE NOT NULL,              -- SHA-256 hash
-    email_encrypted BYTEA NOT NULL,                -- ChaCha20-Poly1305
-    email_search_hash BYTEA UNIQUE,                -- For login lookups
-    password_hash TEXT NOT NULL,                   -- Argon2id
-    salt BYTEA NOT NULL,                           -- 16 bytes
-    mfa_secret_encrypted BYTEA,                    -- TOTP secret
-    ...
-);`} language="sql" />
+## What this protects against
 
-### Notes Table Encryption
+- **Database or backup leak**: note titles and content are ciphertext. Data encrypted with the `AUTH_SECRET` keys is readable only together with that secret.
+- **A curious server operator**: can't read note content without a user's password.
 
-<Code code={`CREATE TABLE notes (
-    id UUID PRIMARY KEY,
-    workspace_id UUID,
-    title_encrypted BYTEA NOT NULL,                -- XChaCha20-Poly1305 (client)
-    content_encrypted BYTEA NOT NULL,              -- XChaCha20-Poly1305 (client)
-    content_hash BYTEA NOT NULL,                   -- Integrity verification
-    ...
-);`} language="sql" />
+It does not protect against:
 
-See [Database Schema](/architecture/database-schema) for complete schema.
+- **Malicious JavaScript** (XSS, a compromised build, a hostile browser extension): the key is in `sessionStorage` while unlocked.
+- **Weak passwords**: Argon2id slows guessing but can't save a short password. Registration requires 12 characters.
+- **Phishing**, or a server that serves altered frontend code.
 
-## JWT Security
+## Files
 
-<CardGrid>
-  <Card title="Token Storage" icon="seti:json">
-    - **Access Token**: Memory only (React state)
-    - **Refresh Token**: Not yet implemented
-    - Never stored in localStorage
-  </Card>
-  <Card title="Validation" icon="approve-check">
-    1. JWT signature verified with `JWT_SECRET`
-    2. Redis session checked for existence
-    3. Session data validated (encrypted IP/user agent)
-    4. Expiration checked (default: 24 hours)
-  </Card>
-</CardGrid>
-
-**Session Key Format**: `session:<sha256-token-hash>`
-
-**Implementation**: `backend/middleware/jwt.go`
-
-## Security Properties
-
-### What This Prevents
-
-- **Server compromise**: Attacker can't read notes without user passwords
-- **Database dump**: All content encrypted, useless without keys
-- **Man-in-the-middle**: Encryption before TLS (defense in depth)
-- **Timing attacks**: Password verification uses constant-time comparison
-
-### What This Does NOT Prevent
-
-- **Client-side attacks**: XSS, malicious extensions can steal keys from memory
-- **Weak passwords**: Argon2id can't protect simple passwords (12-char minimum enforced)
-- **Phishing**: Users entering passwords on fake sites
-- **Compromised endpoints**: Malicious JavaScript breaks encryption
-
-<Aside type="caution" title="Security Recommendations">
-1. **Use HTTPS**: Required to protect encrypted data in transit
-2. **Strong passwords**: Minimum 12 characters enforced, recommend 20+
-3. **Enable MFA**: Additional layer if password compromised
-4. **Content Security Policy**: Prevent XSS attacks
-</Aside>
-
-## Implementation Files
-
-| Component | File Path | Key Functions |
-|-----------|-----------|---------------|
-| Client encryption | `frontend/src/App.tsx` | `CryptoService.encryptData()`, `CryptoService.decryptData()` |
-| Password hashing | `backend/crypto/password.go` | `HashPassword()`, `VerifyPassword()` |
-| Server encryption | `backend/crypto/crypto.go` | `Encrypt()`, `Decrypt()` (ChaCha20-Poly1305) |
-| Database schema | `backend/database/schema.go` | Encrypted column definitions |
-| Auth handlers | `backend/handlers/auth.go` | JWT generation, session management |
-
-## Environment Variables
-
-<Code code={`# Required for encryption
-SERVER_ENCRYPTION_KEY=<32-character-base64-key>  # openssl rand -base64 32
-JWT_SECRET=<64-character-base64-secret>          # openssl rand -base64 64`} language="bash" />
-
-See [Environment Variables](/getting-started/environment-variables) for complete reference.
+| Part | File |
+| --- | --- |
+| Key derivation and note encryption | `frontend/src/lib/encryption-utils.ts` |
+| Unlock prompt and locking | `frontend/src/stores/unlockStore.ts` |
+| Password hashing | `backend/crypto/password.go` |
+| Server-side encryption | `backend/crypto/crypto.go` |
+| Sessions | `backend/auth/session.go`, `backend/auth/session_middleware.go` |
+| Schema | `backend/database/schema.go` |

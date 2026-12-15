@@ -12,7 +12,7 @@ Authentication lives in `backend/auth/` and is wired up in `backend/routes.go`.
 | Concern | Implementation | Source |
 | --- | --- | --- |
 | Password hashing | Argon2id: 3 iterations, 64 MB, 4 threads, 32-byte key, per-user salt; minimum length 12 | `auth/password.go` |
-| Sessions | Opaque 256-bit random token; session stored encrypted in Redis under `session:<argon2id(token)>`, TTL 24h | `auth/session.go` |
+| Sessions | Opaque 256-bit random token; session stored encrypted in Redis under `session:v2:<base64url of SHA-256(token)>`, TTL 24h | `auth/session.go` |
 | MFA login step | Pending login stored under `mfa_session:<hash>`, TTL 5 min | `auth/session.go` |
 | TOTP | 6 digits, 30 s period, SHA-1, issuer `LeafLock`; secret stored encrypted in `users.mfa_secret_encrypted` | `auth/mfa.go` |
 | Backup codes | 10 codes, `XXXX-XXXX-XXXX`, Argon2id-hashed with a per-user salt, single use | `auth/mfa.go` |

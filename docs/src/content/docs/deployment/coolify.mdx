@@ -41,8 +41,7 @@ REDIS_URL=redis:6379
 
 ```bash
 # Security
-JWT_SECRET=$(openssl rand -base64 64)
-SERVER_ENCRYPTION_KEY=$(openssl rand -base64 32)
+AUTH_SECRET=$(openssl rand -hex 32)
 
 # HTTP + CORS
 PORT=8080
@@ -76,7 +75,7 @@ Run these checks from your workstation:
 curl -I https://leaflock.example.com/
 
 # Backend health endpoint should respond with JSON
-curl https://leaflock.example.com/api/v1/health
+curl https://leaflock.example.com/api/v1/health/ready
 ```
 
 If you use a custom domain, confirm that Coolify issued a certificate and that `CORS_ORIGINS` matches the URL you expect your users to visit.
@@ -84,7 +83,7 @@ If you use a custom domain, confirm that Coolify issued a certificate and that `
 ## Ongoing Maintenance
 
 - Pull upstream changes, then trigger redeploys from Coolify.
-- Rotate the secrets above on a schedule—Coolify keeps previous values so you can roll them back if needed.
+- Don't rotate `AUTH_SECRET`: changing it logs everyone out and makes MFA secrets, share links and templates unreadable. `POSTGRES_PASSWORD` and `REDIS_PASSWORD` can change if you update the services that use them.
 - Watch container logs inside the Coolify UI when debugging issues.
 - For platform-specific problems, check the dedicated [Troubleshooting section](/troubleshooting/).
 
