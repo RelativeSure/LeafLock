@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import {
+  apiPost,
   hasKey,
   lock,
   noteCount,
@@ -83,4 +84,22 @@ test('creating a note while locked asks to unlock; cancel sends nothing', async 
   await page.getByRole('button', { name: 'New Note' }).first().click()
   await unlock(page)
   expect(await hasKey(page)).toBe(true)
+})
+
+// #887: a note whose "ciphertext" is only base64 of plain text (what a hostile
+// server or a database edit could plant) must show as undecryptable, never as text
+test('injected plaintext is shown as undecryptable, not as the note', async ({ page }) => {
+  const injected = unique('Injected title the server made up')
+  await openUnlocked(page)
+  const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64')
+  await apiPost(page, '/notes', {
+    title_encrypted: b64(injected),
+    content_encrypted: b64('<p>injected body that must never render</p>'),
+  })
+
+  await page.reload()
+  await openUnlocked(page)
+  await expect(page.getByText("Can't decrypt").first()).toBeVisible()
+  await expect(page.getByText(injected)).toHaveCount(0)
+  await expect(page.getByText('injected body that must never render')).toHaveCount(0)
 })

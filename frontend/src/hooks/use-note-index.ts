@@ -26,8 +26,8 @@ export function useNoteIndexSync() {
     const indexed: IndexedNote[] = []
     for (const note of active) {
       const d = decryptedNotes[note.id]
-      // Undecryptable notes come back as ciphertext: leave them out
-      if (!d || (note.title && d.title === note.title)) continue
+      // Leave out notes that couldn't be decrypted
+      if (!d || d.failed) continue
       indexed.push({ id: note.id, title: d.title, content: d.content })
     }
     setNotes(indexed)

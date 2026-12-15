@@ -121,7 +121,7 @@ describe('useDecryptedNotes', () => {
     })
   })
 
-  it('should handle decryption errors gracefully', async () => {
+  it('flags a note it cannot decrypt instead of showing ciphertext', async () => {
     const mockDecryptText = vi
       .fn()
       .mockRejectedValueOnce(new Error('Decryption failed'))
@@ -140,8 +140,12 @@ describe('useDecryptedNotes', () => {
 
     await waitFor(() => {
       expect(Object.keys(result.current.decryptedNotes).length).toBe(1)
-      expect(result.current.decryptedNotes['note-1'].title).toBe('encrypted-title')
-      expect(result.current.decryptedNotes['note-1'].content).toBe('encrypted-content')
+      // #887: a note that can't be decrypted is flagged, never shown as ciphertext
+      expect(result.current.decryptedNotes['note-1']).toMatchObject({
+        title: '',
+        content: '',
+        failed: true,
+      })
     })
   })
 })

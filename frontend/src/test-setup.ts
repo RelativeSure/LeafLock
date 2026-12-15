@@ -7,37 +7,40 @@ beforeAll(() => server.listen({ onUnhandledRequest: 'bypass' }))
 afterEach(() => server.resetHandlers())
 afterAll(() => server.close())
 
-const prototype = Element.prototype as Element & {
-  setPointerCapture?: (pointerId: number) => void
-  releasePointerCapture?: (pointerId: number) => void
-  hasPointerCapture?: (pointerId: number) => boolean
-  scrollIntoView?: (arg?: boolean | ScrollIntoViewOptions) => void
-}
-
 const noop = () => undefined
 
-if (!prototype.setPointerCapture) {
-  prototype.setPointerCapture = () => {
-    /* no-op polyfill for jsdom */
-    return undefined
+// DOM polyfills; files that opt into `@vitest-environment node` have no DOM
+if (typeof Element !== 'undefined') {
+  const prototype = Element.prototype as Element & {
+    setPointerCapture?: (pointerId: number) => void
+    releasePointerCapture?: (pointerId: number) => void
+    hasPointerCapture?: (pointerId: number) => boolean
+    scrollIntoView?: (arg?: boolean | ScrollIntoViewOptions) => void
   }
-}
 
-if (!prototype.releasePointerCapture) {
-  prototype.releasePointerCapture = () => {
-    /* no-op polyfill for jsdom */
-    return undefined
+  if (!prototype.setPointerCapture) {
+    prototype.setPointerCapture = () => {
+      /* no-op polyfill for jsdom */
+      return undefined
+    }
   }
-}
 
-if (!prototype.hasPointerCapture) {
-  prototype.hasPointerCapture = () => false
-}
+  if (!prototype.releasePointerCapture) {
+    prototype.releasePointerCapture = () => {
+      /* no-op polyfill for jsdom */
+      return undefined
+    }
+  }
 
-if (!prototype.scrollIntoView) {
-  prototype.scrollIntoView = () => {
-    /* jsdom does not implement scrollIntoView */
-    return undefined
+  if (!prototype.hasPointerCapture) {
+    prototype.hasPointerCapture = () => false
+  }
+
+  if (!prototype.scrollIntoView) {
+    prototype.scrollIntoView = () => {
+      /* jsdom does not implement scrollIntoView */
+      return undefined
+    }
   }
 }
 
@@ -90,16 +93,18 @@ global.IntersectionObserver = class IntersectionObserver {
 }
 
 // Polyfill for window.matchMedia (used by sonner/toaster component)
-Object.defineProperty(window, 'matchMedia', {
-  writable: true,
-  value: (query: string) => ({
-    matches: false,
-    media: query,
-    onchange: null,
-    addListener: noop,
-    removeListener: noop,
-    addEventListener: noop,
-    removeEventListener: noop,
-    dispatchEvent: () => false,
-  }),
-})
+if (typeof window !== 'undefined') {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: noop,
+      removeListener: noop,
+      addEventListener: noop,
+      removeEventListener: noop,
+      dispatchEvent: () => false,
+    }),
+  })
+}

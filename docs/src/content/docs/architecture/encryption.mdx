@@ -24,7 +24,7 @@ Code: `frontend/src/lib/encryption-utils.ts`.
 
 1. `POST /auth/login` returns `encryption_salt`. The browser derives the note key from the password and that salt with `crypto_pwhash` (a salt of another length is first hashed down to 16 bytes with `crypto_generichash`).
 2. Encrypting: a random 24-byte nonce, then `crypto_aead_xchacha20poly1305_ietf_encrypt`. The stored value is base64 of nonce + ciphertext.
-3. Decrypting reverses this.
+3. Decrypting reverses this. A wrong key, altered data or anything that isn't ciphertext throws `DecryptionError`; the text is never shown as it is. The sidebar labels such a note "Can't decrypt".
 
 <Code code={`const nonce = s.randombytes_buf(s.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES)
 const ciphertext = s.crypto_aead_xchacha20poly1305_ietf_encrypt(message, null, null, nonce, key)

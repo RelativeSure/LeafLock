@@ -7,6 +7,8 @@ interface DecryptedNoteCacheEntry {
   title: string
   content: string
   timestamp: number
+  /** Decryption failed (wrong key or corrupt data); title and content are empty */
+  failed?: boolean
 }
 
 export type DecryptedNoteCache = Record<string, DecryptedNoteCacheEntry>
@@ -83,12 +85,9 @@ export function useDecryptedNotes(notes: Note[]) {
             content,
             timestamp: updatedTimestamp,
           }
-        } catch (error) {
-          nextCache[note.id] = {
-            title: note.title || '',
-            content: note.content || '',
-            timestamp: updatedTimestamp,
-          }
+        } catch {
+          // Never show ciphertext as text (#887)
+          nextCache[note.id] = { title: '', content: '', timestamp: updatedTimestamp, failed: true }
         }
       }
 

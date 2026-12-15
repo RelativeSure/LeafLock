@@ -272,7 +272,9 @@ export function SidebarNoteList() {
               const decrypted = decryptedNotes[note.id]
               const title = isUnlocked
                 ? decrypted
-                  ? decrypted.title || 'Untitled'
+                  ? decrypted.failed
+                    ? "Can't decrypt"
+                    : decrypted.title || 'Untitled'
                   : isDecrypting
                     ? null
                     : 'Untitled'
