@@ -174,15 +174,16 @@ func parseLogLevel(value string) (LogLevel, bool) {
 	}
 }
 
-// levelFromMessage attempts to infer severity from the log payload when using the standard logger.
+// levelFromMessage picks the level of a standard-library log line from the
+// words FATAL, ERROR, FAILED, WARN or DEBUG in it; anything else is info.
 func levelFromMessage(msg string) LogLevel {
 	upper := strings.ToUpper(msg)
 	switch {
-	case strings.Contains(upper, "FATAL"), strings.Contains(msg, "💥"):
+	case strings.Contains(upper, "FATAL"):
 		return LevelFatal
-	case strings.Contains(upper, "ERROR"), strings.Contains(upper, "FAILED"), strings.Contains(msg, "❌"):
+	case strings.Contains(upper, "ERROR"), strings.Contains(upper, "FAILED"):
 		return LevelError
-	case strings.Contains(upper, "WARN"), strings.Contains(upper, "WARNING"), strings.Contains(msg, "⚠️"):
+	case strings.Contains(upper, "WARN"):
 		return LevelWarn
 	case strings.Contains(upper, "DEBUG"):
 		return LevelDebug

@@ -398,7 +398,7 @@ func validateDatabaseConnectivity(db Database) error {
 		return fmt.Errorf("database connectivity check failed: %w", err)
 	}
 
-	log.Println("✅ Database connectivity verified")
+	log.Println("Database connectivity verified")
 	return nil
 }
 

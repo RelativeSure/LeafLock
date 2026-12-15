@@ -49,11 +49,11 @@ type Database = appdb.Database
 func main() {
 	// Track startup timing
 	startupStart := time.Now()
-	log.Printf("🚀 Starting LeafLock backend (PID: %d)...", os.Getpid())
+	log.Printf("Starting LeafLock backend (PID: %d)...", os.Getpid())
 
 	// Initialize logging
 	utils.InitLogging()
-	log.Printf("⏱️  Logging initialized in %v", time.Since(startupStart))
+	log.Printf("Logging initialized in %v", time.Since(startupStart))
 
 	// Load configuration
 	configStart := time.Now()
@@ -62,7 +62,7 @@ func main() {
 	if err := utils.ConfigureClientIP(config.TrustedProxies, config.TrustProxyHeaders, config.ClientIPHeader); err != nil {
 		log.Fatalf("Invalid TRUSTED_PROXIES: %v", err)
 	}
-	log.Printf("⏱️  Configuration loaded in %v", time.Since(configStart))
+	log.Printf("Configuration loaded in %v", time.Since(configStart))
 
 	// Track application start time for uptime calculation
 	startTime := time.Now()
@@ -87,7 +87,7 @@ func main() {
 	var db *pgxpool.Pool
 	var err error
 	if skipMigrationCheck {
-		log.Println("⚡ Skipping migration check for faster startup")
+		log.Println("Skipping migration check for faster startup")
 		db, err = appdb.SetupDatabaseFast(config.DatabaseURL)
 	} else {
 		db, err = appdb.SetupDatabase(config.DatabaseURL)
@@ -96,7 +96,7 @@ func main() {
 		log.Fatal("Database setup failed:", err)
 	}
 	defer db.Close()
-	log.Printf("⏱️  Database setup completed in %v", time.Since(dbStart))
+	log.Printf("Database setup completed in %v", time.Since(dbStart))
 
 	// Setup Redis with connection pool pre-warming
 	redisStart := time.Now()
@@ -113,7 +113,7 @@ func main() {
 	defer func() {
 		_ = rdb.Close() // Best effort cleanup
 	}()
-	log.Printf("⏱️  Redis client initialized in %v", time.Since(redisStart))
+	log.Printf("Redis client initialized in %v", time.Since(redisStart))
 
 	// Handler crypto for templates and other server-managed encrypted data.
 	// Must match the key derived in setupRoutes.
@@ -126,12 +126,12 @@ func main() {
 	// Create Fiber app first to enable health endpoints
 	appStart := time.Now()
 	app := appserver.CreateFiberApp(startTime, readyState)
-	log.Printf("⏱️  Fiber app created in %v", time.Since(appStart))
+	log.Printf("Fiber app created in %v", time.Since(appStart))
 
 	// Setup routes
 	routeStart := time.Now()
 	setupRoutes(app, db, rdb, config, startTime, readyState)
-	log.Printf("⏱️  Routes setup completed in %v", time.Since(routeStart))
+	log.Printf("Routes setup completed in %v", time.Since(routeStart))
 
 	// Start server in background to handle health checks immediately
 	port := config.Port
@@ -143,7 +143,7 @@ func main() {
 
 	// Wait a moment for server to start accepting connections
 	time.Sleep(100 * time.Millisecond)
-	log.Printf("✅ Server is live and accepting health checks")
+	log.Printf("Server is live and accepting health checks")
 
 	// Begin async initialization of non-critical components
 	initStart := time.Now()
@@ -153,7 +153,7 @@ func main() {
 	if err := services.SeedDefaultTemplates(db, handlerCrypto); err != nil {
 		log.Printf("Warning: Failed to seed default templates: %v", err)
 	}
-	log.Printf("⏱️  Template seeding completed in %v", time.Since(templateStart))
+	log.Printf("Template seeding completed in %v", time.Since(templateStart))
 	readyState.MarkTemplatesReady()
 
 	readyState.MarkAllowlistReady()
@@ -164,9 +164,9 @@ func main() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := rdb.Ping(ctx).Err(); err != nil {
-			log.Printf("⚠️  Redis prewarm ping failed: %v", err)
+			log.Printf("[WARN] Redis prewarm ping failed: %v", err)
 		} else {
-			log.Printf("✅ Redis connection pool pre-warmed in %v", time.Since(prewarmStart))
+			log.Printf("Redis connection pool pre-warmed in %v", time.Since(prewarmStart))
 		}
 		readyState.MarkRedisReady()
 	}()
@@ -185,8 +185,8 @@ func main() {
 
 	services.StartCleanupService(db)
 
-	log.Printf("⏱️  Async initialization tasks started in %v", time.Since(initStart))
-	log.Printf("🎯 Basic startup completed in %v - server is live!", time.Since(startupStart))
+	log.Printf("Async initialization tasks started in %v", time.Since(initStart))
+	log.Printf("Basic startup completed in %v - server is live!", time.Since(startupStart))
 
 	// Wait for server to exit (blocks here)
 	select {}

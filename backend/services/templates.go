@@ -385,12 +385,12 @@ func SeedDefaultTemplates(db database.Database, cryptoService interface {
 		// 1. Prevent duplicates during re-seeding
 		// 2. Ensure all templates are encrypted consistently
 		// 3. Update template content if defaults have changed
-		log.Println("⚠️  Deleting old system templates (migration to encrypted storage)...")
+		log.Println("[WARN] Deleting old system templates (migration to encrypted storage)...")
 		_, err = db.Exec(ctx, `DELETE FROM templates WHERE tags @> ARRAY['system']`)
 		if err != nil {
 			return fmt.Errorf("failed to delete old system templates: %w", err)
 		}
-		log.Println("✅ Old system templates deleted")
+		log.Println("Old system templates deleted")
 	}
 
 	log.Println("Seeding default templates with encryption...")
@@ -438,7 +438,7 @@ func SeedDefaultTemplates(db database.Database, cryptoService interface {
 			return fmt.Errorf("failed to insert template '%s': %w", template.Name, err)
 		}
 
-		log.Printf("✅ Created default template: %s", template.Name)
+		log.Printf("Created default template: %s", template.Name)
 	}
 
 	log.Printf("Successfully seeded %d default templates", len(defaultTemplates))

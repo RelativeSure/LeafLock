@@ -57,8 +57,9 @@ func TestLevelFromMessage(t *testing.T) {
 		{"error connecting to db", LevelError},
 		{"fatal: unrecoverable", LevelFatal},
 		{"debug details", LevelDebug},
-		{"❌ failure", LevelError},
-		{"⚠️ caution", LevelWarn},
+		{"[ERROR] failure", LevelError},
+		{"❌ no words", LevelInfo},
+		{"[WARN] caution", LevelWarn},
 	}
 
 	for _, tc := range tests {
