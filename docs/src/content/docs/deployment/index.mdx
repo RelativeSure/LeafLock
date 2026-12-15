@@ -25,7 +25,7 @@ LeafLock runs anywhere Docker does. Pick the option that matches how you ship so
 
 All platforms share the same requirements:
 
-- Generate `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET`, and `SERVER_ENCRYPTION_KEY` with `openssl rand`
+- Generate `POSTGRES_PASSWORD` and `AUTH_SECRET` (at least 32 characters) with `openssl rand -hex 32`; set `REDIS_PASSWORD` too if your Redis requires one
 - Point `CORS_ORIGINS` and `VITE_API_URL` at the URL your users will hit
 - Keep `ENABLE_REGISTRATION=false` unless you want public sign-ups on day one
 - Expose `8080` for the backend and `80` (or your chosen ingress) for the frontend
@@ -35,8 +35,8 @@ Keep the [Environment variables](/getting-started/environment-variables/) doc ha
 ## After Deploying
 
 - Walk through the short [Readiness checklist](./readiness-checklist/)
-- Hit `/api/v1/health` and verify the UI can create an encrypted note
-- Rotate secrets and reboot once to prove everything survives restarts
+- `GET /api/v1/health/ready` returns `{"status":"ready"}`, and the UI can create an encrypted note
+- Restart once to prove everything survives it. Don't change `AUTH_SECRET` after launch: that logs everyone out and makes MFA secrets, share links and templates unreadable
 
 ## Need Help?
 

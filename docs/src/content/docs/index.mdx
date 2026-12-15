@@ -18,11 +18,11 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 
 ## System Overview
 
-**Stack**: Go 1.23 backend (Fiber), React 19 frontend (TypeScript, Vite, TanStack Query), PostgreSQL 19, Redis 8
+**Stack**: Go 1.25 backend (Fiber), React 19 frontend (TypeScript, Vite, TanStack Router and Query, TipTap), PostgreSQL 19, Redis 8
 
-**Encryption**: XChaCha20-Poly1305 (client-side E2EE), Argon2id (64MB, 3 iterations, 4 parallelism)
+**Encryption**: notes are encrypted in the browser with XChaCha20-Poly1305. The key is derived from the user's password with libsodium's `crypto_pwhash` (Argon2id) and lives only in the tab's `sessionStorage`.
 
-**Zero-Knowledge**: Server stores encrypted blobs only, no plaintext access to user data
+**What the server sees**: note titles and content only as ciphertext. It does see email addresses, tag and folder names, and metadata such as timestamps.
 
 ## Technical Reference
 
@@ -53,10 +53,8 @@ git clone https://github.com/RelativeSure/LeafLock
 cd LeafLock
 
 # Start with Docker Compose
-docker compose up -d
-
-# Or with Podman
-make up
+cp .env.example .env   # set AUTH_SECRET
+make up                # docker compose up --build
 
 # Access application
 open http://localhost:3000
@@ -66,38 +64,38 @@ open http://localhost:3000
 
 ## Features
 
-- Client-side encryption (XChaCha20-Poly1305, 256-bit keys)
-- Password hashing (Argon2id, 64MB memory)
+- Note encryption in the browser (XChaCha20-Poly1305, 256-bit keys)
+- Server-side password hashing (Argon2id: 64 MB, 3 iterations, 4 threads)
 - Session-token authentication with TOTP MFA and backup codes
-- Real-time WebSocket collaboration
-- Version history and soft-delete trash
-- Folder/tag organization
-- Template system
-- Searchable encryption (HMAC-based keyword index)
-- GDPR-compliant data handling
+- Version history and a trash with undo
+- Folders, tags and bulk actions
+- `[[note links]]`, backlinks and a link graph, computed in the browser
+- Templates
+- Export of selected notes, decrypted in the browser, as Markdown, HTML, plain text or PDF
 
 ## Deployment
 
-- **Docker/Podman**: `docker-compose.yml` with PostgreSQL, Redis, backend, frontend
-- **Kubernetes**: Helm charts in `helm/leaflock/`
-- **Railway**: IPv6 private network support
-- **Coolify**: Single-server deployment
+- **Docker Compose**: `docker-compose.yml` with PostgreSQL, Redis, backend and frontend
+- **Kubernetes**: the Helm chart in `helm/leaflock/`
+- **Railway**: works over its IPv6 private network
 
 [View deployment guides →](/deployment/)
 
 ## Architecture
 
 **Backend** (`backend/`):
-- `main.go` - HTTP server, routes
+- `main.go`, `routes.go` - server start-up and every route
+- `auth/` - passwords, sessions in Redis, MFA
 - `handlers/` - API endpoints
-- `crypto/` - Argon2id password hashing
-- `database/` - PostgreSQL schema, migrations
-- `middleware/` - JWT validation, CORS, rate limiting
+- `crypto/` - Argon2id hashing and server-side encryption (keyed from `AUTH_SECRET`)
+- `database/` - schema and migrations
+- `middleware/` - rate limits, share links
 
 **Frontend** (`frontend/src/`):
-- `App.tsx` - CryptoService (libsodium encryption)
-- `components/` - React UI components
-- `services/` - API clients
+- `lib/encryption-utils.ts` - key derivation and note encryption (libsodium)
+- `components/` - UI, on shadcn/ui
+- `stores/` - Zustand state
+- `services/api/` - the single API client
 
 **Database**:
 - Encrypted columns: `BYTEA` (ChaCha20-Poly1305 or XChaCha20-Poly1305)
@@ -112,13 +110,4 @@ open http://localhost:3000
 - HTTPS required
 - Strong passwords (12+ chars, complexity enforced)
 - MFA recommended
-- Regular key rotation (planned feature)
-- CSP headers configured
-
-## Links
-
-- [Encryption Technical Details](/architecture/encryption/)
-- [API Reference](/api/rest-api/)
-- [Database Schema](/architecture/database-schema/)
-- [Environment Variables](/getting-started/environment-variables/)
-- [GitHub Repository](https://github.com/RelativeSure/LeafLock)
+- The frontend sets a Content-Security-Policy header (`frontend/Caddyfile`)

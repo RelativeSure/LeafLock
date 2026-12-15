@@ -64,7 +64,7 @@ LeafLock is a privacy-first notes application with end-to-end encryption, real-t
 
    - Frontend UI: <http://localhost:3000>
    - Backend API: <http://localhost:8080>
-   - API health check: <http://localhost:8080/api/v1/health>
+   - API health check: <http://localhost:8080/api/v1/health/ready>
    - Built assets are rebuilt automatically each time you rerun with `--build`
 
 4. Stop everything when finished:
@@ -144,7 +144,7 @@ Return to the repository root before using make targets again: `cd ..`.
 ## Troubleshooting
 
 - Inspect logs for all services: `make logs`
-- Check backend health: `curl http://localhost:8080/api/v1/health`
+- Check backend health: `curl http://localhost:8080/api/v1/health/ready`
 - Recreate containers if needed: run `make down` followed by `docker compose build --no-cache` or `podman compose build --no-cache`
 
 ## Contributing

@@ -9,66 +9,48 @@ import { Code, Tabs, TabItem } from '@astrojs/starlight/components';
 
 ## Quick Start
 
-<Tabs>
-  <TabItem label="Podman (Default)">
 <Code code={`git clone https://github.com/RelativeSure/LeafLock.git
 cd LeafLock
-cp .env.example .env
-make up
+cp .env.example .env      # set AUTH_SECRET (openssl rand -hex 32)
+make up                   # docker compose up --build
 make logs`} language="bash" />
-</TabItem>
-  <TabItem label="Docker Compose">
-<Code code={`git clone https://github.com/RelativeSure/LeafLock.git
-cd LeafLock
-cp .env.example .env
-docker compose up -d
-docker compose logs -f`} language="bash" />
-</TabItem>
-</Tabs>
 
 **Services**:
 - Frontend: `http://localhost:3000`
 - Backend: `http://localhost:8080`
-- Health: `http://localhost:8080/api/v1/health`
+- Health: `http://localhost:8080/api/v1/health/live` (process up) and `/api/v1/health/ready` (templates and Redis ready)
 
-Shutdown: `make down` or `docker compose down`
+Shutdown: `make down`. `docker compose down -v` also deletes the database.
 
 ## Environment Configuration
 
-Required variables in `.env`:
+`.env.example` lists what Compose reads:
 
-<Code code={`POSTGRES_PASSWORD=<secure-password>
-REDIS_PASSWORD=<secure-password>
-JWT_SECRET=<64-char-base64>          # openssl rand -base64 64
-SERVER_ENCRYPTION_KEY=<32-char>      # openssl rand -base64 32
-CORS_ORIGINS=http://localhost:3000`} language="bash" />
+<Code code={`APP_ENV=development
+POSTGRES_PASSWORD=<password>
+AUTH_SECRET=<at least 32 characters>   # openssl rand -hex 32; required when APP_ENV=production
+CORS_ORIGINS=http://localhost:3000
+ENABLE_REGISTRATION=true`} language="bash" />
 
-See [Environment Variables](/getting-started/environment-variables) for complete reference.
+Compose fills in `DATABASE_URL` and `REDIS_URL` for its own Postgres and Redis (no Redis password). See [Environment Variables](/getting-started/environment-variables) for the rest.
 
 ## Backend Development
 
 **Location**: `backend/`
 
 <Code code={`cd backend
-go run main.go              # Dev server
-go test -v ./...            # All tests
-golangci-lint run ./...     # Lint (required after complex changes)
+go run .                   # dev server on :8080 (needs Postgres and Redis)
+go build ./... && go vet ./...
+gofmt -l .                 # must print nothing
+golangci-lint run ./...
+make build                 # binary: backend/leaflock`} language="bash" />
 
-# Build pipeline
-make -C backend fmt         # Format
-make -C backend vet         # Vet
-make -C backend build       # Compile binary → backend/bin/leaflock
-make -C backend test        # Tests with coverage`} language="bash" />
-
-**Hot reload**: Use `air` (configured in `backend/.air.toml`):
-<Code code={`make dev`} language="bash" />
+There is no hot reload; rerun `go run .` after changes, or rebuild the container with `make up`.
 
 **Implementation**:
-- Go 1.23+ with Fiber v2
-- PostgreSQL (pgx driver)
-- Redis for sessions/rate limiting
-- JWT auth: `backend/middleware/jwt.go`
-- Handlers: `backend/handlers/`
+- Go 1.25 with Fiber v2, pgx for PostgreSQL, go-redis for Redis
+- Sessions: opaque tokens in Redis (`backend/auth/`), checked by `RequireSession`
+- Routes: `backend/routes.go`; handlers: `backend/handlers/`
 
 ## Frontend Development
 
@@ -181,20 +163,20 @@ docker compose logs -f backend
 docker compose logs -f frontend`} language="bash" />
 
 **Access database**:
-<Code code={`docker compose exec postgres psql -U postgres notes`} language="sql" />
+<Code code={`docker compose exec postgres psql -U postgres leaflock`} language="bash" />
 
 **Access Redis**:
-<Code code={`docker compose exec redis redis-cli -a "$REDIS_PASSWORD"`} language="bash" />
+<Code code={`docker compose exec redis redis-cli`} language="bash" />
 
 ## Troubleshooting
 
 **Frontend can't reach backend**:
-- Check `VITE_API_URL` in `.env`
-- For IPv6: Use `http://[::1]:8080` format
-- Verify backend is running: `curl http://localhost:8080/api/v1/health`
+- Verify the backend is up: `curl http://localhost:8080/api/v1/health/ready`
+- The frontend container proxies `/api/*` to `BACKEND_INTERNAL_URL` (default `http://backend:8080`); check it if you changed service names
+- For IPv6: use the `http://[::1]:8080` format
 
 **Migration didn't run**:
-- Check if `MigrationSchemaVersion` was bumped in `backend/database/database.go:21`
+- Check that `MigrationSchemaVersion` in `backend/database/database.go` was bumped
 - Existing deployments skip if version matches
 
 **Docker containers can't communicate**:
@@ -213,4 +195,4 @@ See [Troubleshooting](/troubleshooting/) for platform-specific issues.
 
 - **Architecture**: [Frontend](/architecture/frontend), [Backend](/architecture/backend), [Encryption](/architecture/encryption)
 - **Deployment**: [Docker](/deployment/docker), [Kubernetes](/deployment/kubernetes), [Railway](/deployment/railway)
-- **CLAUDE.md**: Repository root contains complete development guidelines
+- **AGENTS.md**: repository rules, commands and conventions

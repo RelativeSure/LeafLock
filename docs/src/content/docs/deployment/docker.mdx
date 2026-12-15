@@ -1,151 +1,72 @@
 ---
 title: Docker Compose Deployment
-description: Run LeafLock locally or on a single host with Docker or Podman
+description: Run LeafLock on one host with Docker Compose
 sidebar:
   order: 2
 ---
 
-import { Aside, Card, CardGrid, Code, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Aside, Code } from '@astrojs/starlight/components';
 
-## Quick Start
+## Quick start
 
-<Tabs>
-  <TabItem label="Docker Compose">
 <Code
-  code={`git clone https://github.com/leaflockhq/leaflock.git
-cd leaflock
+  code={`git clone https://github.com/RelativeSure/LeafLock.git
+cd LeafLock
 cp .env.example .env
-# Fill JWT_SECRET, SERVER_ENCRYPTION_KEY, POSTGRES_PASSWORD, REDIS_PASSWORD
+# set POSTGRES_PASSWORD and AUTH_SECRET (openssl rand -hex 32)
 
-docker compose up -d
-docker compose logs -f backend`}
+make up        # docker compose up --build
+make logs`}
   language="bash"
 />
-</TabItem>
-  <TabItem label="Podman (Makefile Wrapper)">
-<Code
-  code={`git clone https://github.com/leaflockhq/leaflock.git
-cd leaflock
-cp .env.example .env
 
-make up     # podman-compose up -d
-make logs   # follow backend + frontend logs`}
-  language="bash"
-/>
-</TabItem>
-</Tabs>
+Every variable in [Environment Variables](/getting-started/environment-variables) can go in `.env`. Don't run production on the defaults.
 
-<Aside type="note">
-Every `.env` variable documented in [Environment Variables](/getting-started/environment-variables) is respected by the Compose stack. Do not use defaults in production.
-</Aside>
+## Services
 
-## Service Layout
+| Service | Image | Notes |
+| --- | --- | --- |
+| `frontend` | `caddy:2.10-alpine` with the built app | Serves `frontend/dist`, proxies `/api/*` to `BACKEND_INTERNAL_URL` (`frontend/Caddyfile`), answers `/health`. Port 3000. |
+| `backend` | built from `backend/Dockerfile` | Go API on port 8080. Optional Prometheus middleware with `ENABLE_METRICS=true`. |
+| `postgres` | `postgres:19-alpine` | Database `leaflock`, data in the `postgres_data` volume, `pg_isready` health check. |
+| `redis` | `redis:8-alpine` | Sessions and rate limits, data in `redis_data`. No password by default. |
 
-<CardGrid columns={2}>
-  <Card title="frontend" icon="layout">
-    Caddy 2.8 serves <code>frontend/dist</code>, performs API proxying, and exposes health at <code>/health</code>.
-  </Card>
-  <Card title="backend" icon="terminal">
-    Go Fiber API with health endpoints at <code>/api/v1/health/*</code> and optional Prometheus metrics when <code>ENABLE_METRICS=true</code>.
-  </Card>
-  <Card title="postgres" icon="database">
-    PostgreSQL 19 with <code>pg_isready</code> health checks; data stored in the <code>postgres_data</code> volume.
-  </Card>
-  <Card title="redis" icon="cloud">
-    Redis 7 configured with password auth and persistence inside the <code>redis_data</code> volume.
-  </Card>
-</CardGrid>
+Caddy re-resolves the backend's address on every request, which avoids stale IPv6 lookups on platforms such as Railway. `frontend/docker-entrypoint.sh` fills in the upstream address from the environment at start-up.
 
-## Compose File Highlights
-
-<Code
-  code={`services:
-  backend:
-    build: ./backend
-    environment:
-      DATABASE_URL: postgres://postgres:${'{POSTGRES_PASSWORD}'}@postgres:5432/notes?sslmode=disable
-      REDIS_URL: redis:6379
-      REDIS_PASSWORD: ${'{REDIS_PASSWORD}'}
-      JWT_SECRET: ${'{JWT_SECRET}'}
-      SERVER_ENCRYPTION_KEY: ${'{SERVER_ENCRYPTION_KEY}'}
-      CORS_ORIGINS: ${'{CORS_ORIGINS}'}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-
-  frontend:
-    build: ./frontend
-    environment:
-      BACKEND_INTERNAL_URL: http://backend:8080`}
-  language="yaml"
-/>
-
-**Why Caddy?**
-
-- DNS lookups run on every request, preventing IPv6 caching issues (important on Railway and Fly.io).
-- Enforces security headers and compresses static assets out of the box.
-- `/usr/local/bin/docker-entrypoint.sh` (shipped with the repo) rewrites upstream addresses based on runtime environment variables.
-
-## Health Probes
+## Health checks
 
 <Code
   code={`curl http://localhost:3000/health                  # frontend container
-curl http://localhost:8080/api/v1/health/live           # backend liveness
-curl http://localhost:8080/api/v1/health/ready          # backend readiness (checks DB + Redis)
-docker compose exec postgres pg_isready -U postgres     # database health
-docker compose exec redis redis-cli --auth "$REDIS_PASSWORD" ping`}
+curl http://localhost:8080/api/v1/health/live      # backend process is up
+curl http://localhost:8080/api/v1/health/ready     # templates seeded and Redis reachable
+docker compose exec postgres pg_isready -U postgres
+docker compose exec redis redis-cli ping`}
   language="bash"
 />
 
-Ready checks map directly to Kubernetes and cloud load balancer probes—keep them healthy before putting LeafLock behind a reverse proxy.
+Use `/api/v1/health/live` for liveness and `/api/v1/health/ready` for readiness probes.
 
 ## Operations
 
-- **Logs**: `docker compose logs -f backend frontend`
-- **Redeploy after config change**: `docker compose up -d --build`
-- **Exec shell**: `docker compose exec backend sh`
-- **Shutdown**: `docker compose down` (append `-v` to drop volumes)
+- **Logs**: `make logs`, or `docker compose logs -f backend`
+- **Redeploy after a change**: `make up` (rebuilds)
+- **Shell in the backend**: `docker compose exec backend sh`
+- **Stop**: `make down`; `docker compose down -v` also deletes the volumes
 
-<Aside type="tip">
-`make ps` and `make health` mirror these commands when using Podman.
-</Aside>
+## Before going live
 
-## Production Override
+- [ ] Set a strong `POSTGRES_PASSWORD`. If your Redis is reachable from outside the Compose network, give it a password and set `REDIS_PASSWORD`.
+- [ ] Set `AUTH_SECRET` (at least 32 characters; `openssl rand -hex 32`) and `APP_ENV=production`. The backend refuses to start in production without it. Never change it later: that logs everyone out and makes MFA secrets, share links and templates unreadable.
+- [ ] Set `CORS_ORIGINS` to your public origin, for example `https://notes.example.com`.
+- [ ] Terminate TLS in front of the frontend container.
+- [ ] Back up the `postgres_data` volume, for example with `scripts/backup.sh` or `pg_dump`.
 
-LeafLock bundles `docker-compose.prod.yml` for hardened deployments. Merge it with the base file:
+## Troubleshooting
 
-<Code
-  code={`docker compose \\
-  -f docker-compose.yml \\
-  -f docker-compose.prod.yml \\
-  up -d`}
-  language="bash"
-/>
-
-Key changes in the override:
-
-- Removes host port exposure for PostgreSQL and Redis (internal network only).
-- Forces `APP_ENV=production` and enables metrics on the backend.
-- Binds frontend to ports 80/443 and attaches an external network for your ingress layer.
-- Persists data under `/var/lib/leaflock/*` with root-owned directories.
-
-## Security Checklist
-
-- [ ] Set strong `POSTGRES_PASSWORD` and `REDIS_PASSWORD` before first deploy.
-- [ ] Set `AUTH_SECRET` (`openssl rand -hex 32`). It cannot be rotated without logging everyone out and losing share links, attachments and MFA secrets.
-- [ ] Configure trusted CORS origins (`CORS_ORIGINS=https://app.leaflock.example`).
-- [ ] Enforce TLS termination in front of the frontend container.
-- [ ] Schedule database and volume backups (see `/operations/backups` once created).
-
-## Troubleshooting Notes
-
-- **502 Bad Gateway from frontend**: ensure `BACKEND_INTERNAL_URL=http://backend:8080` and the backend container is healthy.
-- **Backend exits on startup**: weak secrets cause `config.LoadConfig()` to `log.Fatalf`; check container logs.
-- **Redis AUTH failures**: confirm the password in `.env` matches the Compose command arguments.
-- **Slow cold starts**: the backend waits for database migrations and template seeding; monitor `docker compose logs backend` until readiness flips to `ready`.
+- **502 from the frontend**: check that `BACKEND_INTERNAL_URL` is `http://backend:8080` and that the backend container is healthy.
+- **Backend exits at start-up**: in production a missing or short `AUTH_SECRET` is fatal; the log line starts with `[FATAL]`.
+- **Slow first start**: the backend runs migrations and seeds templates before `/api/v1/health/ready` turns `ready`; watch `docker compose logs backend`.
 
 <Aside type="caution">
-Never expose the backend container directly to the internet—use the frontend proxy or a reverse proxy that injects CSRF cookies.
+Expose only the frontend container. The backend expects requests through the frontend's `/api` proxy.
 </Aside>
