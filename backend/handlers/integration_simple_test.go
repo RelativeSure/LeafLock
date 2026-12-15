@@ -44,26 +44,6 @@ func setupTestDB(t *testing.T) (*pgxpool.Pool, func()) {
 	return pool, cleanup
 }
 
-// TestAnnouncementsHandler_GetAnnouncements tests fetching announcements
-func TestAnnouncementsHandler_GetAnnouncements(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	handler := NewAnnouncementsHandler(pool)
-	app := fiber.New()
-
-	app.Get("/announcements", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.GetAnnouncements(c)
-	})
-
-	req := httptest.NewRequest("GET", "/announcements", nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	assert.Equal(t, 200, resp.StatusCode)
-}
-
 // TestFoldersHandler_InvalidJSON tests folders with invalid JSON
 func TestFoldersHandler_InvalidJSON(t *testing.T) {
 	pool, cleanup := setupTestDB(t)
@@ -483,27 +463,6 @@ func TestNotesHandler_RestoreVersionInvalidIDs(t *testing.T) {
 	})
 
 	req := httptest.NewRequest("POST", "/notes/invalid-uuid/versions/"+uuid.New().String()+"/restore", nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
-}
-
-// TestNotesHandler_CompareVersionsInvalidID tests compare with invalid ID
-func TestNotesHandler_CompareVersionsInvalidID(t *testing.T) {
-	pool, cleanup := setupTestDB(t)
-	defer cleanup()
-
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewNotesHandler(pool, cryptoSvc)
-	app := fiber.New()
-
-	app.Get("/notes/:id/versions/compare", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.CompareNoteVersions(c)
-	})
-
-	req := httptest.NewRequest("GET", "/notes/invalid-uuid/versions/compare?v1=1&v2=2", nil)
 	resp, err := app.Test(req, -1)
 
 	require.NoError(t, err)

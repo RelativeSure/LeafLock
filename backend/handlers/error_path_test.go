@@ -88,24 +88,6 @@ func TestNotesHandler_RestoreVersionInvalidIDs(t *testing.T) {
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
-// TestNotesHandler_CompareVersionsInvalidID tests CompareNoteVersions with invalid ID
-func TestNotesHandler_CompareVersionsInvalidID(t *testing.T) {
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewNotesHandler(nil, cryptoSvc)
-	app := fiber.New()
-
-	app.Get("/notes/:id/versions/compare", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.CompareNoteVersions(c)
-	})
-
-	req := httptest.NewRequest("GET", "/notes/invalid-uuid/versions/compare?v1=1&v2=2", nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
-}
-
 // TestNotesHandler_DeleteVersionInvalidIDs tests DeleteNoteVersion with invalid IDs
 func TestNotesHandler_DeleteVersionInvalidIDs(t *testing.T) {
 	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))

@@ -141,7 +141,6 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 
 	// Initialize other handlers
 	accountHandler := handlers.NewAccountHandler(db, rdb, handlerCrypto, config)
-	workspacesHandler := handlers.NewWorkspacesHandler(db, handlerCrypto)
 	notesHandler := handlers.NewNotesHandler(db, handlerCrypto)
 	tagsHandler := handlers.NewTagsHandler(db, handlerCrypto)
 	foldersHandler := handlers.NewFoldersHandler(db, handlerCrypto)
@@ -149,11 +148,9 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	settingsHandler := handlers.NewSettingsHandler(db)
 	collabHandler := handlers.NewCollaborationHandler(db, handlerCrypto, notificationService)
 	shareLinksHandler := handlers.NewShareLinksHandler(db, handlerCrypto, rdb)
-	announcementsHandler := handlers.NewAnnouncementsHandler(db)
 
 	auditLogHandler := handlers.NewAuditLogHandler(db)
 	profileHandler := handlers.NewProfileHandler(db)
-	analyticsHandler := handlers.NewAnalyticsHandler(db)
 
 	// Create WebSocket hub early so it can be passed to handlers
 	hub := websocketpkg.NewHub()
@@ -181,10 +178,6 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	api.Get("/auth/password/reset-verify", rateLimits.AuthLimiter, authHandler.VerifyResetToken)
 	api.Post("/auth/password/reset-confirm", rateLimits.AuthLimiter, authHandler.ConfirmPasswordReset)
 
-	// Announcements (public with optional auth) - Tier 5: Lightweight
-	// Returns announcements based on auth status: 'all' for everyone, 'logged_in' only for authenticated users
-	api.Get("/announcements", rateLimits.LightweightLimiter, authHandler.OptionalSession, announcementsHandler.GetAnnouncements)
-
 	// Protected routes: the session check is attached per route. A Group with an
 	// empty prefix would register it as Use() on all of /api/v1, which also
 	// blocks public routes registered later (e.g. /share/:token) and turns
@@ -197,13 +190,6 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	protected.Post("/auth/mfa/disable", rateLimits.AuthLimiter, authHandler.DisableMFA)
 	protected.Post("/auth/mfa/backup-codes/regenerate", rateLimits.AuthLimiter, authHandler.RegenerateBackupCodes)
 	api.Post("/auth/mfa/verify", rateLimits.MFAVerifyLimiter, authHandler.VerifyMFA) // Public endpoint
-
-	// Workspaces routes - Tier 4: Standard CRUD
-	protected.Get("/workspaces", rateLimits.StandardCRUDLimiter, workspacesHandler.GetWorkspaces)
-	protected.Post("/workspaces", rateLimits.StandardCRUDLimiter, workspacesHandler.CreateWorkspace)
-	protected.Get("/workspaces/:id", rateLimits.StandardCRUDLimiter, workspacesHandler.GetWorkspace)
-	protected.Put("/workspaces/:id", rateLimits.StandardCRUDLimiter, workspacesHandler.UpdateWorkspace)
-	protected.Delete("/workspaces/:id", rateLimits.StandardCRUDLimiter, workspacesHandler.DeleteWorkspace)
 
 	// Notes routes - Tier 4: Standard CRUD
 	// Note: Specific routes MUST come before generic /:id routes to avoid route shadowing
@@ -221,14 +207,12 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	protected.Delete("/notes/:id", rateLimits.StandardCRUDLimiter, notesHandler.DeleteNote)
 	protected.Post("/notes/:id/restore", rateLimits.StandardCRUDLimiter, notesHandler.RestoreNote)
 	protected.Get("/notes/:id/versions", rateLimits.StandardCRUDLimiter, notesHandler.GetNoteVersions)
-	protected.Get("/notes/:id/versions/compare", rateLimits.StandardCRUDLimiter, notesHandler.CompareNoteVersions)
 	protected.Get("/notes/:id/versions/:version", rateLimits.StandardCRUDLimiter, notesHandler.GetNoteVersion)
 	protected.Delete("/notes/:id/versions/:versionId", rateLimits.StandardCRUDLimiter, notesHandler.DeleteNoteVersion)
 	protected.Post("/notes/:id/versions/:version", rateLimits.StandardCRUDLimiter, notesHandler.RestoreNoteVersion)
 	protected.Put("/notes/:id/retention", rateLimits.StandardCRUDLimiter, notesHandler.UpdateRetentionPolicy)
 	protected.Delete("/notes/:id/permanent", rateLimits.StandardCRUDLimiter, notesHandler.PermanentlyDeleteNote)
 	protected.Post("/notes/:id/pin", rateLimits.StandardCRUDLimiter, notesHandler.TogglePin)
-	protected.Post("/notes/:id/lock", rateLimits.StandardCRUDLimiter, notesHandler.ToggleLock)
 
 	// Tags routes - Tier 4: Standard CRUD
 	protected.Get("/tags", rateLimits.StandardCRUDLimiter, tagsHandler.GetTags)
@@ -236,7 +220,6 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	protected.Delete("/tags/:id", rateLimits.StandardCRUDLimiter, tagsHandler.DeleteTag)
 	protected.Post("/notes/:id/tags", rateLimits.StandardCRUDLimiter, tagsHandler.AssignTagToNote)
 	protected.Delete("/notes/:id/tags/:tag_id", rateLimits.StandardCRUDLimiter, tagsHandler.RemoveTagFromNote)
-	protected.Get("/tags/:id/notes", rateLimits.StandardCRUDLimiter, tagsHandler.GetNotesByTag)
 
 	// Folders routes - Tier 4: Standard CRUD
 	protected.Get("/folders", rateLimits.StandardCRUDLimiter, foldersHandler.GetFolders)
@@ -295,9 +278,6 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 
 	// Audit log routes - Tier 5: Lightweight (user's own logs)
 	protected.Get("/audit-logs", rateLimits.LightweightLimiter, auditLogHandler.GetUserAuditLogs)
-
-	// Analytics routes - Tier 5: Lightweight
-	protected.Get("/analytics", rateLimits.LightweightLimiter, analyticsHandler.GetUserAnalytics)
 
 	// WebSocket endpoint
 	// Browsers cannot set headers on a WebSocket upgrade, so the session token

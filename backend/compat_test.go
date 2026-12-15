@@ -151,10 +151,6 @@ func (h *TagsHandler) RemoveTagFromNote(c *fiber.Ctx) error {
 	return h.handler().RemoveTagFromNote(c)
 }
 
-func (h *TagsHandler) GetNotesByTag(c *fiber.Ctx) error {
-	return h.handler().GetNotesByTag(c)
-}
-
 // Collaboration handler compatibility wrapper.
 type CollaborationHandler struct {
 	db     appdb.Database

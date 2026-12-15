@@ -18,7 +18,7 @@ import (
 )
 
 // MigrationSchemaVersion tracks the current schema version
-const MigrationSchemaVersion = "2026.12.15.003" // Drop attachments and search_index (#861)
+const MigrationSchemaVersion = "2026.12.15.004" // Drop announcements (#861)
 
 // migrationLockKey is the pg_advisory_xact_lock key that serializes migrations.
 const migrationLockKey int64 = 0x4c6561664c6f636b // "LeafLock"

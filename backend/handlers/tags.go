@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"strings"
 	"time"
 
@@ -234,54 +233,4 @@ func (h *TagsHandler) RemoveTagFromNote(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{"message": "Tag removed successfully"})
-}
-
-func (h *TagsHandler) GetNotesByTag(c *fiber.Ctx) error {
-	userID := c.Locals("user_id").(uuid.UUID)
-	tagID, err := uuid.Parse(c.Params("id"))
-	if err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid tag ID"})
-	}
-
-	ctx := context.Background()
-	rows, err := h.db.Query(ctx, `
-        SELECT n.id, n.title_encrypted, n.content_encrypted, n.created_at, n.updated_at
-        FROM notes n
-        JOIN workspaces w ON n.workspace_id = w.id
-        JOIN note_tags nt ON n.id = nt.note_id
-        JOIN tags t ON nt.tag_id = t.id
-        WHERE t.id = $1 AND w.owner_id = $2 AND n.deleted_at IS NULL
-        ORDER BY n.updated_at DESC`,
-		tagID, userID)
-	if err != nil {
-		utils.LogRequestError(c, "GetNotesByTag: failed to fetch notes", err)
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch notes"})
-	}
-	defer rows.Close()
-
-	notes := []fiber.Map{}
-	for rows.Next() {
-		var (
-			id         uuid.UUID
-			titleEnc   []byte
-			contentEnc []byte
-			createdAt  time.Time
-			updatedAt  time.Time
-		)
-
-		if err := rows.Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt); err != nil {
-			continue
-		}
-
-		notes = append(notes, fiber.Map{
-			"id":                 id,
-			"title_encrypted":    base64.StdEncoding.EncodeToString(titleEnc),
-			"content_encrypted":  base64.StdEncoding.EncodeToString(contentEnc),
-			"created_at":         createdAt,
-			"updated_at":         updatedAt,
-			"encryption_version": defaultEncryptionVersion,
-		})
-	}
-
-	return c.JSON(fiber.Map{"notes": notes})
 }

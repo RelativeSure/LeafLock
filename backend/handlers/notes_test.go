@@ -710,47 +710,6 @@ func TestNotesHandler_RestoreNoteVersionSuccess(t *testing.T) {
 	currentRow.AssertExpectations(t)
 }
 
-func TestNotesHandler_CompareNoteVersionsSuccess(t *testing.T) {
-	mockDB := new(MockDB)
-	handler := NewNotesHandler(mockDB, crypto.NewCryptoService(make([]byte, 32)))
-
-	userID := uuid.New()
-	noteID := uuid.New()
-
-	rows := new(MockRows)
-	rows.On("Next").Return(true).Once()
-	rows.On("Next").Return(true).Once()
-	rows.On("Next").Return(false).Once()
-	rows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Run(func(args mock.Arguments) {
-			*(args[0].(*int)) = len(rows.Calls) // differentiates entries
-			*(args[1].(*[]byte)) = []byte("title")
-			*(args[2].(*[]byte)) = []byte("content")
-			*(args[3].(*time.Time)) = time.Now().UTC()
-			*(args[4].(*string)) = "tester@example.com"
-		}).Return(nil).Twice()
-
-	mockDB.On("Query", mock.Anything, mock.Anything, noteID, 1, 2, userID).Return(rows, nil).Once()
-
-	app := fiber.New()
-	app.Get("/notes/:id/versions/compare", func(c *fiber.Ctx) error {
-		c.Locals("user_id", userID)
-		return handler.CompareNoteVersions(c)
-	})
-
-	req := httptest.NewRequest("GET", "/notes/"+noteID.String()+"/versions/compare?v1=1&v2=2", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
-
-	var payload map[string]map[string]interface{}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&payload))
-	assert.Equal(t, "tester@example.com", payload["v1"]["created_by"])
-
-	mockDB.AssertExpectations(t)
-	rows.AssertExpectations(t)
-}
-
 func TestNotesHandler_UpdateRetentionPolicySuccess(t *testing.T) {
 	mockDB := new(MockDB)
 	handler := NewNotesHandler(mockDB, crypto.NewCryptoService(make([]byte, 32)))

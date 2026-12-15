@@ -56,7 +56,6 @@ func (suite *TagsHandlerTestSuite) SetupTest() {
 	suite.app.Get("/tags", suite.handler.GetTags)
 	suite.app.Post("/tags", suite.handler.CreateTag)
 	suite.app.Delete("/tags/:id", suite.handler.DeleteTag)
-	suite.app.Get("/tags/:id/notes", suite.handler.GetNotesByTag)
 	suite.app.Post("/notes/:id/tags", suite.handler.AssignTagToNote)
 	suite.app.Delete("/notes/:id/tags/:tag_id", suite.handler.RemoveTagFromNote)
 }
@@ -328,58 +327,6 @@ func (suite *TagsHandlerTestSuite) TestRemoveTagFromNoteSuccess() {
 	_ = json.NewDecoder(resp.Body).Decode(&response) // Test response parsing
 
 	suite.Equal("Tag removed successfully", response["message"])
-}
-
-func (suite *TagsHandlerTestSuite) TestGetNotesByTagSuccess() {
-	tagID := uuid.New()
-	noteID1 := uuid.New()
-	noteID2 := uuid.New()
-
-	mockRows := &MockRows{}
-	suite.mockDB.On("Query", mock.Anything, mock.AnythingOfType("string"), tagID, suite.userID).Return(mockRows, nil)
-
-	// Create mock encrypted data
-	encTitle1, _ := suite.crypto.Encrypt([]byte("Note 1"))
-	encContent1, _ := suite.crypto.Encrypt([]byte("Content 1"))
-	encTitle2, _ := suite.crypto.Encrypt([]byte("Note 2"))
-	encContent2, _ := suite.crypto.Encrypt([]byte("Content 2"))
-
-	// Mock rows.Next() calls
-	mockRows.On("Next").Return(true).Once()
-	mockRows.On("Next").Return(true).Once()
-	mockRows.On("Next").Return(false).Once()
-
-	// Mock first note scan
-	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
-		*args[0].(*uuid.UUID) = noteID1
-		*args[1].(*[]byte) = encTitle1
-		*args[2].(*[]byte) = encContent1
-		*args[3].(*time.Time) = time.Now()
-		*args[4].(*time.Time) = time.Now()
-	}).Return(nil).Once()
-
-	// Mock second note scan
-	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
-		*args[0].(*uuid.UUID) = noteID2
-		*args[1].(*[]byte) = encTitle2
-		*args[2].(*[]byte) = encContent2
-		*args[3].(*time.Time) = time.Now()
-		*args[4].(*time.Time) = time.Now()
-	}).Return(nil).Once()
-
-	mockRows.On("Close").Return()
-
-	req := httptest.NewRequest("GET", "/tags/"+tagID.String()+"/notes", nil)
-	resp, err := suite.app.Test(req)
-
-	suite.NoError(err)
-	suite.Equal(200, resp.StatusCode)
-
-	var response map[string]interface{}
-	_ = json.NewDecoder(resp.Body).Decode(&response) // Test response parsing
-
-	notes := response["notes"].([]interface{})
-	suite.Len(notes, 2)
 }
 
 // Test isValidHexColor function
