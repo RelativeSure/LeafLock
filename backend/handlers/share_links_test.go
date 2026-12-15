@@ -397,14 +397,13 @@ func (suite *ShareLinksHandlerTestSuite) TestGetSharedNote() {
 	contentEnc := []byte("encrypted-content")
 	createdAt := time.Now().Add(-time.Hour)
 	updatedAt := time.Now()
-	creatorID := uuid.New()
 
 	noteRow := &MockRow{}
 	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
 		return contains(sql, "FROM notes")
 	}), suite.noteID).Return(noteRow).Once()
 
-	noteRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	noteRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if v, ok := args[0].(*[]byte); ok {
 			*v = titleEnc
 		}
@@ -417,21 +416,9 @@ func (suite *ShareLinksHandlerTestSuite) TestGetSharedNote() {
 		if v, ok := args[3].(*time.Time); ok {
 			*v = updatedAt
 		}
-		if v, ok := args[4].(*uuid.UUID); ok {
-			*v = creatorID
-		}
 	}).Return(nil).Once()
-
-	emailRow := &MockRow{}
-	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "FROM users")
-	}), creatorID).Return(emailRow).Once()
-
-	emailRow.On("Scan", mock.Anything).Run(func(args mock.Arguments) {
-		if emailPtr, ok := args[0].(*string); ok {
-			*emailPtr = "owner@example.com"
-		}
-	}).Return(nil).Once()
+	// No users lookup is mocked: the public endpoint must not read the owner's
+	// row, and an unexpected QueryRow fails the test (#876)
 
 	req := httptest.NewRequest("GET", "/share/token123", nil)
 	req.Host = "example.com"
@@ -444,7 +431,8 @@ func (suite *ShareLinksHandlerTestSuite) TestGetSharedNote() {
 	suite.Require().NoError(json.NewDecoder(resp.Body).Decode(&payload))
 	suite.Equal(suite.noteID.String(), payload["id"])
 	suite.Equal("read", payload["permission"])
-	suite.Equal("owner@example.com", payload["shared_by"])
+	suite.NotContains(payload, "shared_by")
+	suite.NotContains(payload, "created_by")
 	suite.Equal(true, payload["is_shared_access"])
 }
 
