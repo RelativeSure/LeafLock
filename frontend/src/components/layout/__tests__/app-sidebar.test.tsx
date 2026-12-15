@@ -48,8 +48,21 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 
 const clearEncryptionKeyMock = vi.fn()
+const encryptionState = { isUnlocked: true }
 vi.mock('@/lib/encryption-context', () => ({
-  useEncryption: () => ({ isUnlocked: true, clearEncryptionKey: clearEncryptionKeyMock }),
+  useEncryption: () => ({
+    isUnlocked: encryptionState.isUnlocked,
+    clearEncryptionKey: clearEncryptionKeyMock,
+  }),
+}))
+
+const { lockNowMock, ensureUnlockedMock } = vi.hoisted(() => ({
+  lockNowMock: vi.fn(),
+  ensureUnlockedMock: vi.fn(),
+}))
+vi.mock('@/stores/unlockStore', () => ({
+  lockNow: lockNowMock,
+  ensureUnlocked: ensureUnlockedMock,
 }))
 
 vi.mock('@/components/ui/sidebar', () => ({
@@ -637,6 +650,31 @@ describe('AppSidebar', () => {
 
       render(<AppSidebar />)
       expect(screen.getByText('No folders')).toBeInTheDocument()
+    })
+  })
+
+  // #815: the lock control in the footer
+  describe('Lock notes', () => {
+    afterEach(() => {
+      encryptionState.isUnlocked = true
+    })
+
+    it('locks through lockNow, which drops the key after pending saves', async () => {
+      lockNowMock.mockResolvedValue(undefined)
+      render(<AppSidebar />)
+      fireEvent.click(screen.getByText('Lock notes').closest('button')!)
+      await waitFor(() => expect(lockNowMock).toHaveBeenCalledWith(clearEncryptionKeyMock))
+      expect(screen.getByRole('status')).toHaveTextContent('Notes unlocked')
+    })
+
+    it('offers to unlock when locked, and treats a cancelled prompt as a quiet no', async () => {
+      encryptionState.isUnlocked = false
+      ensureUnlockedMock.mockRejectedValue(new Error('cancelled'))
+      render(<AppSidebar />)
+      expect(screen.getByRole('status')).toHaveTextContent('Notes locked')
+      fireEvent.click(screen.getByText('Unlock notes').closest('button')!)
+      await waitFor(() => expect(ensureUnlockedMock).toHaveBeenCalled())
+      expect(lockNowMock).not.toHaveBeenCalled()
     })
   })
 })
