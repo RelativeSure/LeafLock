@@ -38,9 +38,9 @@ ENABLE_REGISTRATION=true`}
 />
 
 - With `APP_ENV=production`, the backend exits at startup unless `AUTH_SECRET` is at least 32 characters. Don't change it later: that logs everyone out and makes share links, templates and MFA secrets unreadable.
-- `REDIS_URL` is `host:port`, without a scheme.
+- `REDIS_URL` takes `host:port` or a `redis://` URL; a password in the URL is used when `REDIS_PASSWORD` is unset.
 - Set `ENABLE_REGISTRATION=false` once your accounts exist.
-- Requests reach the backend through Caddy, so without `TRUSTED_PROXIES` every user shares Caddy's rate-limit counters. See [Environment Variables](/getting-started/environment-variables/#trusted_proxies).
+- Requests reach the backend through Caddy, so without `TRUSTED_PROXIES` every user shares Caddy's rate-limit counters. See [Environment Variables](/getting-started/environment-variables/#client-ip-and-proxies).
 - The server listens on `[::]:8080`, which works with Railway's IPv6 private network. Don't give the backend a public domain.
 
 ## Frontend variables
