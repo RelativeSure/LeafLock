@@ -135,7 +135,7 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
       : 'Unknown'
 
     return (
-      <div className="p-4 border border-border rounded-lg hover:bg-surface-hover transition-colors group">
+      <div className="p-4 border border-border rounded-lg hover:bg-accent transition-colors group">
         <div className="flex items-start justify-between gap-3 mb-2">
           <div className="flex-1 min-w-0">
             <h3 className="font-medium text-sm mb-1 truncate flex items-center gap-2">
@@ -191,7 +191,7 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => setPendingDelete(template)}
-                  className="text-danger"
+                  className="text-destructive"
                 >
                   <Trash2 className="h-4 w-4 mr-2" />
                   Delete
@@ -243,7 +243,7 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
         </DialogHeader>
 
         <div className="relative mb-4">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted" />
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             placeholder="Search templates..."
             value={searchQuery}

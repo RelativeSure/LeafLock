@@ -104,7 +104,7 @@ export function ShareNoteDialog({ open, onOpenChange, noteId }: ShareNoteDialogP
             <Label htmlFor="share-email">Share with</Label>
             <div className="flex gap-2">
               <div className="relative flex-1">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted" />
+                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
                   id="share-email"
                   type="email"
@@ -123,7 +123,7 @@ export function ShareNoteDialog({ open, onOpenChange, noteId }: ShareNoteDialogP
                 <UserPlus className="h-4 w-4" />
               </Button>
             </div>
-            {error && <p className="text-sm text-danger">{error}</p>}
+            {error && <p className="text-sm text-destructive">{error}</p>}
           </div>
 
           {/* Active collaborators */}
@@ -135,7 +135,7 @@ export function ShareNoteDialog({ open, onOpenChange, noteId }: ShareNoteDialogP
               </Label>
               <div className="space-y-2">
                 {activeUsers.map((user) => (
-                  <div key={user.id} className="flex items-center gap-3 p-2 rounded-lg bg-surface">
+                  <div key={user.id} className="flex items-center gap-3 p-2 rounded-lg bg-muted">
                     <Avatar className="h-8 w-8" style={{ backgroundColor: user.color }}>
                       <AvatarFallback className="text-white">
                         {user.name.charAt(0).toUpperCase()}
@@ -161,7 +161,7 @@ export function ShareNoteDialog({ open, onOpenChange, noteId }: ShareNoteDialogP
                 {sharedUsers.map((user) => (
                   <div
                     key={user.id}
-                    className="flex items-center gap-3 p-2 rounded-lg bg-surface group"
+                    className="flex items-center gap-3 p-2 rounded-lg bg-muted group"
                   >
                     <Avatar className="h-8 w-8">
                       <AvatarFallback>{user.name.charAt(0).toUpperCase()}</AvatarFallback>

@@ -398,7 +398,8 @@ describe('NoteEditor', () => {
     it('discards a draft on delete without calling the API', async () => {
       await renderEditor({ expectDecrypt: false })
 
-      fireEvent.keyDown(window, { key: 'd', ctrlKey: true, metaKey: true })
+      fireEvent.keyDown(screen.getByRole('button', { name: 'Note actions' }), { key: 'Enter' })
+      fireEvent.click(await screen.findByRole('menuitem', { name: /move to trash/i }))
 
       expect(mockSelectNote).toHaveBeenCalledWith(null)
       expect(mockMoveToTrash).not.toHaveBeenCalled()

@@ -22,14 +22,6 @@ vi.mock('@/hooks/use-decrypted-notes', () => ({
   useDecryptedNotes: vi.fn(),
 }))
 
-vi.mock('@/components/ui/scroll-area', () => ({
-  ScrollArea: ({ children, className }: any) => (
-    <div data-testid="scroll-area" className={className}>
-      {children}
-    </div>
-  ),
-}))
-
 vi.mock('@/components/ui/button', () => ({
   Button: ({ children, onClick, variant, size, className, ...props }: any) => (
     <button
