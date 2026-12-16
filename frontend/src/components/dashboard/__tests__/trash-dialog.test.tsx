@@ -183,7 +183,7 @@ describe('TrashDialog', () => {
     )
   })
 
-  it('handles restore error gracefully', async () => {
+  it('shows an error toast when restoring fails', async () => {
     getTrashedNotesMock.mockResolvedValue([
       {
         id: 'note-4',
@@ -206,7 +206,7 @@ describe('TrashDialog', () => {
     })
   })
 
-  it('handles delete error gracefully', async () => {
+  it('shows an error toast when deleting fails', async () => {
     getTrashedNotesMock.mockResolvedValue([
       {
         id: 'note-5',
@@ -242,7 +242,7 @@ describe('TrashDialog', () => {
     }
   })
 
-  it('handles empty trash error gracefully', async () => {
+  it('shows an error toast when emptying the trash fails', async () => {
     getTrashedNotesMock.mockResolvedValue([
       {
         id: 'note-6',
@@ -285,7 +285,7 @@ describe('TrashDialog', () => {
 
     await waitFor(() => {
       expect(toastMock).toHaveBeenCalledWith('Note restored', {
-        description: '"Restore Success" has been restored.',
+        description: 'Restored "Restore Success"',
       })
     })
   })
@@ -317,7 +317,7 @@ describe('TrashDialog', () => {
 
         await waitFor(() => {
           expect(toastMock).toHaveBeenCalledWith('Note deleted permanently', {
-            description: '"Permanent Delete" has been permanently deleted.',
+            description: 'Deleted "Permanent Delete" for good',
           })
         })
       }
@@ -344,7 +344,7 @@ describe('TrashDialog', () => {
 
     await waitFor(() => {
       expect(toastMock).toHaveBeenCalledWith('Trash emptied', {
-        description: 'All notes in trash have been permanently deleted.',
+        description: 'Emptied the trash',
       })
     })
   })
@@ -443,7 +443,7 @@ describe('TrashDialog', () => {
     expect(screen.getByText(/Empty Trash \(3\)/)).toBeInTheDocument()
   })
 
-  it('handles load error gracefully', async () => {
+  it('shows the empty state when loading the trash fails', async () => {
     getTrashedNotesMock.mockRejectedValue(new Error('Load failed'))
 
     render(<TrashDialog />)

@@ -600,7 +600,7 @@ describe('SidebarNoteList', () => {
       expect(timeElements.length).toBeGreaterThan(0)
     })
 
-    it('should handle invalid date gracefully', () => {
+    it("still lists a note whose date can't be parsed", () => {
       vi.mocked(useNotesStore).mockReturnValue({
         notes: [
           {

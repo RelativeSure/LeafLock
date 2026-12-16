@@ -3,7 +3,7 @@ import { cn } from '../lib/utils'
 
 describe('utils', () => {
   describe('cn', () => {
-    it('should merge class names correctly', () => {
+    it('joins class names with spaces', () => {
       expect(cn('class1', 'class2')).toBe('class1 class2')
     })
 

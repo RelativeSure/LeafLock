@@ -238,7 +238,7 @@ describe('NoteEditor', () => {
     expect(screen.getByText('work')).toBeInTheDocument()
   })
 
-  it('should handle encryption errors gracefully', async () => {
+  it("shows the decrypt error when a note can't be decrypted", async () => {
     mockDecryptText.mockRejectedValueOnce(new Error('Decrypt failed'))
 
     await renderEditor()
@@ -250,16 +250,12 @@ describe('NoteEditor', () => {
     })
   })
 
-  it('should show last saved time', async () => {
+  it('swallows Cmd/Ctrl+S and leaves Cmd/Ctrl+P to the browser', async () => {
     await renderEditor()
-    expect(screen.getByPlaceholderText('Add Title')).toBeInTheDocument()
-  })
-
-  it('should handle keyboard shortcuts', async () => {
-    await renderEditor()
-    const titleInput = screen.getByDisplayValue('Test Note')
-    fireEvent.keyDown(titleInput, { key: 's', ctrlKey: true })
-    expect(document.body).toBeTruthy()
+    // fireEvent returns false when a handler called preventDefault
+    expect(fireEvent.keyDown(window, { key: 's', ctrlKey: true })).toBe(false)
+    expect(fireEvent.keyDown(window, { key: 's', metaKey: true })).toBe(false)
+    expect(fireEvent.keyDown(window, { key: 'p', ctrlKey: true })).toBe(true)
   })
 
   it('should show word count', async () => {

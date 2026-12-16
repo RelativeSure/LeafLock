@@ -84,7 +84,7 @@ describe('settingsStore', () => {
       localStorage.setItem('user', JSON.stringify(mockUser))
     })
 
-    it('should update settings successfully', async () => {
+    it('stores the settings the server returns', async () => {
       const updates: Partial<UserSettings> = {
         theme: 'dark',
         autoSave: false,

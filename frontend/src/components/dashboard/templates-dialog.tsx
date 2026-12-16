@@ -295,7 +295,7 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
                 <div className="flex flex-col items-center justify-center h-64 text-muted-foreground">
                   <FileText className="h-12 w-12 mb-3 opacity-50" />
                   <p className="text-sm">No templates yet</p>
-                  <p className="text-xs mt-1">Save a note as a template to get started</p>
+                  <p className="text-xs mt-1">Save a note as a template from its actions menu</p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pb-4">

@@ -152,7 +152,7 @@ describe('notesStore', () => {
   })
 
   describe('loadData', () => {
-    it('should load notes, folders, and tags successfully', async () => {
+    it('stores notes, folders and tags and clears isLoading', async () => {
       localStorage.setItem('user', JSON.stringify(mockUser))
 
       vi.mocked(contentService.getNotes).mockResolvedValue([mockNote])
@@ -176,7 +176,7 @@ describe('notesStore', () => {
       expect(organizationService.getTags).not.toHaveBeenCalled()
     })
 
-    it('should handle API errors gracefully', async () => {
+    it('clears isLoading and logs when loading fails', async () => {
       localStorage.setItem('user', JSON.stringify(mockUser))
 
       vi.mocked(contentService.getNotes).mockRejectedValue(new Error('API error'))
@@ -190,7 +190,7 @@ describe('notesStore', () => {
       expect(console.error).toHaveBeenCalled()
     })
 
-    it('should set isLoading state correctly', async () => {
+    it('is loading while the request runs and not after', async () => {
       localStorage.setItem('user', JSON.stringify(mockUser))
 
       let loadingDuringCall = false
@@ -816,7 +816,7 @@ describe('notesStore', () => {
       expect(encryptionUtils.encryptTextWithStoredKey).not.toHaveBeenCalled()
     })
 
-    it('should update note state correctly', async () => {
+    it('pins the note in the store', async () => {
       const updates = {
         pinned: true,
       }
@@ -949,7 +949,7 @@ describe('notesStore', () => {
       localStorage.setItem('user', JSON.stringify(mockUser))
     })
 
-    it('should create a folder successfully', async () => {
+    it('adds the created folder to the store', async () => {
       const folderInput = {
         name: 'New Folder',
         parentId: null,
