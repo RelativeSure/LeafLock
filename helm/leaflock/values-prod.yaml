@@ -267,23 +267,14 @@ monitoring:
           summary: "LeafLock Backend is down"
           description: "Backend service has been down for more than 1 minute"
 
-      - alert: LeafLockFrontendDown
-        expr: up{job="leaflock-frontend"} == 0
-        for: 1m
-        labels:
-          severity: critical
-        annotations:
-          summary: "LeafLock Frontend is down"
-          description: "Frontend service has been down for more than 1 minute"
-
       - alert: LeafLockHighErrorRate
-        expr: rate(http_requests_total{status=~"5.."}[5m]) > 0.1
+        expr: 'sum(rate(leaflock_http_requests_total{status_code=~"5.."}[5m])) / sum(rate(leaflock_http_requests_total[5m])) > 0.1'
         for: 2m
         labels:
           severity: warning
         annotations:
           summary: "High error rate in LeafLock"
-          description: "Error rate is above 10% for more than 2 minutes"
+          description: "More than 10% of API requests returned 5xx for 2 minutes"
 
 # REQUIRED: AUTH_SECRET (at least 32 characters, APP_ENV=production).
 # Rendering fails until secrets.existingSecret is set. Create the Secret first:

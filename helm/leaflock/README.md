@@ -309,7 +309,7 @@ All pods run as a non-root user with a read-only root filesystem and all capabil
 
 With `config.backend.enableMetrics` (default `true`), the backend serves `/metrics` on `backend.metricsPort` (9090). The chart adds a `metrics` port to the backend Pod and Service, and a NetworkPolicy rule that lets the namespaces in `networkPolicy.ingress.metricsFrom` (default `monitoring`) reach it. The ingress routes only the `http` port. If Prometheus runs in another namespace, change `metricsFrom`.
 
-The ServiceMonitor and PrometheusRule render only when the `monitoring.coreos.com/v1` CRDs exist. `LeafLockBackupFailed` can't fire yet: nothing records `leaflock_backups_total` (#924). `up{job="leaflock-backend"}` assumes the release is named `leaflock`; the job label is the backend Service's name.
+The ServiceMonitor and PrometheusRule render only when the `monitoring.coreos.com/v1` CRDs exist. The default rules are `LeafLockBackendDown` and `LeafLockHighErrorRate` (over 10% of requests returning 5xx). `up{job="leaflock-backend"}` assumes the release is named `leaflock`; the job label is the backend Service's name. The backend has no backup metrics; alert on the backup CronJob's Jobs with kube-state-metrics.
 
 ```yaml
 monitoring:
@@ -321,7 +321,7 @@ monitoring:
   prometheusRule:
     enabled: true
     rules:
-      - alert: LeafLockDown
+      - alert: LeafLockBackendDown
         expr: up{job="leaflock-backend"} == 0
 ```
 

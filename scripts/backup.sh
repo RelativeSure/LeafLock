@@ -53,21 +53,6 @@ if [[ -z "$BACKUP_ENCRYPTION_KEY" ]]; then
     exit 1
 fi
 
-# Function to send metrics to backend (if available)
-send_metric() {
-    local status="$1"
-    local duration="$2"
-    local size="${3:-0}"
-
-    # Try to send metrics to the backend API
-    if curl -s -f "http://backend:8080/api/v1/health" > /dev/null 2>&1; then
-        curl -s -X POST "http://backend:8080/metrics/backup" \
-            -H "Content-Type: application/json" \
-            -d "{\"status\":\"$status\",\"duration\":$duration,\"size\":$size}" \
-            > /dev/null 2>&1 || true
-    fi
-}
-
 # Function to cleanup backup files
 cleanup_backup() {
     local backup_file="$1"
@@ -89,9 +74,6 @@ export PGPASSWORD="$POSTGRES_PASSWORD"
 if ! pg_dump -h "$POSTGRES_HOST" -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
     --verbose --clean --if-exists --create --no-password | gzip > "${BACKUP_PATH}.sql.gz"; then
     echo "Error: Database dump failed"
-    END_TIME=$(date +%s)
-    DURATION=$((END_TIME - START_TIME))
-    send_metric "failure" "$DURATION" 0
     exit 1
 fi
 
@@ -104,9 +86,6 @@ echo "Encrypting backup..."
 if ! openssl enc -aes-256-cbc -salt -in "${BACKUP_PATH}.sql.gz" -out "${BACKUP_PATH}.sql.gz.enc" -pass pass:"$BACKUP_ENCRYPTION_KEY"; then
     echo "Error: Backup encryption failed"
     rm -f "${BACKUP_PATH}.sql.gz"
-    END_TIME=$(date +%s)
-    DURATION=$((END_TIME - START_TIME))
-    send_metric "failure" "$DURATION" 0
     exit 1
 fi
 
@@ -130,9 +109,6 @@ if ! aws s3 cp "${BACKUP_PATH}.sql.gz.enc" "s3://${BACKUP_S3_BUCKET}/${S3_KEY}" 
     --endpoint-url "$BACKUP_S3_ENDPOINT" \
     --storage-class STANDARD_IA; then
     echo "Error: S3 upload failed"
-    END_TIME=$(date +%s)
-    DURATION=$((END_TIME - START_TIME))
-    send_metric "failure" "$DURATION" 0
     exit 1
 fi
 
@@ -162,8 +138,5 @@ DURATION=$((END_TIME - START_TIME))
 echo "Backup completed successfully in ${DURATION} seconds"
 echo "Backup size: ${ENCRYPTED_SIZE} bytes"
 echo "S3 location: s3://${BACKUP_S3_BUCKET}/${S3_KEY}"
-
-# Send success metrics
-send_metric "success" "$DURATION" "$ENCRYPTED_SIZE"
 
 echo "Backup completed at $(date)"
