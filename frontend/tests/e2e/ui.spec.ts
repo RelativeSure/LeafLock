@@ -73,7 +73,7 @@ test('deleting a folder asks first', async ({ page }) => {
   await row.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('menuitem', { name: 'Delete' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
-  await expect(toast(page, 'has been deleted')).toBeVisible()
+  await expect(toast(page, `Deleted "${name}"`)).toBeVisible()
   await expect(page.locator('main').getByText(name, { exact: true })).toHaveCount(0)
 })
 

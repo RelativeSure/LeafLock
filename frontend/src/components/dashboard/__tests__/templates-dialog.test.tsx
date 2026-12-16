@@ -574,7 +574,7 @@ describe('TemplatesDialog', () => {
     })
   })
 
-  it('handles apply template error gracefully', async () => {
+  it('logs when using a template fails', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     applyTemplateMock.mockRejectedValue(new Error('Apply failed'))
 
@@ -606,7 +606,7 @@ describe('TemplatesDialog', () => {
     consoleErrorSpy.mockRestore()
   })
 
-  it('handles delete template error gracefully', async () => {
+  it('logs when deleting a template fails', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     deleteTemplateMock.mockRejectedValue(new Error('Delete failed'))
 
@@ -638,7 +638,7 @@ describe('TemplatesDialog', () => {
     consoleErrorSpy.mockRestore()
   })
 
-  it('handles toggle share error gracefully', async () => {
+  it('logs when sharing a template fails', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     shareTemplateMock.mockRejectedValue(new Error('Share failed'))
 

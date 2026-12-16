@@ -161,13 +161,13 @@ describe('FoldersTagsPage', () => {
   it('should display empty state for folders', () => {
     render(<FoldersTagsPage />)
     expect(screen.getByText('No folders yet')).toBeInTheDocument()
-    expect(screen.getByText('Create your first folder to get started')).toBeInTheDocument()
+    expect(screen.getByText('Add one with New Folder.')).toBeInTheDocument()
   })
 
   it('should display empty state for tags', () => {
     render(<FoldersTagsPage />)
     expect(screen.getByText('No tags yet')).toBeInTheDocument()
-    expect(screen.getByText('Create your first tag to get started')).toBeInTheDocument()
+    expect(screen.getByText('Add one with New Tag.')).toBeInTheDocument()
   })
 
   it('should display folders list', () => {

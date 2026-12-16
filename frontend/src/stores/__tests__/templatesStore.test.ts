@@ -110,7 +110,7 @@ describe('templatesStore', () => {
   })
 
   describe('loadTemplates', () => {
-    it('should load and categorize templates correctly', async () => {
+    it('splits templates into own, starter and community', async () => {
       localStorage.setItem('user', JSON.stringify(mockUser))
 
       vi.mocked(contentService.getTemplates).mockResolvedValue([
@@ -154,7 +154,7 @@ describe('templatesStore', () => {
       expect(contentService.getTemplates).not.toHaveBeenCalled()
     })
 
-    it('should set isLoading state correctly', async () => {
+    it('is loading while the request runs and not after', async () => {
       localStorage.setItem('user', JSON.stringify(mockUser))
 
       let loadingDuringCall = false
@@ -170,7 +170,7 @@ describe('templatesStore', () => {
       expect(useTemplatesStore.getState().isLoading).toBe(false)
     })
 
-    it('should handle API errors gracefully', async () => {
+    it('clears isLoading and logs when loading fails', async () => {
       localStorage.setItem('user', JSON.stringify(mockUser))
 
       vi.mocked(contentService.getTemplates).mockRejectedValue(new Error('API error'))
@@ -210,7 +210,7 @@ describe('templatesStore', () => {
       localStorage.setItem('user', JSON.stringify(mockUser))
     })
 
-    it('should create a template successfully', async () => {
+    it('saves the template and reloads the lists', async () => {
       const templateInput = {
         name: 'New Template',
         description: 'Test description',
@@ -276,7 +276,7 @@ describe('templatesStore', () => {
       useTemplatesStore.setState({ templates: [mockUserTemplate] })
     })
 
-    it('should update a template successfully', async () => {
+    it('saves the merged template and reloads', async () => {
       localStorage.setItem('user', JSON.stringify({ id: '123', email: 'test@example.com' }))
 
       const updates = {
@@ -368,7 +368,7 @@ describe('templatesStore', () => {
       })
     })
 
-    it('should delete a template successfully', async () => {
+    it('removes the deleted template from the store', async () => {
       vi.mocked(contentService.deleteTemplate).mockResolvedValue(undefined)
 
       await useTemplatesStore.getState().deleteTemplate('template-1')
@@ -397,7 +397,7 @@ describe('templatesStore', () => {
   })
 
   describe('applyTemplate', () => {
-    it('should apply a template successfully', async () => {
+    it("returns the template's content and tags", async () => {
       const mockNote = {
         content: 'Applied content',
         tags: ['applied', 'template'],

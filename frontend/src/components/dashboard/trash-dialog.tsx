@@ -109,7 +109,7 @@ export function TrashDialog({ open, onOpenChange }: TrashDialogProps = {}) {
       await restoreFromTrash(noteId)
       await loadTrashedNotes() // Reload the list
       toast('Note restored', {
-        description: `"${noteTitle}" has been restored.`,
+        description: `Restored "${noteTitle}"`,
       })
     } catch (error) {
       logger.error('Failed to restore note:', error)
@@ -124,7 +124,7 @@ export function TrashDialog({ open, onOpenChange }: TrashDialogProps = {}) {
       await deleteNote(noteId)
       await loadTrashedNotes() // Reload the list
       toast('Note deleted permanently', {
-        description: `"${noteTitle}" has been permanently deleted.`,
+        description: `Deleted "${noteTitle}" for good`,
       })
     } catch (error) {
       logger.error('Failed to delete note:', error)
@@ -140,7 +140,7 @@ export function TrashDialog({ open, onOpenChange }: TrashDialogProps = {}) {
       await emptyTrash()
       await loadTrashedNotes() // Reload the list
       toast('Trash emptied', {
-        description: 'All notes in trash have been permanently deleted.',
+        description: 'Emptied the trash',
       })
     } catch (error) {
       logger.error('Failed to empty trash:', error)

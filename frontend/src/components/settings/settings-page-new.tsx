@@ -54,7 +54,7 @@ export function SettingsPage() {
     })
     setTimeout(() => {
       setIsUpdatingProfile(false)
-      toast.success('Profile picture updated successfully.')
+      toast.success('Profile picture updated')
     }, 300)
   }
 
@@ -88,7 +88,7 @@ export function SettingsPage() {
     document.body.removeChild(a)
     URL.revokeObjectURL(url)
 
-    toast.success('Your data has been exported successfully.')
+    toast.success('Backup downloaded')
   }
 
   const handleImportNotes = async (file: File) => {
@@ -142,7 +142,7 @@ export function SettingsPage() {
         }
       }
 
-      toast.success('Your data has been imported successfully.')
+      toast.success('Backup imported')
     } catch (error) {
       if (error instanceof EncryptionLockedError) {
         toast.error('Unlock your notes to import them.')
@@ -158,7 +158,7 @@ export function SettingsPage() {
       <Card>
         <CardHeader>
           <CardTitle>Profile Information</CardTitle>
-          <CardDescription>Manage your profile picture and account details.</CardDescription>
+          <CardDescription>Your picture and account email.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
           {/* Profile Picture */}
@@ -221,8 +221,7 @@ export function SettingsPage() {
             Data Backup & Restore
           </CardTitle>
           <CardDescription>
-            Export your notes, folders, tags, and templates to a backup file, or restore from a
-            previous backup.
+            Download your notes, folders, tags and templates as a JSON file, or import one.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -272,7 +271,7 @@ export function SettingsPage() {
             Security Settings
           </CardTitle>
           <CardDescription>
-            Manage your security preferences and encryption settings.
+            Encryption for this browser tab. The key is gone when the tab closes.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -308,18 +307,14 @@ export function SettingsPage() {
             <Bell className="h-5 w-5" />
             Preferences
           </CardTitle>
-          <CardDescription>
-            Customize your application preferences and notification settings.
-          </CardDescription>
+          <CardDescription>Email and what opens when LeafLock starts.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <div className="space-y-0.5">
                 <Label htmlFor="email-notifications">Email Notifications</Label>
-                <p className="text-sm text-muted-foreground">
-                  Receive email notifications for important updates
-                </p>
+                <p className="text-sm text-muted-foreground">Has no effect yet (#918).</p>
               </div>
               <Switch
                 id="email-notifications"
@@ -330,10 +325,8 @@ export function SettingsPage() {
 
             <div className="flex items-center justify-between">
               <div className="space-y-0.5">
-                <Label htmlFor="default-note-behavior">Default Note Behavior</Label>
-                <p className="text-sm text-muted-foreground">
-                  Control how new notes are created and where they appear
-                </p>
+                <Label htmlFor="default-note-behavior">When LeafLock opens, show</Label>
+                <p className="text-sm text-muted-foreground">Applies each time the app loads.</p>
               </div>
               <Select
                 value={settings.defaultNoteBehavior}
@@ -345,8 +338,8 @@ export function SettingsPage() {
                   <SelectValue placeholder="Select behavior" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="last-seen">Last seen folder</SelectItem>
-                  <SelectItem value="new-note">New note folder</SelectItem>
+                  <SelectItem value="last-seen">The last note I viewed</SelectItem>
+                  <SelectItem value="new-note">A new note</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -364,9 +357,7 @@ export function SettingsPage() {
             <FolderPlus className="h-5 w-5" />
             Manage Folders & Tags
           </CardTitle>
-          <CardDescription>
-            Organize your notes with folders and tags for better categorization.
-          </CardDescription>
+          <CardDescription>Folders and tags have their own page.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

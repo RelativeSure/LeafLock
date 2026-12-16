@@ -341,7 +341,7 @@ describe('CollaborationContext', () => {
     })
   })
 
-  it('should handle session cleanup properly', () => {
+  it('leaving sessions keeps getSessionUsers working', () => {
     localStorage.setItem('user_id', 'test-user')
     mockGetCollaborators.mockResolvedValue([])
 

@@ -42,7 +42,7 @@ describe('utils', () => {
       expect(result).toContain('class3')
     })
 
-    it('should merge tailwind classes correctly', () => {
+    it('a later px-* replaces an earlier one; other classes stay', () => {
       const result = cn('px-2 py-1', 'px-4')
       expect(result).toContain('px-4')
       expect(result).toContain('py-1')

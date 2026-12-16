@@ -75,7 +75,7 @@ export function FoldersTagsPage() {
       setNewFolderName('')
       setNewFolderColor('#3b82f6')
       setIsCreateFolderOpen(false)
-      toast.success(`"${newFolderName}" has been created successfully.`)
+      toast.success(`Created "${newFolderName}"`)
     } catch (error) {
       toast.error('Failed to create folder.')
     }
@@ -84,7 +84,7 @@ export function FoldersTagsPage() {
   const handleDeleteFolder = async (folderId: string, folderName: string) => {
     try {
       await deleteFolder(folderId)
-      toast.success(`"${folderName}" has been deleted.`)
+      toast.success(`Deleted "${folderName}"`)
     } catch (error) {
       toast.error('Failed to delete folder.')
     }
@@ -98,7 +98,7 @@ export function FoldersTagsPage() {
       setNewTagName('')
       setNewTagColor('#3b82f6')
       setIsCreateTagOpen(false)
-      toast.success(`"${newTagName}" has been created successfully.`)
+      toast.success(`Created "${newTagName}"`)
     } catch (error) {
       toast.error('Failed to create tag.')
     }
@@ -107,7 +107,7 @@ export function FoldersTagsPage() {
   const handleDeleteTag = async (tagId: string, tagName: string) => {
     try {
       await deleteTag(tagId)
-      toast.success(`"${tagName}" has been deleted.`)
+      toast.success(`Deleted "${tagName}"`)
     } catch (error) {
       toast.error('Failed to delete tag.')
     }
@@ -222,7 +222,7 @@ export function FoldersTagsPage() {
                 <div className="text-center py-8 text-muted-foreground">
                   <Folder className="h-12 w-12 mx-auto mb-2 opacity-50" />
                   <p>No folders yet</p>
-                  <p className="text-sm">Create your first folder to get started</p>
+                  <p className="text-sm">Add one with New Folder.</p>
                 </div>
               )}
             </div>
@@ -328,7 +328,7 @@ export function FoldersTagsPage() {
                 <div className="text-center py-8 text-muted-foreground">
                   <Tag className="h-12 w-12 mx-auto mb-2 opacity-50" />
                   <p>No tags yet</p>
-                  <p className="text-sm">Create your first tag to get started</p>
+                  <p className="text-sm">Add one with New Tag.</p>
                 </div>
               )}
             </div>
