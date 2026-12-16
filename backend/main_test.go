@@ -346,7 +346,7 @@ func TestConfig(t *testing.T) {
 
 		config := LoadConfig()
 
-		// Zero-knowledge: No global EncryptionKey, only JWT secret
+		// No global encryption key; AUTH_SECRET keys server-side encryption
 		assert.Equal(t, "postgres://postgres:postgres@localhost:5432/leaflock?sslmode=prefer", config.DatabaseURL) // secretlint-disable-line
 		assert.Equal(t, "8080", config.Port)
 		assert.Equal(t, 5, config.MaxLoginAttempts)

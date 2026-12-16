@@ -1,45 +1,12 @@
 package database
 
-// DatabaseSchema contains the complete PostgreSQL schema for LeafLock
-// This schema implements a privacy-first, zero-knowledge note-taking application
-// with advanced security features and comprehensive audit capabilities.
+// DatabaseSchema is the whole PostgreSQL schema. It runs in one transaction
+// when MigrationSchemaVersion changes, against new and existing databases
+// alike, so every statement must be idempotent (IF NOT EXISTS, DO $$ guards).
 //
-// Security Architecture:
-// - Zero-knowledge encryption: All user content encrypted client-side
-// - Hashed email addresses: GDPR-compliant user identification
-// - Argon2id password hashing: Memory-hard password protection
-// - UUIDv7 primary keys: Time-ordered, privacy-preserving identifiers
-// - Comprehensive audit logging: All actions tracked for security analysis
-//
-// Privacy Features:
-// - Email hash separation: Operational email vs. authentication hash
-// - Encrypted content storage: Notes, templates, and user data encrypted
-// - Soft deletion with hard cleanup: 30-day grace period for data recovery
-// - Session management: Redis-based with configurable TTL
-// - Share link security: Cryptographically secure tokens with expiration
-//
-// Performance Optimizations:
-// - UUIDv7 for time-ordered primary keys (reduces index fragmentation)
-// - Composite indexes for common query patterns
-// - Partial indexes for soft-deleted data exclusion
-// - Trigger-based audit logging (automatic and consistent)
-// - Function-based cleanup operations (efficient bulk operations)
-//
-// Schema Components:
-// - Users: Core user accounts with security features
-// - Workspaces: Multi-tenant organization structure
-// - Notes: Encrypted content with versioning and sharing
-// - Templates: Reusable content structures
-// - Share Links: Secure external access mechanism
-// - Audit Log: Comprehensive security tracking
-// - Indexes: Performance optimization for common queries
-// - Functions: Business logic encapsulation
-//
-// Migration Strategy:
-// - Version-controlled schema changes via _migrations table
-// - Backward-compatible additions (nullable columns, new tables)
-// - Function-based cleanup for data lifecycle management
-// - Extension-based feature additions (uuid-ossp, pgcrypto, pg_trgm)
+// Note titles and content are ciphertext made in the browser. Emails are kept
+// in email_plaintext, with email_hash for lookups. Trashed notes stay 30 days
+// (services/cleanup.go). The triggers only maintain updated_at.
 const DatabaseSchema = `
 -- Enable required extensions
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
@@ -96,7 +63,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- Users table with zero-knowledge encryption and security features
+-- Users: email in plain text plus a hash for lookups, Argon2id password hash
 -- This table implements the core user account system with privacy-first design:
 --
 -- Privacy Architecture:
@@ -287,7 +254,7 @@ CREATE TABLE IF NOT EXISTS collaborations (
     UNIQUE(note_id, user_id)
 );
 
--- Audit log for security (zero-knowledge: hashed IP/UA, plaintext metadata)
+-- Audit log: SHA-256 of IP and user agent, plain JSON metadata
 CREATE TABLE IF NOT EXISTS audit_log (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id UUID REFERENCES users(id),
@@ -300,7 +267,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Zero-knowledge migration: Drop encrypted columns from audit_log
+-- Older databases: drop the encrypted IP and user-agent columns (now hashed)
 ALTER TABLE audit_log DROP COLUMN IF EXISTS ip_address_encrypted;
 ALTER TABLE audit_log DROP COLUMN IF EXISTS user_agent_encrypted;
 
@@ -605,7 +572,7 @@ CREATE INDEX IF NOT EXISTS idx_notes_pinned ON notes(is_pinned, pinned_order DES
 -- Create index for locked notes queries
 CREATE INDEX IF NOT EXISTS idx_notes_locked ON notes(is_locked, locked_by) WHERE is_locked = true;
 
--- Zero-knowledge migration: Convert email_encrypted to email_plaintext
+-- Older databases: move email_encrypted to email_plaintext
 -- WARNING: This migration requires email_encrypted to be decrypted to plaintext
 -- For development: We'll use a placeholder email format for existing users
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_plaintext TEXT;

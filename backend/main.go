@@ -1,6 +1,7 @@
 // LeafLock API
 //
-// LeafLock is a secure notes application with end-to-end encryption and real-time collaboration features.
+// LeafLock is a notes application with end-to-end encryption: the browser
+// encrypts note titles and content, and this server stores ciphertext.
 //
 // @title LeafLock API
 // @description A secure notes application with end-to-end encryption and collaboration features
@@ -13,8 +14,6 @@
 // @in header
 // @name Authorization
 // @description Type "Bearer" followed by a space and the session token returned by /auth/login.
-//
-// main.go - Complete secure backend with automatic PostgreSQL setup
 package main
 
 import (
