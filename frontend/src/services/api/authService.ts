@@ -24,6 +24,19 @@ export interface MfaRequiredResponse {
 
 export type LoginResult = { status: 'authenticated' } | { status: 'mfa_required' }
 
+export interface AccountActivityEntry {
+  id: string
+  action: string
+  resource_type: string | null
+  created_at: string
+}
+
+export interface AccountActivityPage {
+  logs: AccountActivityEntry[]
+  total: number
+  has_more: boolean
+}
+
 interface ProfileResponse {
   email?: string
   display_name?: string | null
@@ -220,6 +233,26 @@ class AuthService extends ApiClient {
       setStoredKey(derivedKey)
     }
     void this.refreshProfile()
+  }
+
+  /**
+   * `DELETE /account`, then clears the local session. A wrong password is a 403
+   * (an `ApiError`), so it doesn't sign the user out.
+   */
+  async deleteAccount(password: string): Promise<void> {
+    await this.request('/account', { method: 'DELETE', body: JSON.stringify({ password }) })
+    useAuthStore.getState().clearSession()
+  }
+
+  /** `GET /account/export`: what the server stores for this account. Notes stay encrypted. */
+  async exportAccountData(): Promise<unknown> {
+    return this.get('/account/export')
+  }
+
+  /** One page of the user's own audit log, newest first. */
+  async getAccountActivity(offset = 0, limit = 50): Promise<AccountActivityPage> {
+    const page = await this.get<AccountActivityPage>(`/audit-logs?limit=${limit}&offset=${offset}`)
+    return { ...page, logs: page.logs ?? [] }
   }
 
   /** Fill in the display name from `GET /profile`. Best effort. */

@@ -30,6 +30,9 @@ import {
 import { EncryptionLockedError } from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
 import { useEncryption } from '@/lib/encryption-context'
+import { authService } from '@/services/api'
+import { AccountActivity } from './account-activity'
+import { DeleteAccount } from './delete-account'
 
 interface SettingsSearchParams {
   tab?: string
@@ -89,6 +92,29 @@ export function SettingsPage() {
     URL.revokeObjectURL(url)
 
     toast.success('Backup downloaded')
+  }
+
+  const [downloadingAccount, setDownloadingAccount] = React.useState(false)
+  const handleDownloadAccountData = async () => {
+    setDownloadingAccount(true)
+    try {
+      const data = await authService.exportAccountData()
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `leaflock-account-data-${new Date().toISOString().split('T')[0]}.json`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+      toast.success('Account data downloaded')
+    } catch (error) {
+      logger.error('Account data export failed:', error)
+      toast.error("Couldn't download your account data. Try again.")
+    } finally {
+      setDownloadingAccount(false)
+    }
   }
 
   const handleImportNotes = async (file: File) => {
@@ -257,6 +283,25 @@ export function SettingsPage() {
               />
             </div>
           </div>
+
+          <Separator />
+
+          <div className="space-y-4">
+            <h3 className="text-lg font-semibold">Account data</h3>
+            <p className="text-sm text-muted-foreground">
+              Your notes, folders, tags, templates and workspace as the server stores them, as
+              JSON. Notes stay encrypted, so this is not a readable backup; use Export Backup for
+              that.
+            </p>
+            <Button
+              variant="outline"
+              onClick={() => void handleDownloadAccountData()}
+              disabled={downloadingAccount}
+            >
+              <Download className="h-4 w-4 mr-2" />
+              {downloadingAccount ? 'Downloading…' : 'Download account data'}
+            </Button>
+          </div>
         </CardContent>
       </Card>
     </TabsContent>
@@ -296,6 +341,10 @@ export function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      <AccountActivity />
+
+      <DeleteAccount />
     </TabsContent>
   )
 

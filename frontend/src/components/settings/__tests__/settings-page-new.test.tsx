@@ -37,6 +37,8 @@ vi.mock('@/stores/notesStore', () => ({ useNotesStore: () => notesStore }))
 vi.mock('@/stores/templatesStore', () => ({ useTemplatesStore: () => templatesStore }))
 vi.mock('@/lib/encryption-context', () => ({ useEncryption: () => ({ isUnlocked: true }) }))
 vi.mock('@/components/ui/user-avatar', () => ({ UserAvatar: () => <span>avatar</span> }))
+const { authServiceMock } = vi.hoisted(() => ({ authServiceMock: { exportAccountData: vi.fn() } }))
+vi.mock('@/services/api', () => ({ authService: authServiceMock }))
 
 // The toasts say what happened (#873)
 describe('SettingsPage toasts', () => {
@@ -65,6 +67,34 @@ describe('SettingsPage toasts', () => {
     render(<SettingsPage />)
     fireEvent.click(screen.getByRole('button', { name: /Export Backup/ }))
     expect(toastMock.success).toHaveBeenCalledWith('Backup downloaded')
+  })
+
+  it('downloads the account data from GET /account/export', async () => {
+    route.tab = 'backup'
+    authServiceMock.exportAccountData.mockResolvedValue({ export_version: '1.0', notes: [] })
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:x')
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL: vi.fn() })
+    render(<SettingsPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Download account data' }))
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith('Account data downloaded'))
+    expect(authServiceMock.exportAccountData).toHaveBeenCalledTimes(1)
+    // jsdom's Blob has no text()
+    const json = await new Promise<string>((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result as string)
+      reader.readAsText(createObjectURL.mock.calls[0][0])
+    })
+    expect(json).toContain('"export_version": "1.0"')
+  })
+
+  it('says so when the account data download fails', async () => {
+    route.tab = 'backup'
+    authServiceMock.exportAccountData.mockRejectedValue(new Error('500'))
+    render(<SettingsPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Download account data' }))
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith("Couldn't download your account data. Try again.")
+    )
   })
 
   it('confirms an imported backup', async () => {

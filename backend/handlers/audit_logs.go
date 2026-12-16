@@ -124,7 +124,8 @@ func (h *AuditLogHandler) GetUserAuditLogs(c *fiber.Ctx) error {
 	logs := []AuditLogEntry{}
 	for rows.Next() {
 		var log AuditLogEntry
-		var userIDUUID, resourceType, resourceID *uuid.UUID
+		var userIDUUID, resourceID *uuid.UUID
+		var resourceType *string // TEXT ("auth", "user", ...), not a UUID
 		var metadataJSON []byte
 
 		err := rows.Scan(
@@ -144,10 +145,7 @@ func (h *AuditLogHandler) GetUserAuditLogs(c *fiber.Ctx) error {
 			uid := userIDUUID.String()
 			log.UserID = &uid
 		}
-		if resourceType != nil {
-			rt := resourceType.String()
-			log.ResourceType = &rt
-		}
+		log.ResourceType = resourceType
 		if resourceID != nil {
 			rid := resourceID.String()
 			log.ResourceID = &rid

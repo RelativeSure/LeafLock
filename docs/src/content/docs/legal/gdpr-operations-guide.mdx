@@ -25,7 +25,9 @@ Trashed notes are deleted for good after 30 days by a daily job (`services/clean
 
 ## Access requests
 
-`GET /api/v1/account/export` returns the user's notes, folders, tags, templates and workspace as JSON. Note fields are still encrypted, so the user, not the operator, has to make the request with their own session. The web app doesn't offer this yet. A user who wants readable copies can export notes as Markdown, HTML, plain text or PDF from the app.
+`GET /api/v1/account/export` returns the user's notes, folders, tags, templates and workspace as JSON. Note fields are still encrypted, so the user, not the operator, has to make the request with their own session: Settings > Backup > **Download account data** does this. For readable copies, **Export Backup** on the same tab exports the decrypted notes, and single notes export as Markdown, HTML, plain text or PDF.
+
+Settings > Security > **Account activity** shows the user their own audit log (`GET /api/v1/audit-logs`).
 
 <Code
   code={`curl -H "Authorization: Bearer <session token>" https://<host>/api/v1/account/export > export.json`}
@@ -34,7 +36,7 @@ Trashed notes are deleted for good after 30 days by a daily job (`services/clean
 
 ## Erasure requests
 
-`DELETE /api/v1/account` is meant to do this, but it fails with a 500 for every account (#899). Until that is fixed, delete the user in SQL. Everything that references the user either cascades from `users` or is handled first:
+Users delete their own account in Settings > Security > **Delete account**, which asks for the password and calls `DELETE /api/v1/account` (a wrong password gets 403). If the user can't sign in, delete them in SQL. Everything that references the user either cascades from `users` or is handled first:
 
 <Code
   code={`BEGIN;
