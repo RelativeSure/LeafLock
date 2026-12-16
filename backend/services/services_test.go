@@ -2,8 +2,6 @@ package services
 
 import (
 	"context"
-	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -52,65 +50,6 @@ func (m *mockDatabase) Exec(ctx context.Context, sql string, args ...interface{}
 
 func (m *mockDatabase) Begin(ctx context.Context) (pgx.Tx, error) {
 	return nil, nil
-}
-
-// Test Cleanup Service
-func TestRunCleanupTasks(t *testing.T) {
-	t.Run("successful cleanup", func(t *testing.T) {
-		resetAttemptsExecuted := false
-		cleanupNotesExecuted := false
-
-		mockDB := &mockDatabase{
-			execFunc: func(ctx context.Context, sql string, args ...interface{}) (pgconn.CommandTag, error) {
-				if strings.Contains(sql, "UPDATE users") {
-					resetAttemptsExecuted = true
-					return pgconn.CommandTag{}, nil
-				}
-				if strings.Contains(sql, "cleanup_old_deleted_notes") {
-					cleanupNotesExecuted = true
-					return pgconn.CommandTag{}, nil
-				}
-				return pgconn.CommandTag{}, nil
-			},
-			queryRowFunc: func(ctx context.Context, sql string, args ...interface{}) pgx.Row {
-				return mockRow{
-					scanFunc: func(dest ...interface{}) error {
-						if count, ok := dest[0].(*int); ok {
-							*count = 5
-						}
-						return nil
-					},
-				}
-			},
-		}
-
-		RunCleanupTasks(context.Background(), mockDB)
-
-		if !resetAttemptsExecuted {
-			t.Error("Expected reset attempts to be executed")
-		}
-		if !cleanupNotesExecuted {
-			t.Error("Expected cleanup notes to be executed")
-		}
-	})
-
-	t.Run("handles database errors gracefully", func(t *testing.T) {
-		mockDB := &mockDatabase{
-			execFunc: func(ctx context.Context, sql string, args ...interface{}) (pgconn.CommandTag, error) {
-				return pgconn.CommandTag{}, errors.New("database error")
-			},
-			queryRowFunc: func(ctx context.Context, sql string, args ...interface{}) pgx.Row {
-				return mockRow{
-					scanFunc: func(dest ...interface{}) error {
-						return errors.New("scan error")
-					},
-				}
-			},
-		}
-
-		// Should not panic
-		RunCleanupTasks(context.Background(), mockDB)
-	})
 }
 
 func TestStartCleanupService(t *testing.T) {

@@ -52,61 +52,33 @@ func (m *MockRow) Scan(dest ...interface{}) error {
 	return mockArgs.Error(0)
 }
 
-func TestRunCleanupTasks_Success(t *testing.T) {
+func TestRunCleanupTasksReportsWhatTheStatementsDid(t *testing.T) {
 	mockDB := &MockDatabase{}
-
-	// Mock failed login attempts reset
 	mockDB.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
 		return strings.Contains(sql, "UPDATE users") && strings.Contains(sql, "failed_attempts")
-	}), mock.Anything).Return(int64(5), nil)
-
-	// Mock cleanup function call
+	})).Return(int64(5), nil)
 	mockDB.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return strings.Contains(sql, "cleanup_old_deleted_notes")
-	}), mock.Anything).Return(int64(0), nil)
+		return strings.Contains(sql, "DELETE FROM notes") && strings.Contains(sql, "30 days")
+	})).Return(int64(3), nil)
 
-	// Mock count query
-	mockRow := &MockRow{}
-	mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return strings.Contains(sql, "SELECT COUNT(*)") && strings.Contains(sql, "deleted_at")
-	}), mock.Anything).Return(mockRow)
+	res := RunCleanupTasks(context.Background(), mockDB)
 
-	mockRow.On("Scan", mock.Anything).Run(func(args mock.Arguments) {
-		if count, ok := args[0].(*int); ok {
-			*count = 3
-		}
-	}).Return(nil)
-
-	ctx := context.Background()
-	RunCleanupTasks(ctx, mockDB)
-
+	assert.Equal(t, CleanupResult{UnlockedUsers: 5, DeletedNotes: 3}, res)
 	mockDB.AssertExpectations(t)
 }
 
-func TestRunCleanupTasks_ErrorHandling(t *testing.T) {
+func TestRunCleanupTasksNamesFailedStepsAndKeepsGoing(t *testing.T) {
 	mockDB := &MockDatabase{}
-
-	// Mock failed login attempts reset error
 	mockDB.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
 		return strings.Contains(sql, "UPDATE users")
-	}), mock.Anything).Return(int64(0), assert.AnError)
-
-	// Mock cleanup function call error
+	})).Return(int64(0), assert.AnError)
 	mockDB.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return strings.Contains(sql, "cleanup_old_deleted_notes")
-	}), mock.Anything).Return(int64(0), assert.AnError)
+		return strings.Contains(sql, "DELETE FROM notes")
+	})).Return(int64(2), nil)
 
-	// Mock count query (should still run even with error)
-	mockRow := &MockRow{}
-	mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return strings.Contains(sql, "SELECT COUNT(*)")
-	}), mock.Anything).Return(mockRow)
+	res := RunCleanupTasks(context.Background(), mockDB)
 
-	mockRow.On("Scan", mock.Anything).Return(assert.AnError)
-
-	ctx := context.Background()
-	// Should not panic even with errors
-	RunCleanupTasks(ctx, mockDB)
-
+	assert.Equal(t, []string{"lockouts"}, res.FailedSteps)
+	assert.Equal(t, int64(2), res.DeletedNotes, "a failed step doesn't stop the next one")
 	mockDB.AssertExpectations(t)
 }
