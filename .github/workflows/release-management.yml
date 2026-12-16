@@ -35,7 +35,7 @@ env:
 jobs:
   # Determine next version
   version-calculation:
-    name: 📊 Calculate Next Version
+    name: Calculate Next Version
     runs-on: ubuntu-latest
     outputs:
       current_version: ${{ steps.current.outputs.version }}
@@ -155,16 +155,16 @@ jobs:
 
           # Check if version already exists
           if git rev-parse "$NEXT" >/dev/null 2>&1; then
-            echo "❌ Version $NEXT already exists!"
+            echo "Version $NEXT already exists!"
             exit 1
           fi
 
-          echo "✅ Version validation passed"
-          echo "📈 Version bump: $CURRENT → $NEXT"
+          echo "Version validation passed"
+          echo "Version bump: $CURRENT → $NEXT"
 
   # Run tests before release (unless skipped)
   pre-release-tests:
-    name: 🧪 Pre-release Tests
+    name: Pre-release Tests
     runs-on: ubuntu-latest
     needs: version-calculation
     if: github.event.inputs.skip_tests != 'true'
@@ -253,7 +253,7 @@ jobs:
 
   # Create the release
   create-release:
-    name: 🎉 Create Release
+    name: Create Release
     runs-on: ubuntu-latest
     needs: [version-calculation, pre-release-tests]
     if: always() && (needs.pre-release-tests.result == 'success' || github.event.inputs.skip_tests == 'true')
@@ -290,11 +290,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ needs.version-calculation.outputs.next_version }}
-          name: 🚀 Release ${{ needs.version-calculation.outputs.next_version }}
+          name: Release ${{ needs.version-calculation.outputs.next_version }}
           body: |
             ${{ github.event.inputs.release_notes || needs.version-calculation.outputs.changelog }}
 
-            ## 📦 Container Images
+            ## Container Images
 
             Pull the latest images:
             ```bash
@@ -302,7 +302,7 @@ jobs:
             docker pull ghcr.io/${{ github.repository }}/frontend:${{ needs.version-calculation.outputs.next_version }}
             ```
 
-            ## 🚀 Quick Deploy
+            ## Quick Deploy
 
             ```bash
             # Deploy this specific version
@@ -315,17 +315,17 @@ jobs:
 
             ---
 
-            🤖 *This release was created automatically by [GitHub Actions](https://github.com/${{ github.repository }}/actions)*
+            *This release was created automatically by [GitHub Actions](https://github.com/${{ github.repository }}/actions)*
 
             ---
 
-            ## 🧑‍💻 Community
-            - 🐛 Report bugs: https://github.com/${{ github.repository }}/issues/new?template=bug_report.md
-            - 💡 Request features: https://github.com/${{ github.repository }}/issues/new?template=feature_request.md
-            - 📝 Docs improvements: https://github.com/${{ github.repository }}/issues/new?template=docs_improvement.md
-            - 💬 Discussions (Q&A/ideas/design): https://github.com/${{ github.repository }}/discussions
+            ## Community
+            - Report bugs: https://github.com/${{ github.repository }}/issues/new?template=bug_report.md
+            - Request features: https://github.com/${{ github.repository }}/issues/new?template=feature_request.md
+            - Docs improvements: https://github.com/${{ github.repository }}/issues/new?template=docs_improvement.md
+            - Discussions (Q&A/ideas/design): https://github.com/${{ github.repository }}/discussions
           # Requires Railway (disabled). Release-notes section, restore inside `body` above:
-          #   ## 🚄 Railway Deploy (Manual)
+          #   ## Railway Deploy (Manual)
           #   - Run the manual Railway deploy workflow from Actions: https://github.com/${{ github.repository }}/actions/workflows/railway-deploy.yml
           #   - Choose target (backend|frontend|both) and environment. Requires repository secret `RAILWAY_TOKEN`.
           draft: false
@@ -333,18 +333,18 @@ jobs:
 
   # Container build info (automatic trigger via release event)
   container-build-info:
-    name: 🐳 Container Build Info
+    name: Container Build Info
     runs-on: ubuntu-latest
     needs: [version-calculation, create-release]
 
     steps:
       - name: Container build notification
         run: |
-          echo "📦 Container build workflow will be triggered automatically by the release event"
-          echo "🔗 Check build progress: https://github.com/${{ github.repository }}/actions/workflows/ci-container-build.yml"
+          echo "Container build workflow will be triggered automatically by the release event"
+          echo "Check build progress: https://github.com/${{ github.repository }}/actions/workflows/ci-container-build.yml"
 
           VERSION="${{ needs.version-calculation.outputs.next_version }}"
-          echo "📦 Containers will be available at:"
+          echo "Containers will be available at:"
           echo "   - ghcr.io/${{ github.repository }}/backend:${VERSION}"
           echo "   - ghcr.io/${{ github.repository }}/frontend:${VERSION}"
 
@@ -354,7 +354,7 @@ jobs:
 
   # Post-release tasks
   post-release:
-    name: 📋 Post-release Tasks
+    name: Post-release Tasks
     runs-on: ubuntu-latest
     needs: [version-calculation, create-release, container-build-info]
     if: always() && needs.create-release.result == 'success'
@@ -384,8 +384,8 @@ jobs:
         uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7.0.11
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          commit-message: "🔖 Bump version to ${{ needs.version-calculation.outputs.next_version }}"
-          title: "🔖 Version bump to ${{ needs.version-calculation.outputs.next_version }}"
+          commit-message: "chore(release): bump version to ${{ needs.version-calculation.outputs.next_version }}"
+          title: "chore(release): bump version to ${{ needs.version-calculation.outputs.next_version }}"
           body: |
             Automated version bump after release ${{ needs.version-calculation.outputs.next_version }}
 
@@ -402,24 +402,24 @@ jobs:
       - name: Create release summary
         run: |
           {
-            echo "## 🎉 Release ${{ needs.version-calculation.outputs.next_version }} Created Successfully!"
+            echo "## Release ${{ needs.version-calculation.outputs.next_version }} Created Successfully!"
             echo ""
-            echo "### 📊 Release Details:"
+            echo "### Release Details:"
             echo "- **Previous Version**: ${{ needs.version-calculation.outputs.current_version }}"
             echo "- **New Version**: ${{ needs.version-calculation.outputs.next_version }}"
             echo "- **Release Type**: ${{ github.event.inputs.version_type }}"
             echo "- **Release ID**: ${{ needs.create-release.outputs.release_id }}"
             echo ""
-            echo "### 🔗 Links:"
-            echo "- [📋 View Release](https://github.com/${{ github.repository }}/releases/tag/${{ needs.version-calculation.outputs.next_version }})"
-            echo "- [📦 View Packages](https://github.com/${{ github.repository }}/pkgs/container)"
-            echo "- [🔄 Build Workflow](https://github.com/${{ github.repository }}/actions/workflows/ci-container-build.yml)"
+            echo "### Links:"
+            echo "- [View Release](https://github.com/${{ github.repository }}/releases/tag/${{ needs.version-calculation.outputs.next_version }})"
+            echo "- [View Packages](https://github.com/${{ github.repository }}/pkgs/container)"
+            echo "- [Build Workflow](https://github.com/${{ github.repository }}/actions/workflows/ci-container-build.yml)"
             # Requires Railway (disabled):
-            # echo "- [🚄 Railway Deploy (Manual)](https://github.com/${{ github.repository }}/actions/workflows/railway-deploy.yml)" >> "$GITHUB_STEP_SUMMARY"
+            # echo "- [Railway Deploy (Manual)](https://github.com/${{ github.repository }}/actions/workflows/railway-deploy.yml)" >> "$GITHUB_STEP_SUMMARY"
             echo ""
-            echo "### 🚀 Next Steps:"
-            echo "1. ✅ **Release created and tagged**"
-            echo "2. ⏳ **Container images building** (check build workflow)"
-            echo "3. 🔄 **Version bump PR created** (can be auto-merged)"
-            echo "4. 🚀 **Ready for deployment** once containers are built"
+            echo "### Next Steps:"
+            echo "1. **Release created and tagged**"
+            echo "2. **Container images building** (check build workflow)"
+            echo "3. **Version bump PR created** (can be auto-merged)"
+            echo "4. **Ready for deployment** once containers are built"
           } >> "$GITHUB_STEP_SUMMARY"

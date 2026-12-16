@@ -25,7 +25,7 @@ env:
 
 jobs:
   build-and-push:
-    name: 🐳 Build & Push Images
+    name: Build & Push Images
     runs-on: ubuntu-latest
 
     permissions:
@@ -123,7 +123,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
 
   deployment-summary:
-    name: 🚀 Deployment Summary
+    name: Deployment Summary
     runs-on: ubuntu-latest
     needs: build-and-push
     if: always()
@@ -138,17 +138,17 @@ jobs:
           REPO="${{ github.repository }}"
 
           {
-            echo "## 🎉 Container Build Complete!"
+            echo "## Container Build Complete!"
             echo ""
-            echo "### 📦 Container Images:"
+            echo "### Container Images:"
             if [[ -n "$BACKEND_IMG" ]]; then echo "- **Backend**: \`$BACKEND_IMG\`"; fi
             if [[ -n "$FRONTEND_IMG" ]]; then echo "- **Frontend**: \`$FRONTEND_IMG\`"; fi
             echo ""
-            echo "### 🔐 Image Digests:"
+            echo "### Image Digests:"
             if [[ -n "$BACKEND_DIGEST" ]]; then echo "- **Backend**: \`$BACKEND_DIGEST\`"; fi
             if [[ -n "$FRONTEND_DIGEST" ]]; then echo "- **Frontend**: \`$FRONTEND_DIGEST\`"; fi
             echo ""
-            echo "### 🚀 Quick Deploy:"
+            echo "### Quick Deploy:"
             # Quoted heredoc: backticks are literal here
             cat <<'MD'
           ```bash
@@ -158,6 +158,6 @@ jobs:
           ```
           MD
             echo ""
-            echo "### 🔗 Container Registry:"
+            echo "### Container Registry:"
             echo "[View packages](https://github.com/$REPO/pkgs/container)"
           } >> "$GITHUB_STEP_SUMMARY"

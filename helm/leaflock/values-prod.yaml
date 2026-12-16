@@ -1,6 +1,5 @@
 # Production environment overrides
 
-# Production scaling for backend
 backend:
   replicaCount: 3
   resources:
@@ -11,7 +10,6 @@ backend:
       cpu: 1000m
       memory: 1Gi
 
-  # Enable HPA for production
   autoscaling:
     enabled: true
     minReplicas: 3
@@ -19,16 +17,13 @@ backend:
     targetCPUUtilizationPercentage: 60
     targetMemoryUtilizationPercentage: 70
 
-  # Enable PDB for production
   podDisruptionBudget:
     enabled: true
     minAvailable: 2
 
-  # Production node selection
   nodeSelector:
     node-role.kubernetes.io/worker: "true"
 
-  # Production tolerations
   tolerations:
     - key: "node-role.kubernetes.io/worker"
       operator: "Equal"
@@ -59,7 +54,6 @@ frontend:
       cpu: 500m
       memory: 512Mi
 
-  # Enable HPA for production
   autoscaling:
     enabled: true
     minReplicas: 3
@@ -67,12 +61,10 @@ frontend:
     targetCPUUtilizationPercentage: 60
     targetMemoryUtilizationPercentage: 70
 
-  # Enable PDB for production
   podDisruptionBudget:
     enabled: true
     minAvailable: 2
 
-  # Production node selection
   nodeSelector:
     node-role.kubernetes.io/worker: "true"
 
@@ -90,7 +82,6 @@ frontend:
                     - leaflock-frontend
             topologyKey: kubernetes.io/hostname
 
-# Production ingress with SSL termination
 ingress:
   enabled: true
   className: "nginx"
@@ -120,7 +111,6 @@ ingress:
       hosts:
         - leaflock.app
 
-# Production configuration
 config:
   backend:
     appEnv: "production"
@@ -132,11 +122,9 @@ config:
     maxLoginAttempts: 3
     lockoutMinutes: 30
 
-# Enable strict network policies in production
 networkPolicy:
   enabled: true
 
-# PostgreSQL production configuration
 postgresql:
   # Use existing secret for passwords
   auth:
@@ -148,7 +136,6 @@ postgresql:
   tls:
     enabled: true
 
-  # Production resources
   resources:
     requests:
       cpu: 500m
@@ -157,23 +144,19 @@ postgresql:
       cpu: 2000m
       memory: 4Gi
 
-  # Production storage
   persistence:
     size: 100Gi
     storageClass: "fast-ssd"
 
-  # Production node selection
   nodeSelector:
     node-role.kubernetes.io/database: "true"
 
-  # Production tolerations
   tolerations:
     - key: "node-role.kubernetes.io/database"
       operator: "Equal"
       value: "true"
       effect: "NoSchedule"
 
-  # Production PostgreSQL configuration
   configuration: |
     # Connection settings
     max_connections = 200
@@ -208,7 +191,6 @@ postgresql:
     # Security settings
     password_encryption = 'scram-sha-256'
 
-# Redis production configuration
 redis:
   # Use existing secret for passwords
   auth:
@@ -221,7 +203,6 @@ redis:
     - FLUSHALL
     - DEBUG
 
-  # Production resources
   resources:
     requests:
       cpu: 200m
@@ -230,23 +211,19 @@ redis:
       cpu: 1000m
       memory: 2Gi
 
-  # Production storage
   persistence:
     size: 20Gi
     storageClass: "fast-ssd"
 
-  # Production node selection
   nodeSelector:
     node-role.kubernetes.io/cache: "true"
 
-  # Production tolerations
   tolerations:
     - key: "node-role.kubernetes.io/cache"
       operator: "Equal"
       value: "true"
       effect: "NoSchedule"
 
-  # Production Redis configuration
   configuration: |
     # Connection
     tcp-keepalive 300
@@ -270,7 +247,6 @@ redis:
     # Logging
     loglevel notice
 
-# Enable monitoring in production
 monitoring:
   enabled: true
   serviceMonitor:

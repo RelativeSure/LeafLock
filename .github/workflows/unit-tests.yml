@@ -74,7 +74,7 @@ jobs:
         if: always()
         run: |
           echo "## Backend Unit Tests" >> "$GITHUB_STEP_SUMMARY"
-          echo "✅ All backend unit tests passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "All backend unit tests passed" >> "$GITHUB_STEP_SUMMARY"
 
   frontend-tests:
     name: Frontend Unit Tests
@@ -108,4 +108,4 @@ jobs:
         if: always()
         run: |
           echo "## Frontend Unit Tests" >> "$GITHUB_STEP_SUMMARY"
-          echo "✅ All frontend unit tests passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "All frontend unit tests passed" >> "$GITHUB_STEP_SUMMARY"

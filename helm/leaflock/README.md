@@ -1,15 +1,14 @@
 # LeafLock Helm Chart
 
-A production-ready Helm chart for deploying the LeafLock application with end-to-end encryption, zero-knowledge architecture, and enterprise-grade security features.
+Helm chart for LeafLock. Note titles and content are encrypted in the browser (XChaCha20-Poly1305); the server stores ciphertext.
 
-## Features
+## What the chart deploys
 
-- **Zero-Knowledge Architecture**: Server never sees plaintext data
-- **End-to-End Encryption**: XChaCha20-Poly1305 client-side encryption
-- **PostgreSQL 19 & Redis 8**: Bundled as StatefulSets using the official `postgres` and `redis` images, pinned by digest
-- **Production-Ready**: Auto-scaling, pod disruption budgets, network policies
-- **Security First**: RBAC, security contexts, network isolation
-- **GitOps Ready**: Environment-specific configurations and monitoring integration
+- Backend and frontend Deployments, with an optional HorizontalPodAutoscaler and PodDisruptionBudget.
+- PostgreSQL 19 and Redis 8 as StatefulSets on the official `postgres` and `redis` images, pinned by digest. Point `externalDatabase` / `externalRedis` at your own instead.
+- NetworkPolicies, RBAC and restricted security contexts.
+- Optional Ingress, ServiceMonitor, PrometheusRule and a backup CronJob.
+- Per-environment values in `values-dev.yaml` and `values-prod.yaml`.
 
 ## Prerequisites
 
@@ -281,60 +280,25 @@ frontend:
     maxReplicas: 10
 ```
 
-## Security Best Practices
+## Security
 
-### 1. Secret Management
+### Secrets
 
-Never store secrets in values files. Use one of these approaches:
+Keep `AUTH_SECRET` and the database and SMTP passwords out of values files. Create a Kubernetes Secret yourself, or with a tool that writes one (External Secrets, Sealed Secrets), and set `secrets.existingSecret`. `secrets.existingSecretKey` names the key that holds `AUTH_SECRET` (default `auth-secret`). Changing `AUTH_SECRET` signs everyone out and makes share links and templates unreadable.
 
-#### External Secret Management
-```bash
-# Using external-secrets operator
-kubectl apply -f - <<EOF
-apiVersion: external-secrets.io/v1beta1
-kind: SecretStore
-metadata:
-  name: vault-backend
-  namespace: leaflock
-spec:
-  vault:
-    server: "https://vault.example.com"
-    path: "secret"
-    version: "v2"
-    auth:
-      kubernetes:
-        mountPath: "kubernetes"
-        role: "leaflock"
-EOF
-```
+### Network
 
-#### Sealed Secrets
-```bash
-# Using sealed-secrets
-kubectl create secret generic leaflock-auth \
-  --from-literal=auth-secret="$(openssl rand -base64 48)" \
-  --dry-run=client -o yaml | \
-  kubeseal -o yaml > sealed-secret.yaml
-```
+With `networkPolicy.enabled`:
 
-### 2. Network Security
-
-The chart implements defense-in-depth networking:
-
-- **Ingress**: Only allows HTTPS traffic
 - **Frontend**: Can only communicate with backend
 - **Backend**: Can only access database and cache
 - **Database/Cache**: Only accept connections from backend
 
-### 3. Pod Security
+### Pods
 
-All pods run with:
-- Non-root user
-- Read-only root filesystem
-- Dropped capabilities
-- Security context constraints
+All pods run as a non-root user with a read-only root filesystem and all capabilities dropped.
 
-### 4. TLS Everywhere
+### TLS
 
 - Ingress terminates TLS
 - PostgreSQL uses TLS when `postgresql.tls.enabled` is true (set in `values-prod.yaml`); the backend then connects with `sslmode=require`
@@ -342,6 +306,8 @@ All pods run with:
 ## Monitoring and Observability
 
 ### Prometheus Integration
+
+The backend doesn't serve `/metrics` yet, so the ServiceMonitor finds nothing to scrape. Whether to add the endpoint or drop the ServiceMonitor is still open (#873).
 
 ```yaml
 monitoring:
@@ -480,17 +446,12 @@ helm template leaflock ./helm/leaflock | kubectl apply --dry-run=client -f -
 
 ## Contributing
 
-1. Fork the repository
-2. Create feature branch
-3. Update chart version in `Chart.yaml`
-4. Test changes with `helm template` and `helm lint`
-5. Submit pull request
+See `AGENTS.md` in the repository root. For chart changes: bump the version in `Chart.yaml`, run `helm lint` and `helm template`, and install on a throwaway kind cluster.
 
 ## Support
 
 For issues and questions:
 
-- **Documentation**: Check this README and inline comments
 - **Issues**: Open GitHub issue with debug output
 - **Security**: Email <security@leaflock.app> for vulnerabilities
 

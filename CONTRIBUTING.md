@@ -10,10 +10,10 @@ Thanks for your interest in improving LeafLock! We welcome bug fixes, new featur
 
 ## Development Quick Start
 
-- Backend: `make -C backend test` (see backend/Makefile). Coverage gate: 72%.
+- Backend: `make -C backend test` (see backend/Makefile). Coverage gate: 50% (`COVERAGE_THRESHOLD`).
 - Frontend: `cd frontend && pnpm install && pnpm test`
 - Local stack: `docker compose up -d --build` (stop with `docker compose down`)
-- Developer setup helper: `./scripts/dev-setup.sh`
+- Git hooks (gitleaks and formatting): `pre-commit install`
 - Railway deployment: see `docs/src/content/docs/deployment/railway.mdx`
 
 ## Style & Quality

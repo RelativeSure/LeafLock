@@ -30,7 +30,6 @@ BINARY_UNIX=$(BINARY_NAME)_unix
 TEST_TIMEOUT=10m
 INTEGRATION_TEST_TAG=integration
 SECURITY_TEST_TAG=security
-# Keep this in sync with the documented backend goal in TEST_COVERAGE_SUCCESS.md
 COVERAGE_THRESHOLD=50
 
 # Database test parameters
