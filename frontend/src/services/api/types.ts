@@ -159,6 +159,8 @@ export interface ShareLink {
   /** Only in the create response: the server keeps a hash and can't show it again (#874) */
   token?: string
   note_id: string
+  /** Only in GET /share-links: the note title as stored, encrypted with the user's key (#878) */
+  title_encrypted?: string
   permission: string
   expires_at?: string
   max_uses?: number

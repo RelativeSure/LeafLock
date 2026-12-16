@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
@@ -230,8 +231,8 @@ func (suite *ShareLinksHandlerTestSuite) TestGetAllUserShareLinks() {
 		return suite.handler.GetAllUserShareLinks(c)
 	})
 
-	titleEncrypted, err := suite.cryptoSvc.Encrypt([]byte("Shared Note"))
-	suite.Require().NoError(err)
+	// Encrypted in the browser with the user's key: the server passes it on (#878)
+	titleEncrypted := []byte("client-ciphertext-of-the-title")
 
 	linkID := uuid.New()
 	noteID := suite.noteID
@@ -298,7 +299,8 @@ func (suite *ShareLinksHandlerTestSuite) TestGetAllUserShareLinks() {
 	suite.Require().NoError(json.NewDecoder(resp.Body).Decode(&payload))
 	links := payload["share_links"]
 	suite.Require().Len(links, 1)
-	suite.Equal("Shared Note", links[0]["note_title"])
+	suite.Equal(base64.StdEncoding.EncodeToString(titleEncrypted), links[0]["title_encrypted"])
+	suite.NotContains(links[0], "note_title")
 	suite.Equal(linkID.String(), links[0]["id"])
 	suite.NotContains(links[0], "token")
 	suite.NotContains(links[0], "share_url")
