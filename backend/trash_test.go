@@ -227,68 +227,26 @@ func (suite *TrashHandlerTestSuite) TestInvalidNoteID() {
 
 // Test cleanup function
 func TestCleanupOldDeletedNotes(t *testing.T) {
-	// Test the function call structure
 	mockDB := &MockDB{}
-
-	// Mock both cleanup functions since runCleanupTasks calls both
-	mockResult1 := &MockResult{}
-	mockResult1.On("RowsAffected").Return(int64(0))
-	mockResult2 := &MockResult{}
-	mockResult2.On("RowsAffected").Return(int64(0))
+	none := &MockResult{}
+	none.On("RowsAffected").Return(int64(0))
 
 	ctx := context.Background()
 	mockDB.On("Exec", ctx, mock.MatchedBy(func(sql string) bool {
 		return strings.Contains(sql, "UPDATE users")
-	})).Return(mockResult1, nil)
-	mockDB.On("Exec", ctx, "SELECT cleanup_old_deleted_notes()").Return(mockResult2, nil)
-
-	// Mock the count query for deleted notes
-	mockRow := &MockRow{}
-	mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "COUNT(*)")
-	})).Return(mockRow)
-	mockRow.On("Scan", mock.Anything).Run(func(args mock.Arguments) {
-		*args[0].(*int) = 0
-	}).Return(nil)
+	})).Return(none, nil)
+	deleteTrash := mock.MatchedBy(func(sql string) bool {
+		return strings.Contains(sql, "DELETE FROM notes") && strings.Contains(sql, "30 days")
+	})
+	mockDB.On("Exec", ctx, deleteTrash).Return(none, nil)
 
 	runCleanupTasks(ctx, mockDB)
 
-	// Verify cleanup function was called
-	mockDB.AssertCalled(t, "Exec", ctx, "SELECT cleanup_old_deleted_notes()")
+	// The deletion runs as a DELETE whose row count is logged (#873)
+	mockDB.AssertCalled(t, "Exec", ctx, deleteTrash)
 }
 
 // Test background cleanup service
-func TestBackgroundCleanupService(t *testing.T) {
-	mockDB := &MockDB{}
-
-	// Mock cleanup calls - setup multiple results since the function calls both cleanup functions
-	mockResult1 := &MockResult{}
-	mockResult1.On("RowsAffected").Return(int64(0))
-	mockResult2 := &MockResult{}
-	mockResult2.On("RowsAffected").Return(int64(0))
-
-	mockDB.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return strings.Contains(sql, "UPDATE users")
-	})).Return(mockResult1, nil)
-	mockDB.On("Exec", mock.Anything, "SELECT cleanup_old_deleted_notes()").Return(mockResult2, nil)
-
-	// Mock count query for deleted notes
-	mockRow := &MockRow{}
-	mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "COUNT(*)")
-	})).Return(mockRow)
-	mockRow.On("Scan", mock.Anything).Run(func(args mock.Arguments) {
-		*args[0].(*int) = 5
-	}).Return(nil)
-
-	// Test cleanup task execution
-	ctx := context.Background()
-	runCleanupTasks(ctx, mockDB)
-
-	// Verify all cleanup functions were called
-	// Session cleanup removed - now handled by Redis TTL
-	mockDB.AssertCalled(t, "Exec", ctx, "SELECT cleanup_old_deleted_notes()")
-}
 
 // Helper function for string matching
 func contains(str, substr string) bool {
