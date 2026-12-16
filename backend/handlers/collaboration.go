@@ -459,10 +459,12 @@ func (h *CollaborationHandler) auditLog(userID uuid.UUID, action string, metadat
 		return
 	}
 
+	// metadata is jsonb; the old metadata_encrypted column doesn't exist, so
+	// this insert used to fail and nothing was recorded (#877)
 	if _, err := h.db.Exec(ctx, `
-		INSERT INTO audit_log (user_id, action, resource_type, metadata_encrypted)
+		INSERT INTO audit_log (user_id, action, resource_type, metadata)
 		VALUES ($1, $2, $3, $4)`,
-		userID, action, "collaboration", metadataJSON,
+		userID, action, "collaboration", string(metadataJSON),
 	); err != nil {
 		metrics.IncrementError("audit_log", "collaboration")
 	}

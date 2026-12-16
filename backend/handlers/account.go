@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"log"
 	"time"
@@ -192,7 +193,7 @@ func (h *AccountHandler) DeleteAccount(c *fiber.Ctx) error {
 	}
 
 	if !crypto.VerifyPassword(req.Password, passwordHash) {
-		h.logAudit(ctx, userID, "account.delete_failed", "user", userID, c)
+		h.logAudit(ctx, &userID, "account.delete_failed", "user", userID, c)
 		return c.Status(401).JSON(fiber.Map{"error": "Invalid password"})
 	}
 
@@ -215,15 +216,18 @@ func (h *AccountHandler) DeleteAccount(c *fiber.Ctx) error {
 		{"DELETE FROM tags WHERE user_id = $1", []interface{}{userID}},
 		{"DELETE FROM folders WHERE user_id = $1", []interface{}{userID}},
 		{"DELETE FROM templates WHERE user_id = $1", []interface{}{userID}},
-		{"DELETE FROM user_sessions WHERE user_id = $1", []interface{}{userID}},
 		{"DELETE FROM audit_log WHERE user_id = $1", []interface{}{userID}},
 		{"DELETE FROM password_reset_tokens WHERE user_id = $1", []interface{}{userID}},
 		{"DELETE FROM user_roles WHERE user_id = $1", []interface{}{userID}},
 	}
 
+	// Stop at the first failure: Postgres aborts the transaction, so every
+	// later statement would fail too. A statement for a table that no longer
+	// exists (user_sessions) made every deletion return 500 (#877).
 	for _, stmt := range cleanupStatements {
 		if _, err := tx.Exec(ctx, stmt.query, stmt.args...); err != nil {
-			log.Printf("Error executing cleanup statement (%s): %v", stmt.query, err)
+			log.Printf("Account deletion failed at %q: %v", stmt.query, err)
+			return c.Status(500).JSON(fiber.Map{"error": "Failed to delete account"})
 		}
 	}
 
@@ -291,10 +295,12 @@ func (h *AccountHandler) DeleteAccount(c *fiber.Ctx) error {
 		}
 	}
 
-	// Log audit event (will be deleted but good for debugging)
-	h.logAudit(ctx, userID, "account.deleted", "user", userID, c)
+	// The user's own audit rows were erased above. This entry keeps only the
+	// deleted account's ID in resource_id: user_id references users, and the
+	// row is gone (#877).
+	h.logAudit(ctx, nil, "account.deleted", "user", userID, c)
 
-	log.Printf("Account deleted successfully: %s", userID)
+	log.Printf("Account deleted")
 
 	return c.JSON(fiber.Map{
 		"success": true,
@@ -574,7 +580,7 @@ func (h *AccountHandler) ExportData(c *fiber.Ctx) error {
 	}
 
 	// Log audit event
-	h.logAudit(ctx, userID, "account.exported", "user", userID, c)
+	h.logAudit(ctx, &userID, "account.exported", "user", userID, c)
 
 	response := ExportDataResponse{
 		ExportVersion: "1.0",
@@ -590,23 +596,18 @@ func (h *AccountHandler) ExportData(c *fiber.Ctx) error {
 	return c.JSON(response)
 }
 
-func (h *AccountHandler) logAudit(ctx context.Context, userID uuid.UUID, action, resourceType string, resourceID uuid.UUID, c *fiber.Ctx) {
-	encryptedIP, err := h.crypto.Encrypt([]byte(utils.ClientIP(c)))
-	if err != nil {
-		log.Printf("failed to encrypt audit log IP: %v", err)
-		encryptedIP = nil
-	}
-	encryptedUA, err := h.crypto.Encrypt([]byte(c.Get("User-Agent")))
-	if err != nil {
-		log.Printf("failed to encrypt audit log user agent: %v", err)
-		encryptedUA = nil
-	}
+// logAudit records an account action. actor is nil when the user no longer
+// exists (account.deleted). IP and user agent are stored as SHA-256 hashes,
+// like the auth audit entries.
+func (h *AccountHandler) logAudit(ctx context.Context, actor *uuid.UUID, action, resourceType string, resourceID uuid.UUID, c *fiber.Ctx) {
+	ipHash := sha256.Sum256([]byte(utils.ClientIP(c)))
+	uaHash := sha256.Sum256([]byte(c.Get("User-Agent")))
 
 	if _, err := h.db.Exec(ctx, `
-        INSERT INTO audit_log (user_id, action, resource_type, resource_id, ip_address_encrypted, user_agent_encrypted)
+        INSERT INTO audit_log (user_id, action, resource_type, resource_id, ip_address_hash, user_agent_hash)
         VALUES ($1, $2, $3, $4, $5, $6)`,
-		userID, action, resourceType, resourceID, encryptedIP, encryptedUA,
+		actor, action, resourceType, resourceID, ipHash[:], uaHash[:],
 	); err != nil {
-		log.Printf("failed to write audit log entry: %v", err)
+		log.Printf("Warning: writing audit log entry %s failed: %v", action, err)
 	}
 }
