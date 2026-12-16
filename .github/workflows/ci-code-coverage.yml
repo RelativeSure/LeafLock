@@ -166,23 +166,22 @@ jobs:
 
             # Check lines coverage
             if (( $(echo "$LINES < $THRESHOLD" | bc -l) )); then
-              echo "❌ Lines coverage ${LINES}% is below threshold ${THRESHOLD}%"
+              echo "Lines coverage ${LINES}% is below threshold ${THRESHOLD}%"
               exit 1
             fi
 
             # Check statements coverage
             if (( $(echo "$STATEMENTS < $THRESHOLD" | bc -l) )); then
-              echo "❌ Statements coverage ${STATEMENTS}% is below threshold ${THRESHOLD}%"
+              echo "Statements coverage ${STATEMENTS}% is below threshold ${THRESHOLD}%"
               exit 1
             fi
 
-            echo "✅ Coverage meets threshold ${THRESHOLD}%"
+            echo "Coverage meets threshold ${THRESHOLD}%"
             echo "   - Lines: ${LINES}%"
             echo "   - Statements: ${STATEMENTS}%"
             echo "   - Branches: ${BRANCHES}%"
-            echo "🎯 Target: 90% | Current: ~78% | Status: Good baseline"
           else
-            echo "❌ Coverage summary not found"
+            echo "Coverage summary not found"
             exit 1
           fi
 

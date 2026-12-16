@@ -15,7 +15,7 @@ concurrency:
 jobs:
   # Backend checks (when backend files change)
   backend-checks:
-    name: 🔍 Backend Checks
+    name: Backend Checks
     runs-on: ubuntu-latest
     timeout-minutes: 6
     if: |
@@ -25,20 +25,20 @@ jobs:
       contains(github.event.pull_request.changed_files, 'backend/')
     
     steps:
-      - name: 📥 Checkout code
+      - name: Checkout code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - name: 🔧 Setup Go
+      - name: Setup Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: '1.25'
           cache-dependency-path: backend/go.sum
 
-      - name: 📦 Install dependencies
+      - name: Install dependencies
         working-directory: backend
         run: go mod download
 
-      - name: 🔍 Quick Checks
+      - name: Quick Checks
         working-directory: backend
         run: |
           # Format check (fast)
@@ -50,11 +50,11 @@ jobs:
           # Unit tests (fast/short)
           go test -short -timeout=3m ./...
           
-          echo "✅ Backend checks passed (format, vet, unit tests only)"
+          echo "Backend checks passed (format, vet, unit tests only)"
 
   # Frontend checks (when frontend files change)
   frontend-checks:
-    name: 🔍 Frontend Checks
+    name: Frontend Checks
     runs-on: ubuntu-latest
     timeout-minutes: 6
     if: |
@@ -64,26 +64,26 @@ jobs:
       contains(github.event.pull_request.changed_files, 'frontend/')
     
     steps:
-      - name: 📥 Checkout code
+      - name: Checkout code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - name: 🔧 Setup pnpm
+      - name: Setup pnpm
         uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 10.24.0
 
-      - name: 🔧 Setup Node.js
+      - name: Setup Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 26
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
-      - name: 📦 Install dependencies
+      - name: Install dependencies
         working-directory: frontend
         run: pnpm install --frozen-lockfile
 
-      - name: 🔍 Quick Checks
+      - name: Quick Checks
         working-directory: frontend
         run: |
           # Type check (fast)
@@ -95,11 +95,11 @@ jobs:
           # Quick tests (unit tests only)
           pnpm test --run="*test*" --exclude="**/integration/**" --maxWorkers=2 --timeout=8000
           
-          echo "✅ Frontend checks passed (type-check, format, unit tests only)"
+          echo "Frontend checks passed (type-check, format, unit tests only)"
 
   # Documentation/Config checks (when docs/config files change)
   docs-config-checks:
-    name: 🔍 Docs/Config Checks
+    name: Docs/Config Checks
     runs-on: ubuntu-latest
     timeout-minutes: 3
     if: |
@@ -111,10 +111,10 @@ jobs:
       contains(github.event.head_commit.modified, 'helm/')
     
     steps:
-      - name: 📥 Checkout code
+      - name: Checkout code
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - name: 🔍 Validate Documentation
+      - name: Validate Documentation
         run: |
           # Check for broken links in markdown files (quick check)
           find docs/ -name "*.md" -exec echo "Checking {}" \; -exec head -5 {} \;
@@ -122,18 +122,4 @@ jobs:
           # Validate docker-compose syntax
           docker-compose config > /dev/null
           
-          echo "✅ Documentation/config checks passed"
-
-  # Summary job
-  summary:
-    name: 📋 CI Summary
-    runs-on: ubuntu-latest
-    needs: [backend-checks, frontend-checks, docs-config-checks]
-    if: always()
-    steps:
-      - name: 📊 Report Results
-        run: |
-          echo "✅ Combined CI completed"
-          echo "Backend checks: ${{ needs.backend-checks.result }}"
-          echo "Frontend checks: ${{ needs.frontend-checks.result }}"
-          echo "Docs/config checks: ${{ needs.docs-config-checks.result }}"
+          echo "Documentation/config checks passed"
