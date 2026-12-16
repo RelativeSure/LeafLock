@@ -378,7 +378,6 @@ func (h *ShareLinksHandler) GetAllUserShareLinks(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()
 
-	// Get all user's share links with note titles
 	rows, err := h.db.Query(ctx, `
 		SELECT sl.id, sl.note_id, n.title_encrypted, sl.permission,
 			   sl.expires_at, sl.max_uses, sl.use_count, sl.is_active,
@@ -412,21 +411,17 @@ func (h *ShareLinksHandler) GetAllUserShareLinks(c *fiber.Ctx) error {
 			continue
 		}
 
-		// Decrypt note title
-		title, err := h.crypto.Decrypt(titleEncrypted)
-		if err != nil {
-			title = []byte("(Encrypted)")
-		}
-
+		// Titles are encrypted in the browser with the user's key; the server
+		// can't read them, so the client decrypts this like the notes list (#878)
 		linkData := fiber.Map{
-			"id":           linkID.String(),
-			"note_id":      noteID.String(),
-			"note_title":   string(title),
-			"permission":   permission,
-			"use_count":    useCount,
-			"is_active":    isActive,
-			"has_password": hasPassword,
-			"created_at":   createdAt.Format(time.RFC3339),
+			"id":              linkID.String(),
+			"note_id":         noteID.String(),
+			"title_encrypted": titleEncrypted,
+			"permission":      permission,
+			"use_count":       useCount,
+			"is_active":       isActive,
+			"has_password":    hasPassword,
+			"created_at":      createdAt.Format(time.RFC3339),
 		}
 
 		if expiresAt != nil {
