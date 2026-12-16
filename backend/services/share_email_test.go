@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"leaflock/config"
 	"leaflock/database"
 )
 
@@ -48,4 +49,9 @@ func TestNoteSharedTemplateHasNoTitleAndNoLeftoverPlaceholders(t *testing.T) {
 	}
 	require.Contains(t, textBody, "Bob shared a note with you")
 	require.Contains(t, htmlBody, `href="https://notes.example"`)
+
+	// The real send path: template from the DB, app URL from FRONTEND_URL.
+	// With SMTP off, EmailService logs the subject and returns nil.
+	sender := NewNotificationService(pool, NewEmailService(&config.Config{FrontendURL: "https://notes.example"}))
+	require.NoError(t, sender.SendNoteSharedNotification(context.Background(), "ann@example.invalid", "Ann", "Bob", "read"))
 }
