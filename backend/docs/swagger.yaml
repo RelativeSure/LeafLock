@@ -343,15 +343,6 @@ definitions:
     - content_encrypted
     - title_encrypted
     type: object
-  handlers.UpdateProfileRequest:
-    properties:
-      avatar_url:
-        type: string
-      bio:
-        type: string
-      display_name:
-        type: string
-    type: object
   handlers.UpdateSettingsRequest:
     properties:
       autoSave:
@@ -1944,89 +1935,6 @@ paths:
               type: string
             type: object
       summary: Get user profile
-      tags:
-      - Profile
-    put:
-      consumes:
-      - application/json
-      description: Update the authenticated user's profile information
-      parameters:
-      - description: Profile data
-        in: body
-        name: profile
-        required: true
-        schema:
-          $ref: '#/definitions/handlers.UpdateProfileRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/handlers.Profile'
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "401":
-          description: Unauthorized
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      summary: Update user profile
-      tags:
-      - Profile
-  /profile/avatar-type:
-    post:
-      consumes:
-      - application/json
-      description: Set whether to use Gravatar or custom avatar
-      parameters:
-      - description: 'Avatar type: gravatar or custom'
-        in: body
-        name: type
-        required: true
-        schema:
-          additionalProperties:
-            type: string
-          type: object
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "401":
-          description: Unauthorized
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      summary: Set avatar type
       tags:
       - Profile
   /settings:
