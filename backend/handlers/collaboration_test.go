@@ -133,7 +133,7 @@ type stubShareNotificationService struct {
 	sent    bool
 	last    struct {
 		to         string
-		noteTitle  string
+		sender     string
 		permission string
 	}
 }
@@ -142,15 +142,18 @@ func (s *stubShareNotificationService) CheckUserEmailPreference(ctx context.Cont
 	return s.enabled, nil
 }
 
-func (s *stubShareNotificationService) SendNoteSharedNotification(ctx context.Context, recipientEmail, recipientName, senderName, noteTitle, permission, noteURL string) error {
+func (s *stubShareNotificationService) SendNoteSharedNotification(ctx context.Context, recipientEmail, recipientName, senderName, permission string) error {
 	s.sent = true
 	s.last.to = recipientEmail
-	s.last.noteTitle = noteTitle
+	s.last.sender = senderName
 	s.last.permission = permission
 	return nil
 }
 
-func TestCollaborationHandler_sendShareNotification(t *testing.T) {
+// The share email must not read or decrypt the note title: titles are
+// encrypted in the browser, so the server key can't open them (#920). The mock
+// has no expectation for a notes query, so one would fail the test.
+func TestShareNotificationSendsNoTitle(t *testing.T) {
 	mockDB := new(MockDB)
 	key := make([]byte, 32)
 	cryptoSvc := crypto.NewCryptoService(key)
@@ -158,17 +161,9 @@ func TestCollaborationHandler_sendShareNotification(t *testing.T) {
 
 	userID := uuid.New()
 	targetID := uuid.New()
-	noteID := uuid.New()
-
 	senderRow := new(MockRow)
 	senderRow.On("Scan", mock.AnythingOfType("*string")).Run(func(args mock.Arguments) {
 		*(args[0].(*string)) = "Sender"
-	}).Return(nil).Once()
-	titleBytes, err := cryptoSvc.Encrypt([]byte("Confidential"))
-	require.NoError(t, err)
-	titleRow := new(MockRow)
-	titleRow.On("Scan", mock.AnythingOfType("*[]uint8")).Run(func(args mock.Arguments) {
-		*(args[0].(*[]byte)) = titleBytes
 	}).Return(nil).Once()
 	recipientRow := new(MockRow)
 	recipientRow.On("Scan", mock.AnythingOfType("*string")).Run(func(args mock.Arguments) {
@@ -183,12 +178,6 @@ func TestCollaborationHandler_sendShareNotification(t *testing.T) {
 
 	mockDB.On("QueryRow",
 		mock.Anything,
-		mock.MatchedBy(func(query string) bool { return strings.Contains(query, "title_encrypted") }),
-		noteID,
-	).Return(titleRow).Once()
-
-	mockDB.On("QueryRow",
-		mock.Anything,
 		mock.MatchedBy(func(query string) bool { return strings.Contains(query, "FROM users WHERE id = $1") }),
 		targetID,
 	).Return(recipientRow).Once()
@@ -198,12 +187,13 @@ func TestCollaborationHandler_sendShareNotification(t *testing.T) {
 		Permission: "write",
 	}
 
-	handler.sendShareNotification(context.Background(), req, userID, targetID, noteID)
+	handler.sendShareNotification(context.Background(), req, userID, targetID)
 
 	stub := handler.notificationService.(*stubShareNotificationService)
 	assert.True(t, stub.sent)
 	assert.Equal(t, "target@example.com", stub.last.to)
-	assert.Equal(t, "Confidential", stub.last.noteTitle)
+	assert.Equal(t, "Sender", stub.last.sender)
+	assert.Equal(t, "write", stub.last.permission)
 
 	mockDB.AssertExpectations(t)
 }

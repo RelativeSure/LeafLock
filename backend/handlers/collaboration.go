@@ -27,7 +27,7 @@ type CollaborationHandler struct {
 // ShareNotificationService defines the minimal notification functionality used by the handler.
 type ShareNotificationService interface {
 	CheckUserEmailPreference(ctx context.Context, userID, preferenceType string) (bool, error)
-	SendNoteSharedNotification(ctx context.Context, recipientEmail, recipientName, senderName, noteTitle, permission, noteURL string) error
+	SendNoteSharedNotification(ctx context.Context, recipientEmail, recipientName, senderName, permission string) error
 }
 
 // NewCollaborationHandler creates a new collaboration handler.
@@ -207,7 +207,7 @@ func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
 
 	// Send email notification if user has it enabled
 	if h.notificationService != nil {
-		go h.sendShareNotification(context.Background(), req, userID, targetUserID, noteID)
+		go h.sendShareNotification(context.Background(), req, userID, targetUserID)
 	}
 
 	return c.Status(201).JSON(fiber.Map{
@@ -216,7 +216,7 @@ func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
 	})
 }
 
-func (h *CollaborationHandler) sendShareNotification(ctx context.Context, req ShareNoteRequest, userID, targetUserID, noteID uuid.UUID) {
+func (h *CollaborationHandler) sendShareNotification(ctx context.Context, req ShareNoteRequest, userID, targetUserID uuid.UUID) {
 	if h.notificationService == nil {
 		return
 	}
@@ -231,14 +231,6 @@ func (h *CollaborationHandler) sendShareNotification(ctx context.Context, req Sh
 		senderName = "LeafLock user"
 	}
 
-	var titleEncrypted []byte
-	noteTitle := "Untitled Note"
-	if err := h.db.QueryRow(ctx, `SELECT title_encrypted FROM notes WHERE id = $1`, noteID).Scan(&titleEncrypted); err == nil && len(titleEncrypted) > 0 {
-		if titleBytes, err := h.crypto.Decrypt(titleEncrypted); err == nil && len(titleBytes) > 0 {
-			noteTitle = string(titleBytes)
-		}
-	}
-
 	var recipientName string
 	if err := h.db.QueryRow(ctx, `SELECT COALESCE(display_name, email_plaintext) FROM users WHERE id = $1`, targetUserID).Scan(&recipientName); err != nil {
 		recipientName = req.UserEmail
@@ -249,9 +241,7 @@ func (h *CollaborationHandler) sendShareNotification(ctx context.Context, req Sh
 		req.UserEmail,
 		recipientName,
 		senderName,
-		noteTitle,
 		req.Permission,
-		"",
 	)
 }
 

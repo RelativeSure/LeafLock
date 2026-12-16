@@ -21,7 +21,7 @@ type recordingNotifier struct {
 	sent int
 }
 
-func (r *recordingNotifier) SendNoteSharedNotification(ctx context.Context, recipientEmail, recipientName, senderName, noteTitle, permission, noteURL string) error {
+func (r *recordingNotifier) SendNoteSharedNotification(ctx context.Context, recipientEmail, recipientName, senderName, permission string) error {
 	r.sent++
 	return nil
 }
@@ -29,7 +29,7 @@ func (r *recordingNotifier) SendNoteSharedNotification(ctx context.Context, reci
 // The Email Notifications switch in Settings controls share emails (#918). It
 // used to write a column nothing read, so turning it off changed nothing.
 func TestShareEmailFollowsTheSettingsSwitch(t *testing.T) {
-	pool, noteID, userID := versionsTestNote(t)
+	pool, _, userID := versionsTestNote(t)
 	ctx := context.Background()
 
 	settings := NewSettingsHandler(pool)
@@ -55,7 +55,7 @@ func TestShareEmailFollowsTheSettingsSwitch(t *testing.T) {
 		require.Equal(t, on, saved.EmailNotifications, "GET /settings returns what was saved")
 
 		notifier.sent = 0
-		collab.sendShareNotification(ctx, share, userID, userID, noteID)
+		collab.sendShareNotification(ctx, share, userID, userID)
 		require.Equal(t, on, notifier.sent == 1, "switch on=%t", on)
 	}
 }

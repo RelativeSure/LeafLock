@@ -663,15 +663,22 @@ CREATE TABLE IF NOT EXISTS email_templates (
 );
 
 -- Insert default email templates
+-- note_shared has no title: note titles are encrypted in the browser (#920).
+-- Replace the old version, which had {{note_title}}, but keep an edited one.
 INSERT INTO email_templates (name, subject, body_html, body_text, variables) VALUES
-('note_shared', 'Note shared with you - LeafLock',
- '<p>Hi {{recipient_name}},</p><p>{{sender_name}} has shared a note with you: <strong>{{note_title}}</strong></p><p>Permission: {{permission}}</p><p><a href="{{note_url}}">View Note</a></p>',
- 'Hi {{recipient_name}},\n\n{{sender_name}} has shared a note with you: {{note_title}}\n\nPermission: {{permission}}\n\nView Note: {{note_url}}',
- '["recipient_name", "sender_name", "note_title", "permission", "note_url"]'::jsonb),
-('collaboration_invite', 'Collaboration invite - LeafLock',
- '<p>Hi {{recipient_name}},</p><p>{{sender_name}} invited you to collaborate on: <strong>{{note_title}}</strong></p><p><a href="{{note_url}}">Accept Invitation</a></p>',
- 'Hi {{recipient_name}},\n\n{{sender_name}} invited you to collaborate on: {{note_title}}\n\nAccept Invitation: {{note_url}}',
- '["recipient_name", "sender_name", "note_title", "note_url"]'::jsonb),
+('note_shared', 'A note was shared with you - LeafLock',
+ '<p>Hi {{recipient_name}},</p><p>{{sender_name}} shared a note with you on LeafLock ({{permission}} access).</p><p><a href="{{app_url}}">Open LeafLock</a></p>',
+ 'Hi {{recipient_name}},\n\n{{sender_name}} shared a note with you on LeafLock ({{permission}} access).\n\nOpen LeafLock: {{app_url}}',
+ '["recipient_name", "sender_name", "permission", "app_url"]'::jsonb)
+ON CONFLICT (name) DO UPDATE SET
+    subject = EXCLUDED.subject, body_html = EXCLUDED.body_html,
+    body_text = EXCLUDED.body_text, variables = EXCLUDED.variables, updated_at = NOW()
+WHERE email_templates.body_text LIKE '%{{note_title}}%';
+
+-- collaboration_invite was never sent
+DELETE FROM email_templates WHERE name = 'collaboration_invite';
+
+INSERT INTO email_templates (name, subject, body_html, body_text, variables) VALUES
 ('password_reset', 'Password Reset Request - LeafLock',
  '<p>Hi {{user_name}},</p><p>You requested a password reset. Click the link below to reset your password:</p><p><a href="{{reset_url}}">Reset Password</a></p><p>This link expires in 1 hour.</p>',
  'Hi {{user_name}},\n\nYou requested a password reset. Click the link below:\n\n{{reset_url}}\n\nThis link expires in 1 hour.',
