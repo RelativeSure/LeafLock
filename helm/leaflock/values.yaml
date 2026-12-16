@@ -589,22 +589,13 @@ monitoring:
           description: "LeafLock backend has been down for more than 5 minutes"
 
       - alert: LeafLockHighErrorRate
-        expr: rate(leaflock_errors_total[5m]) > 0.1
+        expr: 'sum(rate(leaflock_http_requests_total{status_code=~"5.."}[5m])) / sum(rate(leaflock_http_requests_total[5m])) > 0.1'
         for: 2m
         labels:
           severity: warning
         annotations:
           summary: "High error rate in LeafLock"
-          description: "Error rate is {{ $value }} errors per second"
-
-      - alert: LeafLockBackupFailed
-        expr: increase(leaflock_backups_total{status="failure"}[1h]) > 0
-        for: 0m
-        labels:
-          severity: critical
-        annotations:
-          summary: "LeafLock backup failed"
-          description: "Backup operation failed in the last hour"
+          description: "{{ $value | humanizePercentage }} of API requests returned 5xx over the last 5 minutes"
 
 # Backup CronJob (needs a backup image and backup.existingSecret)
 backup:

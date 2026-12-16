@@ -8,6 +8,8 @@ import (
 
 	"github.com/gofiber/contrib/websocket"
 	"github.com/google/uuid"
+
+	"leaflock/metrics"
 )
 
 // Connection represents a WebSocket connection for a user collaborating on a note
@@ -86,6 +88,7 @@ func (h *Hub) Run() {
 				h.noteUsers[conn.NoteID] = make(map[uuid.UUID]*Connection)
 			}
 			h.noteUsers[conn.NoteID][conn.UserID] = conn
+			metrics.UpdateWebSocketConnections(len(h.connections))
 			h.mu.Unlock()
 
 			// Notify others about new user joining
@@ -113,6 +116,7 @@ func (h *Hub) Run() {
 				}
 				close(conn.Send)
 			}
+			metrics.UpdateWebSocketConnections(len(h.connections))
 			h.mu.Unlock()
 
 			// Notify others about user leaving

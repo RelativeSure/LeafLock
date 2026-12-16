@@ -5,8 +5,6 @@ sidebar:
   order: 1
 ---
 
-import { Aside } from '@astrojs/starlight/components';
-
 With `ENABLE_METRICS=true` the backend serves Prometheus metrics at `/metrics` on a second listener, `METRICS_ADDR` (default `:9090`). The API port (8080), the frontend proxy and the ingress don't serve `/metrics`, so only what can reach port 9090 can read it.
 
 | Setting | Code default | Docker Compose | Helm |
@@ -32,16 +30,24 @@ On Kubernetes, the chart adds a `metrics` port to the backend Pod and Service, a
 | `leaflock_http_requests_total` | `method`, `endpoint`, `status_code` | Every request except the health checks |
 | `leaflock_http_request_duration_seconds` | `method`, `endpoint` | Every request except the health checks |
 | `leaflock_notes_total` | `operation` (`create`, `update`, `delete`) | `handlers/notes.go` |
-| `leaflock_db_queries_total` | `operation` | The same note handlers |
 | `leaflock_errors_total` | `type`, `component` | Failed audit-log writes for share links and collaboration |
+| `leaflock_db_connections_active`, `leaflock_db_connections_idle` | | The PostgreSQL pool, read at scrape time |
+| `leaflock_redis_connections_active` | | The Redis pool, read at scrape time |
+| `leaflock_redis_operations_total` | `operation` (command name: `get`, `set`, ...) | Every Redis command, through `metrics.RedisHook` |
+| `leaflock_websocket_connections` | | The WebSocket hub, on connect and disconnect. The web app doesn't open `/ws` yet, so expect 0. |
 
 `endpoint` is the route template, such as `/api/v1/notes/:id`, never the URL. Requests that match no route share `endpoint="unmatched"`. The health checks are registered before the middleware (`server/app.go`), so probes aren't counted. `status_code` is the status the client receives, including errors that handlers return.
 
 The Go runtime and process metrics (`go_*`, `process_*`) are there as well.
 
-<Aside type="caution">
-`metrics/metrics.go` also registers active users, collaboration, WebSocket, database pool, Redis and backup metrics, but no code updates them, so they always read 0. The chart's `LeafLockBackupFailed` alert uses `leaflock_backups_total` and can't fire yet (#924).
-</Aside>
+Backups run outside the backend (`scripts/backup.sh`, the chart's `backup` CronJob), so the backend has no backup metrics. Alert on the CronJob's Job status from kube-state-metrics instead.
+
+## Alerts
+
+The chart's PrometheusRule (`monitoring.prometheusRule.rules`) has two:
+
+- `LeafLockBackendDown`: `up{job="leaflock-backend"} == 0` for 5 minutes. The job label is the backend Service's name, so this matches a release named `leaflock`.
+- `LeafLockHighErrorRate`: more than 10% of requests counted in `leaflock_http_requests_total` returned 5xx for 2 minutes.
 
 ## Health endpoints
 

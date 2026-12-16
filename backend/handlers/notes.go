@@ -279,7 +279,6 @@ func (h *NotesHandler) CreateNote(c *fiber.Ctx) error {
 
 	// Record metrics
 	metrics.IncrementNoteOperation("create")
-	metrics.IncrementDatabaseQuery("insert")
 
 	version := req.EncryptionVersion
 	if version == 0 {
@@ -431,7 +430,6 @@ func (h *NotesHandler) UpdateNote(c *fiber.Ctx) error {
 
 	// Record metrics
 	metrics.IncrementNoteOperation("update")
-	metrics.IncrementDatabaseQuery("update")
 
 	version := req.EncryptionVersion
 	if version == 0 {
@@ -490,7 +488,6 @@ func (h *NotesHandler) DeleteNote(c *fiber.Ctx) error {
 
 	// Record metrics
 	metrics.IncrementNoteOperation("delete")
-	metrics.IncrementDatabaseQuery("update")
 
 	return c.JSON(fiber.Map{"message": "Note moved to trash successfully"})
 }

@@ -29,107 +29,38 @@ var (
 		[]string{"method", "endpoint"},
 	)
 
-	// Application metrics
-	activeUsers = promauto.NewGauge(
-		prometheus.GaugeOpts{
-			Name: "leaflock_active_users",
-			Help: "Number of currently active users",
-		},
-	)
-
 	notesTotal = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "leaflock_notes_total",
-			Help: "Total number of notes operations",
+			Help: "Note creates, updates and deletes (moves to the trash)",
 		},
 		[]string{"operation"}, // create, update, delete
 	)
 
-	collaborationsActive = promauto.NewGauge(
-		prometheus.GaugeOpts{
-			Name: "leaflock_collaborations_active",
-			Help: "Number of active collaborations",
-		},
-	)
-
-	// WebSocket metrics
+	// Set by the WebSocket hub when a connection opens or closes
 	websocketConnections = promauto.NewGauge(
 		prometheus.GaugeOpts{
 			Name: "leaflock_websocket_connections",
-			Help: "Number of active WebSocket connections",
+			Help: "Open WebSocket connections",
 		},
 	)
 
-	// Database metrics
-	dbConnectionsActive = promauto.NewGauge(
-		prometheus.GaugeOpts{
-			Name: "leaflock_db_connections_active",
-			Help: "Number of active database connections",
-		},
-	)
-
-	dbConnectionsIdle = promauto.NewGauge(
-		prometheus.GaugeOpts{
-			Name: "leaflock_db_connections_idle",
-			Help: "Number of idle database connections",
-		},
-	)
-
-	dbQueriesTotal = promauto.NewCounterVec(
-		prometheus.CounterOpts{
-			Name: "leaflock_db_queries_total",
-			Help: "Total number of database queries",
-		},
-		[]string{"operation"}, // select, insert, update, delete
-	)
-
-	// Redis metrics
-	redisConnectionsActive = promauto.NewGauge(
-		prometheus.GaugeOpts{
-			Name: "leaflock_redis_connections_active",
-			Help: "Number of active Redis connections",
-		},
-	)
-
+	// Counted by RedisHook
 	redisOperationsTotal = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "leaflock_redis_operations_total",
-			Help: "Total number of Redis operations",
+			Help: "Redis commands sent, by command name",
 		},
-		[]string{"operation"}, // get, set, del, exists
+		[]string{"operation"},
 	)
 
 	// Error metrics
 	errorsTotal = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "leaflock_errors_total",
-			Help: "Total number of errors",
+			Help: "Errors the code reports with IncrementError",
 		},
-		[]string{"type", "component"}, // auth, database, redis, validation
-	)
-
-	// Backup metrics
-	backupsTotal = promauto.NewCounterVec(
-		prometheus.CounterOpts{
-			Name: "leaflock_backups_total",
-			Help: "Total number of backup operations",
-		},
-		[]string{"status"}, // success, failure
-	)
-
-	backupDuration = promauto.NewHistogram(
-		prometheus.HistogramOpts{
-			Name:    "leaflock_backup_duration_seconds",
-			Help:    "Backup operation duration in seconds",
-			Buckets: []float64{1, 5, 10, 30, 60, 300, 600},
-		},
-	)
-
-	backupSize = promauto.NewGauge(
-		prometheus.GaugeOpts{
-			Name: "leaflock_backup_size_bytes",
-			Help: "Size of the last backup in bytes",
-		},
+		[]string{"type", "component"},
 	)
 )
 
@@ -172,57 +103,17 @@ func PrometheusMiddleware() fiber.Handler {
 	}
 }
 
-// UpdateActiveUsers updates the active users gauge
-func UpdateActiveUsers(count int) {
-	activeUsers.Set(float64(count))
-}
-
-// IncrementNoteOperation increments note operation counter
+// IncrementNoteOperation counts a note create, update or delete.
 func IncrementNoteOperation(operation string) {
 	notesTotal.WithLabelValues(operation).Inc()
 }
 
-// UpdateCollaborationsActive updates active collaborations gauge
-func UpdateCollaborationsActive(count int) {
-	collaborationsActive.Set(float64(count))
-}
-
-// UpdateWebSocketConnections updates WebSocket connections gauge
+// UpdateWebSocketConnections sets the open WebSocket connection gauge.
 func UpdateWebSocketConnections(count int) {
 	websocketConnections.Set(float64(count))
 }
 
-// UpdateDatabaseMetrics updates database connection metrics
-func UpdateDatabaseMetrics(active, idle int) {
-	dbConnectionsActive.Set(float64(active))
-	dbConnectionsIdle.Set(float64(idle))
-}
-
-// IncrementDatabaseQuery increments database query counter
-func IncrementDatabaseQuery(operation string) {
-	dbQueriesTotal.WithLabelValues(operation).Inc()
-}
-
-// UpdateRedisConnections updates Redis connection metrics
-func UpdateRedisConnections(count int) {
-	redisConnectionsActive.Set(float64(count))
-}
-
-// IncrementRedisOperation increments Redis operation counter
-func IncrementRedisOperation(operation string) {
-	redisOperationsTotal.WithLabelValues(operation).Inc()
-}
-
-// IncrementError increments error counter
+// IncrementError counts an error of errorType in component.
 func IncrementError(errorType, component string) {
 	errorsTotal.WithLabelValues(errorType, component).Inc()
-}
-
-// RecordBackup records backup metrics
-func RecordBackup(status string, duration time.Duration, sizeBytes int64) {
-	backupsTotal.WithLabelValues(status).Inc()
-	backupDuration.Observe(duration.Seconds())
-	if status == "success" {
-		backupSize.Set(float64(sizeBytes))
-	}
 }

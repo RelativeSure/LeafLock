@@ -36,6 +36,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -113,6 +114,12 @@ func main() {
 	defer func() {
 		_ = rdb.Close() // Best effort cleanup
 	}()
+	metricsEnabled := appconfig.GetEnvAsBool("ENABLE_METRICS", false)
+	if metricsEnabled {
+		// Before anything else uses the client: AddHook isn't safe while
+		// commands are in flight.
+		rdb.AddHook(metrics.RedisHook{})
+	}
 	log.Printf("Redis client initialized in %v", time.Since(redisStart))
 
 	// Handler crypto for templates and other server-managed encrypted data.
@@ -184,7 +191,8 @@ func main() {
 	}()
 
 	// Prometheus metrics on their own port (see metrics.Serve)
-	if appconfig.GetEnvAsBool("ENABLE_METRICS", false) {
+	if metricsEnabled {
+		metrics.RegisterPools(prometheus.DefaultRegisterer, db, rdb)
 		addr := appconfig.GetEnvOrDefault("METRICS_ADDR", ":9090")
 		go func() {
 			log.Printf("Serving metrics on %s/metrics", addr)
