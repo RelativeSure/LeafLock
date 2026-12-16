@@ -85,7 +85,7 @@ func (h *TagsHandler) CreateTag(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	var req createTagRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	if req.Color != "" && !utils.IsValidHexColor(req.Color) {
@@ -160,7 +160,7 @@ func (h *TagsHandler) AssignTagToNote(c *fiber.Ctx) error {
 
 	var req assignTagRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	tagID, err := uuid.Parse(req.TagID)

@@ -178,7 +178,7 @@ func (h *ShareLinksHandler) CreateShareLink(c *fiber.Ctx) error {
 
 	var req CreateShareLinkRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	// Verify user owns the note
@@ -505,7 +505,7 @@ func (h *ShareLinksHandler) UpdateShareLink(c *fiber.Ctx) error {
 
 	var req map[string]interface{}
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	// Build update query dynamically based on provided fields

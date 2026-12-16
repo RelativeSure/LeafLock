@@ -306,7 +306,7 @@ func (h *NotesHandler) CreateNote(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	var req CreateNoteRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	ctx := context.Background()
@@ -483,7 +483,7 @@ func (h *NotesHandler) UpdateNote(c *fiber.Ctx) error {
 
 	var req UpdateNoteRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	ctx := context.Background()
@@ -986,7 +986,7 @@ func (h *NotesHandler) UpdateRetentionPolicy(c *fiber.Ctx) error {
 		RetentionPolicy int `json:"retention_policy"`
 	}
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	// Validate retention policy value
@@ -1043,7 +1043,7 @@ func (h *NotesHandler) BulkDeleteNotes(c *fiber.Ctx) error {
 		NoteIDs []string `json:"note_ids"`
 	}
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	if len(req.NoteIDs) == 0 {
@@ -1127,7 +1127,7 @@ func (h *NotesHandler) BulkRestoreNotes(c *fiber.Ctx) error {
 		NoteIDs []string `json:"note_ids"`
 	}
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	if len(req.NoteIDs) == 0 {
@@ -1206,7 +1206,7 @@ func (h *NotesHandler) BulkPermanentlyDeleteNotes(c *fiber.Ctx) error {
 		NoteIDs []string `json:"note_ids"`
 	}
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	if len(req.NoteIDs) == 0 {
@@ -1334,7 +1334,7 @@ func (h *NotesHandler) TogglePin(c *fiber.Ctx) error {
 
 	var req TogglePinRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	ctx := context.Background()

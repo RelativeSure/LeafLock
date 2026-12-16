@@ -104,7 +104,7 @@ func (h *FoldersHandler) CreateFolder(c *fiber.Ctx) error {
 	var req CreateFolderRequest
 
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request format"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	if req.Color != "" && !utils.IsValidHexColor(req.Color) {
@@ -239,7 +239,7 @@ func (h *FoldersHandler) MoveNoteToFolder(c *fiber.Ctx) error {
 
 	var req MoveNoteToFolderRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request format"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	ctx := context.Background()
@@ -384,7 +384,7 @@ func (h *FoldersHandler) MoveFolderToParent(c *fiber.Ctx) error {
 
 	var req MoveFolderToParentRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request format"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	ctx := context.Background()
