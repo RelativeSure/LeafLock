@@ -206,9 +206,9 @@ func (s *Service) Register(ctx context.Context, email, password string) (*AuthRe
 		return nil, fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
-	// Log successful registration
+	// No email in the metadata: audit_log is plain JSON and user_id already
+	// says who registered
 	s.auditLog(ctx, userID, "user_registered", map[string]interface{}{
-		"email":        email,
 		"workspace_id": workspaceID.String(),
 	})
 

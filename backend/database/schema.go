@@ -303,6 +303,11 @@ CREATE TABLE IF NOT EXISTS audit_log (
 -- Zero-knowledge migration: Drop encrypted columns from audit_log
 ALTER TABLE audit_log DROP COLUMN IF EXISTS ip_address_encrypted;
 ALTER TABLE audit_log DROP COLUMN IF EXISTS user_agent_encrypted;
+
+-- Sign-ups used to store the email in plain text in the metadata; user_id
+-- already identifies the user
+UPDATE audit_log SET metadata = metadata - 'email'
+WHERE action = 'user_registered' AND metadata ? 'email';
 ALTER TABLE audit_log DROP COLUMN IF EXISTS metadata_encrypted;
 ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS ip_address_hash BYTEA;
 ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS user_agent_hash BYTEA;
