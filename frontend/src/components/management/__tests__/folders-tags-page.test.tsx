@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import React from 'react'
 import { FoldersTagsPage } from '../folders-tags-page'
 import { useNotesStore } from '@/stores/notesStore'
@@ -818,7 +818,7 @@ describe('FoldersTagsPage', () => {
     expect(cards).toHaveLength(2)
   })
 
-  it('should call deleteFolder when delete is clicked', () => {
+  it('deletes a folder after confirming and says so', async () => {
     const mockFolders = [
       {
         id: 'folder-1',
@@ -849,9 +849,10 @@ describe('FoldersTagsPage', () => {
 
     fireEvent.click(screen.getByTestId('confirm-delete'))
     expect(deleteFolderMock).toHaveBeenCalledWith('folder-1')
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith('Deleted "Work"'))
   })
 
-  it('should call deleteTag when delete is clicked', () => {
+  it('deletes a tag after confirming and says so', async () => {
     const mockTags = [
       {
         id: 'tag-1',
@@ -881,5 +882,6 @@ describe('FoldersTagsPage', () => {
 
     fireEvent.click(screen.getByTestId('confirm-delete'))
     expect(deleteTagMock).toHaveBeenCalledWith('tag-1')
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith('Deleted "important"'))
   })
 })
