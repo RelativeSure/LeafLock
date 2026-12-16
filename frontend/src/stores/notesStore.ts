@@ -1,57 +1,8 @@
 /**
- * Notes Store - Centralized Note and Content Management
- *
- * @description
- * Manages the complete lifecycle of notes, folders, tags, and related content.
- * Handles client-side encryption, version control, trash management, and
- * organizational features. This is the primary data store for the application's
- * core note-taking functionality.
- *
- * @responsibilities
- * - Note CRUD operations with encryption support
- * - Folder and hierarchical organization management
- * - Tag-based categorization and filtering
- * - Note version control and history tracking
- * - Trash/soft delete functionality
- * - Bulk operations for efficiency
- * - Note linking and relationship management
- * - Template integration for content creation
- *
- * @security-considerations
- * - All note content encrypted client-side before API transmission
- * - Encryption keys managed by authStore and stored securely
- * - Encrypted content tagged with version for future compatibility
- * - No plain text storage of sensitive note content
- *
- * @performance-optimizations
- * - Selective state updates to prevent unnecessary re-renders
- * - Shallow equality checks for meaningful change detection
- * - Bulk operations to reduce API calls
- * - Local state management with optimistic updates
- *
- * @data-relationships
- * - Notes belong to folders (many-to-one)
- * - Notes have multiple tags (many-to-many)
- * - Notes have versions for history tracking (one-to-many)
- * - Notes can link to other notes (many-to-many)
- * - Templates used for note creation (one-to-many)
- *
- * @integration-patterns
- * - Consumed by NoteEditor, the sidebar note list and dialogs
- * - Integrates with authStore for user context and encryption
- * - Uses settingsStore for user preferences (default behaviors)
- * - Provides data to search and filtering components
- * - Works with templatesStore for template-based note creation
- *
- * @state-persistence
- * - No persistent storage - all data fetched from server
- * - Last seen note ID stored in localStorage for UX continuity
- *
- * @error-handling
- * - API errors logged and re-thrown for component handling
- * - Graceful fallbacks for missing notes or folders
- * - Validation before encryption operations
- * - User-friendly error messages for UI display
+ * Notes, folders and tags for the signed-in user (read from localStorage `user`).
+ * Title and content are encrypted in the browser before every API call; the
+ * store keeps them as the server returns them. Changes to many notes go
+ * through one `/notes/bulk/*` request.
  */
 import { create } from 'zustand'
 import {
@@ -68,55 +19,25 @@ import { ensureUnlocked } from '@/stores/unlockStore'
 import { logger } from '@/lib/logger'
 
 interface NotesState {
-  /**
-   * Complete collection of user's notes
-   * @type {Note[]} Array of all notes including trashed ones
-   * Updated via loadData, CRUD operations, and bulk actions
-   * Filtered by components for specific views (active, trashed, by folder, etc.)
-   */
+  /** All notes, trashed ones included. */
   notes: Note[]
 
-  /**
-   * Hierarchical folder structure for note organization
-   * @type {Folder[]} Supports nested folders with parent-child relationships
-   * Used for tree navigation and note categorization
-   * Updated independently from notes collection
-   */
+  /** The user's folders. */
   folders: Folder[]
 
-  /**
-   * User-defined tags for note categorization
-   * @type {Tag[]} Flat collection of available tags
-   * Applied to notes via many-to-many relationship
-   * Used for filtering and organization
-   */
+  /** The user's tags. Notes refer to them by name (`note.tags`). */
   tags: Tag[]
 
-  /**
-   * Currently selected/active note for editing/viewing
-   * @type {Note | null} null when no note is selected
-   * Controls editor content and detail views
-   * Automatically updated by selectNote and note operations
-   */
+  /** The note open in the editor, or null. */
   selectedNote: Note | null
 
-  /**
-   * Currently selected folder for filtering
-   * @type {string | null} Folder ID or null for all notes view
-   * Used to filter note lists and create new notes
-   * Updated by folder navigation and selection
-   */
+  /** Folder ID the note list is filtered by, or null. A folder and a tag never filter together. */
   selectedFolder: string | null
 
   /** Tag name the note list is filtered by, or null. A folder and a tag never filter together. */
   selectedTag: string | null
 
-  /**
-   * Global loading state for data operations
-   * @type {boolean} true during API calls and data loading
-   * Used by UI components to show loading indicators
-   * Set during loadData and individual CRUD operations
-   */
+  /** True while loadData runs. */
   isLoading: boolean
 
   /**
@@ -131,22 +52,7 @@ interface NotesState {
    */
   noteReloadToken: number
 
-  /**
-   * Create new note with encryption support
-   * @param note - Partial note data (title, content, tags, etc.)
-   * @returns Promise resolving to created note
-   * @throws {Error} On authentication or encryption failures
-   *
-   * @encryption
-   * - Title and content encrypted client-side before API call
-   * - Uses stored encryption key from authStore
-   * - Marks note as encrypted with current version
-   *
-   * @note-creation
-   * - Automatically assigns to selected folder if none specified
-   * - Adds to beginning of notes array for immediate visibility
-   * - Selects newly created note for editing
-   */
+  /** Asks to unlock if needed, encrypts title and content, creates the note in the given or selected folder, and selects it. */
   createNote: (note: Partial<Note>, options?: CreateNoteOptions) => Promise<Note>
 
   /**
@@ -167,174 +73,46 @@ interface NotesState {
     data: { title: string; content: string; tags: string[]; folderId: string | null }
   ) => Promise<Note>
 
-  /**
-   * Update existing note with change detection
-   * @param id - Note ID to update
-   * @param updates - Partial note data to modify
-   * @returns Promise resolving to updated note
-   * @throws {Error} If note not found or update fails
-   *
-   * @optimization
-   * - Performs shallow equality check to avoid redundant updates
-   * - Selective state updates based on changed properties
-   * - Prevents editor decrypt loops on encrypted content saves
-   *
-   * @encryption
-   * - Re-encrypts title/content if modified
-   * - Preserves existing encryption if only metadata changes
-   * - Updates encryption version if encryption state changes
-   */
+  /** Encrypts a new title or content before saving (pass `encrypted: true` if they already are) and updates the note in the store. */
   updateNote: (id: string, updates: Partial<Note>) => Promise<Note>
 
-  /**
-   * Permanently delete note from system
-   * @param id - Note ID to delete
-   * @throws {Error} On deletion failure
-   *
-   * @warning
-   * - This is a permanent operation (use moveToTrash for soft delete)
-   * - Removes note from all collections and references
-   * - Clears selection if deleted note was active
-   */
+  /** Permanently deletes one note. */
   deleteNote: (id: string) => Promise<void>
 
-  /**
-   * Select note for editing/viewing with duplicate prevention
-   * @param id - Note ID to select, or null to clear selection
-   *
-   * @behavior
-   * - Prevents duplicate selection of same note
-   * - Clears selection on null ID
-   * - Stores last seen note ID in localStorage for UX continuity
-   * - Skips storage for trashed notes
-   */
+  /** Selects a note (null clears it) and remembers it as `lastSeenNoteId` unless it is trashed. */
   selectNote: (id: string | null) => void
 
-  /**
-   * Create new folder for note organization
-   * @param folder - Partial folder data (name, parentId, etc.)
-   * @returns Promise resolving to created folder
-   * @throws {Error} On creation failure
-   *
-   * @hierarchy
-   * - Supports nested folders via parentId
-   * - Automatically assigns to current user
-   * - Added to folders collection for immediate use
-   */
+  /** Creates a folder and adds it to the store. */
   createFolder: (folder: Partial<Folder>) => Promise<Folder>
 
-  /**
-   * Delete folder and move contents to root
-   * @param id - Folder ID to delete
-   * @throws {Error} On deletion failure
-   *
-   * @cascade-behavior
-   * - Moves all contained notes to root level (folderId: null)
-   * - Clears selected folder if deleted folder was active
-   * - Preserves all note content and metadata
-   */
+  /** Deletes a folder. Its notes become folderless, and the filter clears if that folder was selected. */
   deleteFolder: (id: string) => Promise<void>
 
-  /**
-   * Select folder for filtering and new note creation
-   * @param id - Folder ID or null for all notes view
-   *
-   * @filtering
-   * - Controls note list filtering in UI components
-   * - Affects default folder for new note creation
-   * - No effect on existing note locations
-   */
+  /** Filters the note list by a folder (clears the tag filter); null clears it. */
   selectFolder: (id: string | null) => void
 
   /** Filter the note list by a tag name (clears the folder filter); null clears it. */
   selectTag: (tagName: string | null) => void
 
-  /**
-   * Create new tag for note categorization
-   * @param tag - Partial tag data (name, color, etc.)
-   * @returns Promise resolving to created tag
-   * @throws {Error} On creation failure
-   *
-   * @categorization
-   * - Tags are user-specific
-   * - Can be applied to multiple notes
-   * - Used for filtering and organization
-   */
+  /** Creates a tag and adds it to the store. */
   createTag: (tag: Partial<Tag>) => Promise<Tag>
 
-  /**
-   * Delete tag and remove from all notes
-   * @param id - Tag ID to delete
-   * @throws {Error} On deletion failure
-   *
-   * @cascade-behavior
-   * - Removes tag from all notes that contain it
-   * - Deletes tag from available tags collection
-   * - Preserves note content and other tags
-   */
+  /** Deletes a tag and removes its name from every note in the store. */
   deleteTag: (id: string) => Promise<void>
 
-  /**
-   * Soft delete note by moving to trash
-   * @param id - Note ID to trash
-   * @throws {Error} On trash operation failure
-   *
-   * @soft-delete
-   * - Sets isTrashed flag and trashedAt timestamp
-   * - Clears selection if trashed note was active
-   * - Note can be restored with restoreFromTrash
-   * - Permanently deleted with emptyTrash operation
-   */
+  /** Moves a note to the trash. UI code calls moveToTrashWithUndo (stores/trashWithUndo.ts), which uses this. */
   moveToTrash: (id: string) => Promise<void>
 
-  /**
-   * Restore note from trash to active state
-   * @param id - Note ID to restore
-   * @throws {Error} On restore failure
-   *
-   * @ restoration
-   * - Clears isTrashed flag and trashedAt timestamp
-   * - Returns note to previous location (folder, tags, etc.)
-   * - Note becomes visible in active note lists
-   */
+  /** Restores a note from the trash. */
   restoreFromTrash: (id: string) => Promise<void>
 
-  /**
-   * Permanently delete all trashed notes
-   * @throws {Error} On bulk deletion failure
-   *
-   * @bulk-operation
-   * - Deletes all notes with isTrashed: true
-   * - Individual API calls for each note
-   * - Removes from local collection after successful deletion
-   *
-   * @warning
-   * - This operation cannot be undone
-   * - Considered dangerous operation - confirm with user
-   */
+  /** Permanently deletes everything in the trash, one request per note (#916). Callers confirm first. */
   emptyTrash: () => Promise<void>
 
-  /**
-   * Fetch all trashed notes from server
-   * @returns Promise resolving to array of trashed notes
-   *
-   * @fetching
-   * - Returns only soft-deleted notes
-   * - Used by trash management UI
-   * - Does not affect local notes collection
-   */
+  /** Fetches the trashed notes from the server. */
   getTrashedNotes: () => Promise<Note[]>
 
-  /**
-   * Fetch all versions for specified note
-   * @param noteId - Note ID to get versions for
-   * @returns Promise resolving to array of versions
-   *
-   * @history
-   * - Returns chronological list of versions
-   * - Used by version history UI components
-   * - Does not include current state (only snapshots)
-   */
+  /** Fetches a note's saved versions. */
   getNoteVersions: (noteId: string) => Promise<NoteVersion[]>
 
   /** Version list plus the note's retention policy (10, 20 or 50). */
@@ -345,91 +123,26 @@ interface NotesState {
   /** One version with its encrypted title and content. */
   getNoteVersion: (noteId: string, versionNumber: number) => Promise<NoteVersion>
 
-  /**
-   * Restore note to previous version state
-   * @param versionId - Version ID to restore
-   * @throws {Error} On restoration failure
-   *
-   * @restoration
-   * - Overwrites current note with version snapshot
-   * - Updates local note collection
-   * - Updates selected note if currently active
-   * - Creates new version entry for the restoration
-   */
+  /** Restores a saved version and, if that note is open, bumps noteReloadToken so the editor decrypts it again. */
   restoreNoteVersion: (noteId: string, versionNumber: number) => Promise<void>
 
-  /**
-   * Delete specific note version
-   * @param versionId - Version ID to delete
-   * @throws {Error} On deletion failure
-   *
-   * @cleanup
-   * - Removes version from history
-   * - Does not affect current note state
-   * - Used for version history management
-   */
+  /** Deletes one saved version; the note itself is unchanged. */
   deleteNoteVersion: (noteId: string, versionId: string) => Promise<void>
 
-  /**
-   * Update note retention policy for automatic cleanup
-   * @param noteId - Note ID to update
-   * @param policy - Retention period in days
-   * @throws {Error} On policy update failure
-   *
-   * @retention
-   * - Controls automatic deletion timeframe
-   * - Used by cleanup processes
-   * - Updates local note state after successful API call
-   */
+  /** Sets how many versions a note keeps (10, 20 or 50). */
   updateRetentionPolicy: (noteId: string, policy: number) => Promise<void>
 
-  /**
-   * Bulk delete multiple notes efficiently
-   * @param noteIds - Array of note IDs to delete
-   * @returns Promise resolving to operation results
-   *
-   * @bulk-operation
-   * - Server-side batch processing for efficiency
-   * - Returns success/failure counts and error details
-   * - Refreshes local data after operation
-   *
-   * @results
-   * - successful: number of successfully deleted notes
-   * - failed: number of failed deletions
-   * - errors: array of error messages for failed operations
-   */
+  /** Moves many notes to the trash with one `POST /notes/bulk/delete`, reloads, and closes the editor if its note was among them. */
   bulkDeleteNotes: (
     noteIds: string[]
   ) => Promise<{ successful: number; failed: number; errors: string[] }>
 
-  /**
-   * Bulk restore multiple trashed notes
-   * @param noteIds - Array of note IDs to restore
-   * @returns Promise resolving to operation results
-   *
-   * @bulk-operation
-   * - Server-side batch processing for efficiency
-   * - Returns success/failure counts and error details
-   * - Refreshes local data after operation
-   */
+  /** Restores many trashed notes with one `POST /notes/bulk/restore`, then reloads. */
   bulkRestoreNotes: (
     noteIds: string[]
   ) => Promise<{ successful: number; failed: number; errors: string[] }>
 
-  /**
-   * Bulk permanently delete multiple notes
-   * @param noteIds - Array of note IDs to permanently delete
-   * @returns Promise resolving to operation results
-   *
-   * @bulk-operation
-   * - Server-side batch processing for efficiency
-   * - Returns success/failure counts and error details
-   * - Refreshes local data after operation
-   *
-   * @warning
-   * - This operation cannot be undone
-   * - Considered dangerous operation - confirm with user
-   */
+  /** Permanently deletes many notes with one `POST /notes/bulk/permanent-delete`, then reloads. */
   bulkPermanentlyDeleteNotes: (
     noteIds: string[]
   ) => Promise<{ successful: number; failed: number; errors: string[] }>
@@ -437,62 +150,22 @@ interface NotesState {
   /**
    * Move notes into a folder, or out of any folder with null or ''.
    * One `POST /notes/bulk/folder` request.
-   * @bulk-operation
    */
   moveNotesToFolder: (noteIds: string[], folderId: string | null) => Promise<void>
 
   /**
    * Add and remove tags (by name) on many notes with one `POST /notes/bulk/tags`.
    * Missing tags in `add` are created first.
-   * @bulk-operation
    */
   updateNotesTags: (noteIds: string[], add: string[], remove: string[]) => Promise<void>
 
-  /**
-   * Load all notes, folders, and tags from server
-   * @throws {Error} On data loading failure
-   *
-   * @initialization
-   * - Fetches notes, folders, and tags in parallel
-   * - Called during app initialization and data refresh
-   * - Requires authenticated user (checked via localStorage)
-   *
-   * @performance
-   * - Parallel API calls for optimal loading time
-   * - Single loading state for all data types
-   * - Graceful error handling for partial failures
-   */
+  /** Fetches notes, folders and tags together. If any request fails it logs, and the store keeps what it had. */
   loadData: () => Promise<void>
 
-  /**
-   * Initialize default note selection based on user preferences
-   * @throws {Error} On initialization failure
-   *
-   * @behavior
-   * - Respects user settings for default note behavior
-   * - Options: 'last-seen' (restore previous) or 'new-note' (create fresh)
-   * - Falls back to most recent note if preferences unavailable
-   * - Stores selection in localStorage for persistence
-   *
-   * @settings-integration
-   * - Dynamically imports settingsStore to avoid circular dependencies
-   * - Uses defaultNoteBehavior setting to determine action
-   * - Graceful fallback for missing settings
-   */
+  /** Picks the note to open after sign-in when none is selected: for 'last-seen' the last viewed note, else the newest; for 'new-note' a draft. */
   initializeDefaultNote: () => Promise<void>
 
-  /**
-   * Toggle note pinned status for priority display
-   * @param noteId - Note ID to pin/unpin
-   * @param isPinned - New pinned state
-   * @param pinnedOrder - Optional order for pinned notes
-   * @throws {Error} On pin toggle failure
-   *
-   * @organization
-   * - Controls note priority in lists and displays
-   * - Supports custom ordering for pinned items
-   * - Used for important note highlighting
-   */
+  /** Pins or unpins a note. */
   togglePin: (noteId: string, isPinned: boolean, pinnedOrder?: number) => Promise<void>
 }
 
@@ -1025,7 +698,6 @@ export const useNotesStore = create<NotesState>((set, get) => ({
   updateRetentionPolicy: async (noteId: string, policy: number) => {
     try {
       await contentService.updateRetentionPolicy(noteId, policy)
-      // Update local note with new retention policy if needed
       set((state) => ({
         notes: state.notes.map((note) =>
           note.id === noteId ? { ...note, retentionPolicy: policy } : note
@@ -1178,7 +850,6 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     try {
       await socialService.togglePin(noteId, isPinned, pinnedOrder)
 
-      // Update local state
       set((state) => ({
         notes: state.notes.map((note) =>
           note.id === noteId ? { ...note, pinned: isPinned, pinnedOrder: pinnedOrder ?? 0 } : note

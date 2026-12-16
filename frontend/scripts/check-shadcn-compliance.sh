@@ -1,14 +1,13 @@
 #!/bin/sh
-# Check for prohibited custom UI components that should use shadcn/ui instead
-# This script enforces the UI architecture mandate: shadcn/ui ONLY
+# Fails on raw form elements and pass-through wrappers outside src/components/ui:
+# UI is built from the shadcn components there (AGENTS.md).
 
 set -e
 
-echo "🔍 Scanning for prohibited custom UI component patterns..."
+echo "Checking for raw form elements and wrappers..."
 
 VIOLATIONS=0
 
-# Helper function to check a pattern
 check_pattern_simple() {
   pattern="$1"
   message="$2"
@@ -34,7 +33,7 @@ check_pattern_simple() {
     grep -v '^$' || true)
 
   if [ -n "$matches" ]; then
-    echo "❌ VIOLATION: $message"
+    echo "Violation: $message"
     # Count outside the pipeline: a counter incremented inside
     # "... | while read" lives in a subshell and is lost.
     printf '%s\n' "$matches" | cut -d: -f1,2 | sed 's/^/   File: /'
@@ -64,7 +63,7 @@ check_pattern_simple 'export.*function.*[Bb]adge.*\(' 'Use shadcn <Badge> from @
 # Check for pointless Dialog wrappers (components that just forward props without adding logic)
 # This is more complex - we look for Dialog components with minimal implementation
 if [ -d "src/components" ]; then
-  echo "🔍 Checking for pointless Dialog wrappers..."
+  echo "Checking for Dialog wrappers..."
   
   # Find potential dialog wrapper files (but exclude test files and components/ui)
   dialog_files=$(find src/components -name "*.tsx" ! -name "*.test.tsx" ! -path "*/ui/*" \
@@ -75,7 +74,7 @@ if [ -d "src/components" ]; then
     imports_shadcn_dialog=$(grep -c "from '@/components/ui/dialog'" "$file" 2>/dev/null || echo "0")
     
     if [ "$imports_shadcn_dialog" -gt 0 ]; then
-      # This is likely a legitimate business component using shadcn Dialog
+      # Imports the shadcn Dialog, so it is not a bare wrapper
       continue
     fi
     
@@ -83,7 +82,7 @@ if [ -d "src/components" ]; then
     simple_wrapper=$(grep -E 'return.*<Dialog.*\.\.\.props' "$file" 2>/dev/null || true)
     
     if [ -n "$simple_wrapper" ]; then
-      echo "❌ VIOLATION: Pointless Dialog wrapper detected (doesn't add business logic)"
+      echo "Violation: Dialog wrapper that adds no LeafLock logic"
       echo "   File: $file"
       echo ""
       VIOLATIONS=$((VIOLATIONS + 1))
@@ -92,13 +91,13 @@ if [ -d "src/components" ]; then
 fi
 
 # Check for raw HTML in components/ui that aren't standard implementations
-echo "🔍 Checking components/ui for non-shadcn patterns..."
+echo "Checking components/ui for raw HTML elements..."
 UI_ELEMENTS=$(find src/components/ui -name "*.tsx" ! -name "*.test.tsx" ! -name "input.tsx" \
   ! -name "textarea.tsx" ! -name "button.tsx" ! -name "sidebar.tsx" \
   -exec grep -n -E '<button|<input|<select|<textarea' {} + 2>/dev/null || true)
 
 if [ -n "$UI_ELEMENTS" ]; then
-  echo "❌ VIOLATION: Unexpected raw HTML elements found in components/ui/:"
+  echo "Violation: unexpected raw HTML elements in components/ui/:"
   echo "$UI_ELEMENTS"
   echo ""
   VIOLATIONS=$((VIOLATIONS + 1))
@@ -107,19 +106,12 @@ fi
 # Final verdict
 if [ "$VIOLATIONS" -gt 0 ]; then
   echo ""
-  echo "=========================================="
-  echo "❌ SHADCN/UI COMPLIANCE FAILED"
-  echo "=========================================="
-  echo "Found $VIOLATIONS violation(s)"
-  echo ""
-  echo "💡 Fixes:"
-  echo "1. Remove custom UI components and use shadcn components directly"
-  echo "2. Check shadcn docs: https://ui.shadcn.com/docs"
-  echo "3. Install missing components: cd frontend && pnpm dlx shadcn@latest add <component>"
-  echo "4. Never wrap shadcn components unless adding significant business logic"
+  echo "shadcn check failed: $VIOLATIONS violation(s)"
+  echo "Use the components in src/components/ui directly; add missing ones with"
+  echo "pnpm dlx shadcn@latest add <component> (https://ui.shadcn.com/docs)."
   echo ""
   exit 1
 else
-  echo "✅ All UI components comply with shadcn/ui mandate"
+  echo "shadcn check passed"
   exit 0
 fi

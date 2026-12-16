@@ -1,15 +1,6 @@
 /**
- * App Component - Root Application Wrapper
- *
- * @description
- * Provides the theme and encryption providers and lazy-loads the router.
- * Authentication state lives in `stores/authStore` (persisted to localStorage).
- *
- * @architecture
- * - Lazy loads router to prevent circular dependencies during build
- * - ThemeProvider: light/dark theme switching
- * - EncryptionProvider: client-side encryption keys and operations
- * - RouterProvider: routing and navigation
+ * Root component: theme and encryption providers around the router, which is
+ * loaded lazily to avoid an import cycle. Auth state is in `stores/authStore`.
  */
 import React from 'react'
 import { RouterProvider } from '@tanstack/react-router'
