@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -137,7 +138,7 @@ func TestDeleteAccountRemovesTheUserAndRecordsIt(t *testing.T) {
 		return resp.StatusCode
 	}
 
-	require.Equal(t, 401, del("wrong-password"))
+	require.Equal(t, 403, del("wrong-password"), "403, so the web app keeps the session")
 	var failed int
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM audit_log
 		WHERE user_id = $1 AND action = 'account.delete_failed'`, userID).Scan(&failed))
@@ -155,4 +156,36 @@ func TestDeleteAccountRemovesTheUserAndRecordsIt(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM audit_log
 		WHERE action = 'account.deleted' AND user_id IS NULL AND resource_id = $1`, userID).Scan(&deleted))
 	require.Equal(t, 1, deleted, "the deletion itself is recorded without a user link")
+}
+
+// resource_type is TEXT ("auth", "user"). It was scanned into a UUID, which
+// failed, and the row was skipped, so the list left out every sign-in.
+func TestUserAuditLogsIncludeRowsWithAResourceType(t *testing.T) {
+	pool, _, userID := auditTestUser(t)
+	ctx := context.Background()
+	_, err := pool.Exec(ctx, `
+		INSERT INTO audit_log (user_id, action, resource_type, metadata)
+		VALUES ($1, 'login_success', 'auth', '{}'), ($1, 'account.exported', 'user', NULL)`, userID)
+	require.NoError(t, err)
+
+	h := NewAuditLogHandler(pool)
+	app := fiber.New()
+	app.Get("/audit-logs", func(c *fiber.Ctx) error {
+		c.Locals("user_id", userID)
+		return h.GetUserAuditLogs(c)
+	})
+	resp, err := app.Test(httptest.NewRequest("GET", "/audit-logs", nil), -1)
+	require.NoError(t, err)
+	require.Equal(t, 200, resp.StatusCode)
+
+	var page GetAuditLogsResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&page))
+	require.Equal(t, 2, page.Total)
+	require.Len(t, page.Logs, 2, "every row is returned, not only those without a resource type")
+	types := map[string]string{}
+	for _, l := range page.Logs {
+		require.NotNil(t, l.ResourceType)
+		types[l.Action] = *l.ResourceType
+	}
+	require.Equal(t, map[string]string{"login_success": "auth", "account.exported": "user"}, types)
 }

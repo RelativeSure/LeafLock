@@ -163,7 +163,8 @@ func (suite *AccountHandlerTestSuite) TestDeleteAccount_InvalidPassword() {
 
 	resp, err := app.Test(req)
 	suite.NoError(err)
-	suite.Equal(401, resp.StatusCode)
+	// 403: a 401 would make the web app treat it as an expired session
+	suite.Equal(403, resp.StatusCode)
 }
 
 func (suite *AccountHandlerTestSuite) TestDeleteAccount_Success() {

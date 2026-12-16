@@ -68,7 +68,8 @@ type ExportDataResponse struct {
 // @Param request body DeleteAccountRequest true "Password confirmation"
 // @Success 200 {object} map[string]interface{} "Account deleted successfully"
 // @Failure 400 {object} map[string]interface{} "Invalid request"
-// @Failure 401 {object} map[string]interface{} "Invalid password"
+// @Failure 401 {object} map[string]interface{} "No valid session"
+// @Failure 403 {object} map[string]interface{} "Invalid password"
 // @Failure 500 {object} map[string]interface{} "Server error"
 // @Router /account [delete]
 func (h *AccountHandler) DeleteAccount(c *fiber.Ctx) error {
@@ -104,7 +105,8 @@ func (h *AccountHandler) DeleteAccount(c *fiber.Ctx) error {
 
 	if !crypto.VerifyPassword(req.Password, passwordHash) {
 		h.logAudit(ctx, &userID, "account.delete_failed", "user", userID, c)
-		return c.Status(401).JSON(fiber.Map{"error": "Invalid password"})
+		// 403, not 401: the web app treats 401 as an expired session and signs out
+		return c.Status(403).JSON(fiber.Map{"error": "Invalid password"})
 	}
 
 	// Start transaction

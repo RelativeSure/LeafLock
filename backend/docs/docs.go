@@ -60,6 +60,13 @@ const docTemplate = `{
                         }
                     },
                     "401": {
+                        "description": "No valid session",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
                         "description": "Invalid password",
                         "schema": {
                             "type": "object",
