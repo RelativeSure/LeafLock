@@ -38,8 +38,7 @@ func shouldSkipAutoLogin(ctx context.Context) bool {
 
 // Service coordinates all auth operations
 type Service struct {
-	db database.Database
-	// crypto removed - zero-knowledge architecture (no server-wide encryption key)
+	db       database.Database
 	session  sessionManager
 	password *PasswordManager
 	mfa      *MFAManager
@@ -56,8 +55,8 @@ type sessionManager interface {
 
 const defaultEncryptionVersion = 1
 
-// NewService creates a new auth service
-// Zero-knowledge: MFA & session encryption derived from system secret
+// NewService creates the auth service. MFA secrets and sessions are encrypted
+// with keys derived from systemSecret (AUTH_SECRET).
 func NewService(db database.Database, rdb *redis.Client, systemSecret string) *Service {
 	// Derive MFA encryption key from system secret (deterministic, per-deployment)
 	mfaKey := sha256.Sum256(append([]byte(systemSecret), []byte("-mfa-encryption")...))
@@ -109,7 +108,7 @@ func (s *Service) Register(ctx context.Context, email, password string) (*AuthRe
 	emailBytes := []byte(strings.ToLower(strings.TrimSpace(email)))
 	emailHash := sha256.Sum256(emailBytes)
 
-	// Zero-knowledge: Store email in plaintext (needed for password reset, notifications)
+	// Email is stored in plain text: password reset and notifications need it
 	// Sensitive user content (notes) remains encrypted with password-derived keys
 
 	// Create deterministic search hash for login
@@ -503,7 +502,7 @@ func (s *Service) auditLog(ctx context.Context, userID uuid.UUID, action string,
 	ipAddress := utils.GetClientIPFromContext(ctx)
 	userAgent := utils.GetUserAgentFromContext(ctx)
 
-	// Zero-knowledge: Hash IP and User-Agent for privacy
+	// Store only the SHA-256 of IP and user agent
 	var ipHash, uaHash []byte
 	if ipAddress != "" {
 		hash := sha256.Sum256([]byte(ipAddress))

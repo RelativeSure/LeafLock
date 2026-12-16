@@ -1,6 +1,5 @@
-// Package config manages application configuration from environment variables.
-// Provides centralized configuration loading with validation and security considerations.
-// Supports zero-knowledge architecture by avoiding server-side encryption key storage.
+// Package config loads and validates the server configuration from
+// environment variables.
 package config
 
 import (
@@ -15,15 +14,13 @@ import (
 	"time"
 )
 
-// Config holds application configuration loaded from environment variables
-// Thread-safe configuration with atomic operations for dynamic settings
-// Zero-knowledge: intentionally excludes server-side encryption keys
+// Config is the configuration loaded from environment variables. Fields that
+// change at runtime use atomics.
 type Config struct {
 	DatabaseURL   string
 	RedisURL      string
 	RedisPassword string
 
-	// EncryptionKey removed - zero-knowledge architecture (no global encryption key)
 	// AuthSecret keys session, MFA and server-managed (share link,
 	// attachment, template) encryption. Changing it invalidates all of them.
 	AuthSecret         string
@@ -115,7 +112,6 @@ func LoadConfig() *Config {
 		RedisURL:      normalizeRedisAddress(GetEnvOrDefault("REDIS_URL", "localhost:6379")),
 		RedisPassword: resolveRedisPassword(os.Getenv("REDIS_URL"), os.Getenv("REDIS_PASSWORD")),
 
-		// EncryptionKey removed - zero-knowledge architecture
 		Port: GetEnvOrDefault("PORT", "8080"),
 		AllowedOrigins: func() []string {
 			environment := GetEnvOrDefault("APP_ENV", "development")

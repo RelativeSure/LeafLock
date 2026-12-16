@@ -39,7 +39,6 @@ const (
 // PasswordManager handles password operations
 type PasswordManager struct {
 	db database.Database
-	// crypto removed - zero-knowledge architecture (hash IP/UA instead of encrypting)
 }
 
 // NewPasswordManager creates a new password manager
@@ -140,7 +139,7 @@ func (pm *PasswordManager) CreateResetToken(ctx context.Context, userID uuid.UUI
 	// Hash token for storage (SHA-256)
 	tokenHash := sha256.Sum256([]byte(token))
 
-	// Zero-knowledge: Hash IP and User-Agent for privacy (can't retrieve, but can verify)
+	// Store only the SHA-256 of IP and user agent: comparable, not readable
 	var ipHash, uaHash []byte
 	if ipAddress != "" {
 		hash := sha256.Sum256([]byte(ipAddress))
@@ -344,7 +343,7 @@ func (pm *PasswordManager) auditLog(ctx context.Context, userID uuid.UUID, actio
 	ipAddress := utils.GetClientIPFromContext(ctx)
 	userAgent := utils.GetUserAgentFromContext(ctx)
 
-	// Zero-knowledge: Hash IP and User-Agent for privacy
+	// Store only the SHA-256 of IP and user agent
 	var ipHash, uaHash []byte
 	if ipAddress != "" {
 		hash := sha256.Sum256([]byte(ipAddress))
