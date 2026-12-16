@@ -171,7 +171,7 @@ func (h *AccountHandler) DeleteAccount(c *fiber.Ctx) error {
 
 	var req DeleteAccountRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	if req.Password == "" {

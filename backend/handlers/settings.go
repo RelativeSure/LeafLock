@@ -147,7 +147,7 @@ func (h *SettingsHandler) UpdateSettings(c *fiber.Ctx) error {
 
 	var req UpdateSettingsRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	// Build dynamic update query

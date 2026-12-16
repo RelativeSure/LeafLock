@@ -178,7 +178,7 @@ func (h *NotificationsHandler) CreateNotification(c *fiber.Ctx) error {
 	var req CreateNotificationRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Invalid request body",
+			"error": utils.ErrInvalidBody,
 		})
 	}
 

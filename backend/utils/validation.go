@@ -13,3 +13,7 @@ func IsValidHexColor(color string) bool {
 	}
 	return true
 }
+
+// ErrInvalidBody is the error message for every request whose body
+// BodyParser can't read: malformed JSON, or a field of the wrong type.
+const ErrInvalidBody = "Request body is not valid JSON for this endpoint"

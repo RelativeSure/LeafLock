@@ -103,7 +103,7 @@ func (h *Handler) Register(c *fiber.Ctx) error {
 	var req RegisterRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(ErrorResponse{
-			Error: "Invalid request body",
+			Error: utils.ErrInvalidBody,
 			Code:  ErrCodeValidationFailed,
 		})
 	}
@@ -249,7 +249,7 @@ func (h *Handler) Login(c *fiber.Ctx) error {
 	var req AuthRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(ErrorResponse{
-			Error: "Invalid request body",
+			Error: utils.ErrInvalidBody,
 			Code:  ErrCodeValidationFailed,
 		})
 	}
@@ -296,7 +296,7 @@ func (h *Handler) VerifyMFA(c *fiber.Ctx) error {
 	var req MFAVerifyRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(ErrorResponse{
-			Error: "Invalid request body",
+			Error: utils.ErrInvalidBody,
 			Code:  ErrCodeValidationFailed,
 		})
 	}
@@ -456,7 +456,7 @@ func (h *Handler) EnableMFA(c *fiber.Ctx) error {
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(ErrorResponse{
-			Error: "Invalid request body",
+			Error: utils.ErrInvalidBody,
 			Code:  ErrCodeValidationFailed,
 		})
 	}
@@ -491,7 +491,7 @@ func (h *Handler) DisableMFA(c *fiber.Ctx) error {
 	var req MFAVerifyRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(ErrorResponse{
-			Error: "Invalid request body",
+			Error: utils.ErrInvalidBody,
 			Code:  ErrCodeValidationFailed,
 		})
 	}
@@ -528,7 +528,7 @@ func (h *Handler) RegenerateBackupCodes(c *fiber.Ctx) error {
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(ErrorResponse{
-			Error: "Invalid request body",
+			Error: utils.ErrInvalidBody,
 			Code:  ErrCodeValidationFailed,
 		})
 	}
@@ -637,7 +637,7 @@ func (h *Handler) RequestPasswordReset(c *fiber.Ctx) error {
 	var req PasswordResetRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(ErrorResponse{
-			Error: "Invalid request body",
+			Error: utils.ErrInvalidBody,
 			Code:  ErrCodeValidationFailed,
 		})
 	}
@@ -742,7 +742,7 @@ func (h *Handler) ConfirmPasswordReset(c *fiber.Ctx) error {
 	var req PasswordResetConfirm
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(ErrorResponse{
-			Error: "Invalid request body",
+			Error: utils.ErrInvalidBody,
 			Code:  ErrCodeValidationFailed,
 		})
 	}

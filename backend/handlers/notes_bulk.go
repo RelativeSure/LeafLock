@@ -49,7 +49,7 @@ func (h *FoldersHandler) BulkMoveNotesToFolder(c *fiber.Ctx) error {
 
 	var req bulkFolderRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 	noteIDs, err := parseBulkIDs(req.NoteIDs, maxBulkNotes)
 	if err != nil || len(noteIDs) == 0 {
@@ -102,7 +102,7 @@ func (h *TagsHandler) BulkUpdateNoteTags(c *fiber.Ctx) error {
 
 	var req bulkTagsRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 	noteIDs, err := parseBulkIDs(req.NoteIDs, maxBulkNotes)
 	if err != nil || len(noteIDs) == 0 {

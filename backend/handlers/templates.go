@@ -196,7 +196,7 @@ func (h *TemplatesHandler) CreateTemplate(c *fiber.Ctx) error {
 	var req CreateTemplateRequest
 
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request format"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	// Encrypt template data
@@ -266,7 +266,7 @@ func (h *TemplatesHandler) UpdateTemplate(c *fiber.Ctx) error {
 
 	var req UpdateTemplateRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request format"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	// Encrypt template data
@@ -369,7 +369,7 @@ func (h *TemplatesHandler) UseTemplate(c *fiber.Ctx) error {
 
 	var req UseTemplateRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request format"})
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	ctx := context.Background()

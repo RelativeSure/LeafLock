@@ -125,7 +125,7 @@ func (h *ProfileHandler) UpdateProfile(c *fiber.Ctx) error {
 	var req UpdateProfileRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Invalid request body",
+			"error": utils.ErrInvalidBody,
 		})
 	}
 
@@ -205,7 +205,7 @@ func (h *ProfileHandler) SetAvatarType(c *fiber.Ctx) error {
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Invalid request body",
+			"error": utils.ErrInvalidBody,
 		})
 	}
 
