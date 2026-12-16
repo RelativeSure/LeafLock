@@ -1,55 +1,28 @@
 #!/bin/bash
-
-# Script to run all checks with proper error handling and timeout management
+# Runs every frontend check in order and stops at the first failure.
 set -e
 
-echo "🚀 Starting check-all sequence..."
-echo "=================================="
-
-# Track total time
 START_TIME=$(date +%s)
 
-echo ""
-echo "1️⃣  Checking for prohibited .jsx files..."
+echo "[1/7] .jsx files"
 sh scripts/check-no-jsx.sh
-echo "✅ No .jsx files found"
 
-echo ""
-echo "2️⃣  Checking shadcn/ui compliance..."
+echo "[2/7] shadcn/ui compliance"
 sh scripts/check-shadcn-compliance.sh
-echo "✅ shadcn/ui compliance verified"
 
-echo ""
-echo "3️⃣  Checking documentation policy..."
+echo "[3/7] no .md files in src"
 sh scripts/check-frontend-docs.sh
-echo "✅ Documentation policy compliance verified"
 
-echo ""
-echo "4️⃣  Running TypeScript type check..."
-pnpm run type-check
-echo "✅ Type check passed"
+echo "[4/7] typecheck"
+pnpm run typecheck
 
-echo ""
-echo "5️⃣  Running ESLint..."
+echo "[5/7] lint"
 pnpm run lint
-echo "✅ Linting passed"
 
-echo ""
-echo "6️⃣  Running Prettier format check..."
+echo "[6/7] format"
 pnpm run format:check
-echo "✅ Format check passed"
 
-echo ""
-echo "7️⃣  Running tests..."
-echo "   Note: Tests take ~90-160 seconds to complete. Please be patient..."
+echo "[7/7] unit tests (about two minutes)"
 pnpm run test
-echo "✅ All tests passed"
 
-END_TIME=$(date +%s)
-DURATION=$((END_TIME - START_TIME))
-
-echo ""
-echo "=================================="
-echo "✅ All checks completed successfully!"
-echo "⏱️  Total duration: ${DURATION} seconds"
-echo "=================================="
+echo "All checks passed in $(($(date +%s) - START_TIME))s"

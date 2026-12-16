@@ -179,7 +179,7 @@ describe('templatesStore', () => {
 
       expect(useTemplatesStore.getState().isLoading).toBe(false)
       expect(console.error).toHaveBeenCalledWith(
-        '❌ Templates: Failed to load templates:',
+        'Templates: Failed to load templates:',
         expect.any(Error)
       )
     })
