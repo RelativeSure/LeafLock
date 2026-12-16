@@ -53,6 +53,8 @@ helm lint helm/leaflock && helm template helm/leaflock -f helm/leaflock/values-d
 
 Health: `GET /api/v1/health/live` (process up) and `/api/v1/health/ready` (templates and Redis ready). `/api/v1/health` and `/api/v1/ready` do not exist.
 
+Metrics: with `ENABLE_METRICS=true`, Prometheus metrics are at `/metrics` on a separate listener, `METRICS_ADDR` (default `:9090`), never on the API port. Label requests by route template (`c.Route().Path`), never the raw URL.
+
 ## Architecture rules
 
 **Auth** (`backend/auth/`)

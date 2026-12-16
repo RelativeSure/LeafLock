@@ -32,7 +32,7 @@ Walk this list before toggling production traffic. Check items inside your deplo
 ## Monitoring & Logs
 
 - [ ] Logs visible in platform dashboard or external aggregator
-- [ ] Metrics endpoint enabled if Prometheus will scrape (`ENABLE_METRICS=true`)
+- [ ] If Prometheus will scrape: `ENABLE_METRICS=true`, and only the scraper can reach `METRICS_ADDR` (port 9090)
 - [ ] Alerting configured for downtime or error spikes
 
 ## Smoke Test

@@ -59,7 +59,7 @@ Keep the PostgreSQL major version in step with `docker-compose.yml`. A major upg
 The backend uses `/api/v1/health/live` for liveness and `/api/v1/health/ready` for readiness (templates seeded, Redis reachable).
 
 <Aside type="note">
-`config.backend.enableMetrics` turns on the Prometheus middleware, but the backend does not serve a `/metrics` endpoint yet, so the ServiceMonitor (`monitoring.serviceMonitor`) finds nothing to scrape. Tracked in #873.
+`config.backend.enableMetrics` serves `/metrics` on `backend.metricsPort` (9090), a port the ingress doesn't route to. The ServiceMonitor scrapes that port, and `networkPolicy.ingress.metricsFrom` says which namespaces may reach it (default `monitoring`). See [Monitoring](/operations/monitoring).
 </Aside>
 
 ## Testing the chart

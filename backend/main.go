@@ -29,6 +29,7 @@ import (
 	appdb "leaflock/database"
 	_ "leaflock/docs"     // Import docs for Swagger
 	_ "leaflock/handlers" // Import handlers for Swagger
+	"leaflock/metrics"
 	appserver "leaflock/server"
 	"leaflock/services"
 	"leaflock/utils"
@@ -181,6 +182,17 @@ func main() {
 			log.Printf("Removed %d legacy share link cache keys", n)
 		}
 	}()
+
+	// Prometheus metrics on their own port (see metrics.Serve)
+	if appconfig.GetEnvAsBool("ENABLE_METRICS", false) {
+		addr := appconfig.GetEnvOrDefault("METRICS_ADDR", ":9090")
+		go func() {
+			log.Printf("Serving metrics on %s/metrics", addr)
+			if err := metrics.Serve(addr); err != nil {
+				log.Printf("[ERROR] metrics listener on %s stopped: %v", addr, err)
+			}
+		}()
+	}
 
 	services.StartCleanupService(db)
 

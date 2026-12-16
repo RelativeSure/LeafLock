@@ -18,6 +18,12 @@ spec:
       targetPort: {{ .Values.backend.service.targetPort }}
       protocol: TCP
       name: http
+    {{- if .Values.config.backend.enableMetrics }}
+    - port: {{ .Values.backend.metricsPort }}
+      targetPort: metrics
+      protocol: TCP
+      name: metrics
+    {{- end }}
   selector:
     {{- include "leaflock.backend.selectorLabels" . | nindent 4 }}
 {{- end }}

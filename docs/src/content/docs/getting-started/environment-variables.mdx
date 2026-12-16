@@ -29,7 +29,8 @@ The backend reads its settings in `backend/config/config.go` and `backend/main.g
 | `MAX_LOGIN_ATTEMPTS` / `LOCKOUT_MINUTES` | `5` / `15` | Failed logins before an account is locked, and for how long. |
 | `MAX_IP_LOGIN_ATTEMPTS` / `IP_LOCKOUT_MINUTES` | `15` / `15` | The same per client IP. |
 | `SKIP_MIGRATION_CHECK` | `false` | `true` skips schema setup at startup. Only safe when the schema is already current. |
-| `ENABLE_METRICS` | `false` | Records Prometheus request metrics. No `/metrics` endpoint serves them yet. |
+| `ENABLE_METRICS` | `false` | Records Prometheus metrics and serves them at `/metrics` on `METRICS_ADDR`. |
+| `METRICS_ADDR` | `:9090` | Listen address for `/metrics`. Separate from the API port; keep it off the public network. |
 
 ### Client IP and proxies
 

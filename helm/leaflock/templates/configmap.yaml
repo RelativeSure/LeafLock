@@ -18,6 +18,7 @@ data:
   TRUSTED_PROXIES: {{ .Values.config.backend.trustedProxies | default "" | quote }}
   CLIENT_IP_HEADER: {{ .Values.config.backend.clientIpHeader | default "" | quote }}
   ENABLE_METRICS: {{ .Values.config.backend.enableMetrics | toString | quote }}
+  METRICS_ADDR: {{ printf ":%v" .Values.backend.metricsPort | quote }}
   LOG_LEVEL: {{ .Values.config.backend.logLevel | quote }}
   RATE_LIMIT_MODE: {{ .Values.config.backend.rateLimitMode | quote }}
   MAX_LOGIN_ATTEMPTS: {{ .Values.config.backend.maxLoginAttempts | toString | quote }}
