@@ -314,7 +314,9 @@ export function SettingsPage() {
             <div className="flex items-center justify-between">
               <div className="space-y-0.5">
                 <Label htmlFor="email-notifications">Email Notifications</Label>
-                <p className="text-sm text-muted-foreground">Has no effect yet (#918).</p>
+                <p className="text-sm text-muted-foreground">
+                  Email me when someone shares a note with me.
+                </p>
               </div>
               <Switch
                 id="email-notifications"

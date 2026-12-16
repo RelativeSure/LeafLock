@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"leaflock/database"
@@ -110,12 +111,11 @@ func (s *NotificationService) SendPasswordResetEmail(ctx context.Context, userEm
 	return s.SendNotificationEmail(ctx, userEmail, "password_reset", variables)
 }
 
-// CheckUserEmailPreference checks if user has enabled email notifications for a specific event
+// CheckUserEmailPreference reports whether userID wants emails of
+// preferenceType. "note_shared" is the Email Notifications switch in Settings.
 func (s *NotificationService) CheckUserEmailPreference(ctx context.Context, userID, preferenceType string) (bool, error) {
 	var enabled bool
-	query := `SELECT COALESCE(email_notifications, false) FROM users WHERE id = $1`
-
-	// Adjust query based on preference type
+	var query string
 	switch preferenceType {
 	case "note_shared":
 		query = `SELECT COALESCE(email_on_note_shared, true) FROM users WHERE id = $1`
@@ -123,6 +123,8 @@ func (s *NotificationService) CheckUserEmailPreference(ctx context.Context, user
 		query = `SELECT COALESCE(email_on_collaboration, true) FROM users WHERE id = $1`
 	case "mention":
 		query = `SELECT COALESCE(email_on_mention, true) FROM users WHERE id = $1`
+	default:
+		return false, fmt.Errorf("unknown email preference %q", preferenceType)
 	}
 
 	err := s.db.QueryRow(ctx, query, userID).Scan(&enabled)

@@ -30,7 +30,7 @@ type UserSettings struct {
 	AutoSaveInterval     int    `json:"autoSaveInterval"`
 	DefaultView          string `json:"defaultView"`
 	NotificationsEnabled bool   `json:"notificationsEnabled"`
-	EmailNotifications   bool   `json:"emailNotifications"`
+	EmailNotifications   bool   `json:"emailNotifications"` // Email the user when someone shares a note with them
 	EncryptionEnabled    bool   `json:"encryptionEnabled"`
 	Language             string `json:"language"`
 	DefaultNoteBehavior  string `json:"defaultNoteBehavior"`
@@ -88,7 +88,7 @@ func (h *SettingsHandler) GetSettings(c *fiber.Ctx) error {
 			COALESCE(auto_save_interval, 30),
 			COALESCE(default_view, 'list'),
 			COALESCE(notifications_enabled, true),
-			COALESCE(email_notifications, false),
+			COALESCE(email_on_note_shared, true),
 			COALESCE(encryption_enabled, true),
 			COALESCE(language, 'en'),
 			COALESCE(default_note_behavior, 'last-seen'),
@@ -208,7 +208,7 @@ func (h *SettingsHandler) UpdateSettings(c *fiber.Ctx) error {
 	}
 
 	if req.EmailNotifications != nil {
-		setParts = append(setParts, fmt.Sprintf("email_notifications = $%d", argIndex))
+		setParts = append(setParts, fmt.Sprintf("email_on_note_shared = $%d", argIndex))
 		args = append(args, *req.EmailNotifications)
 		argIndex++
 	}

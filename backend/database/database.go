@@ -18,7 +18,7 @@ import (
 )
 
 // MigrationSchemaVersion tracks the current schema version
-const MigrationSchemaVersion = "2026.12.16.001" // Strip emails from user_registered audit entries
+const MigrationSchemaVersion = "2026.12.16.002" // Drop users.email_notifications (#918)
 
 // migrationLockKey is the pg_advisory_xact_lock key that serializes migrations.
 const migrationLockKey int64 = 0x4c6561664c6f636b // "LeafLock"
