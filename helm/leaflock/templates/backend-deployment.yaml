@@ -95,6 +95,11 @@ spec:
             - name: http
               containerPort: {{ .Values.backend.containerPort }}
               protocol: TCP
+            {{- if .Values.config.backend.enableMetrics }}
+            - name: metrics
+              containerPort: {{ .Values.backend.metricsPort }}
+              protocol: TCP
+            {{- end }}
           envFrom:
             - configMapRef:
                 name: {{ include "leaflock.configMapName" . }}

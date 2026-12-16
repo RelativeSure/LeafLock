@@ -40,6 +40,16 @@ spec:
         - protocol: TCP
           port: {{ $.Values.backend.containerPort }}
     {{- end }}
+    {{- if .Values.config.backend.enableMetrics }}
+    # Allow Prometheus to scrape the metrics port
+    {{- range .Values.networkPolicy.ingress.metricsFrom }}
+    - from:
+        {{- toYaml (list .) | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.backend.metricsPort }}
+    {{- end }}
+    {{- end }}
     {{- end }}
   egress:
     {{- if .Values.networkPolicy.egress.enabled }}

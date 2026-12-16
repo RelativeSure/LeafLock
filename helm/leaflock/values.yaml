@@ -33,6 +33,9 @@ backend:
 
   # Container configuration
   containerPort: 8080
+  # Prometheus metrics listener (config.backend.enableMetrics). A separate
+  # port, so the Service's http port and the ingress never serve /metrics.
+  metricsPort: 9090
   resources:
     requests:
       cpu: 100m
@@ -295,6 +298,11 @@ networkPolicy:
       - podSelector:
           matchLabels:
             app.kubernetes.io/name: leaflock
+    # Who may scrape the backend's metrics port (when enableMetrics is on)
+    metricsFrom:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
   egress:
     enabled: true
     to:
@@ -344,7 +352,7 @@ config:
     clientIpHeader: ""
     # Legacy shorthand: trust private ranges when trustedProxies is empty
     trustProxyHeaders: false
-    # Expose /metrics for the ServiceMonitor
+    # Serve /metrics on backend.metricsPort for the ServiceMonitor
     enableMetrics: true
     logLevel: "info"
     # standard, or relaxed (10x every limit; tests only, refused when APP_ENV=production)

@@ -1,4 +1,4 @@
-{{- if and .Values.monitoring.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1") .Values.monitoring.serviceMonitor.enabled }}
+{{- if and .Values.monitoring.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1") .Values.monitoring.serviceMonitor.enabled .Values.config.backend.enableMetrics }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -15,7 +15,7 @@ metadata:
   {{- end }}
 spec:
   endpoints:
-  - port: http
+  - port: metrics
     path: {{ .Values.monitoring.serviceMonitor.path | default "/metrics" }}
     interval: {{ .Values.monitoring.serviceMonitor.interval | default "30s" }}
     scrapeTimeout: {{ .Values.monitoring.serviceMonitor.scrapeTimeout | default "10s" }}

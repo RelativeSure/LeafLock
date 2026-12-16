@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"errors"
 	"strconv"
 	"time"
 
@@ -136,18 +137,33 @@ var (
 func PrometheusMiddleware() fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		start := time.Now()
+		own := c.Route()
 
-		// Process request
 		err := c.Next()
 
-		// Record metrics
 		duration := time.Since(start).Seconds()
 		method := c.Method()
+
+		// Label by route template (/notes/:id), not the URL, so the label set
+		// stays small. When no later route matched, c.Route() is still this
+		// middleware; those requests share one label instead of one per URL.
 		path := c.Route().Path
-		if path == "" {
-			path = c.Path()
+		if c.Route() == own || path == "" {
+			path = "unmatched"
 		}
-		statusCode := strconv.Itoa(c.Response().StatusCode())
+
+		// The app's ErrorHandler writes the response for a returned error
+		// after this middleware returns, so read the status from the error:
+		// a *fiber.Error's code, otherwise 500, as ErrorHandler does.
+		status := c.Response().StatusCode()
+		if err != nil {
+			status = fiber.StatusInternalServerError
+			var fe *fiber.Error
+			if errors.As(err, &fe) {
+				status = fe.Code
+			}
+		}
+		statusCode := strconv.Itoa(status)
 
 		httpRequestsTotal.WithLabelValues(method, path, statusCode).Inc()
 		httpRequestDuration.WithLabelValues(method, path).Observe(duration)

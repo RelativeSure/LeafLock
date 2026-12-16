@@ -55,4 +55,4 @@ backend/websocket/  Collaboration hub and message types`}
 
 - Default compose stack: frontend, backend, PostgreSQL, Redis (`docker-compose.yml`).
 - Health: `/api/v1/health/live` (liveness) and `/api/v1/health/ready` (gated by `server/ReadyState` flags).
-- Metrics: set `ENABLE_METRICS=true` to mount Prometheus middleware from `backend/metrics/prometheus.go`.
+- Metrics: `ENABLE_METRICS=true` records request metrics (`backend/metrics/metrics.go`) and serves them at `/metrics` on `METRICS_ADDR` (default `:9090`), a separate listener from the API.

@@ -307,7 +307,9 @@ All pods run as a non-root user with a read-only root filesystem and all capabil
 
 ### Prometheus Integration
 
-The backend doesn't serve `/metrics` yet, so the ServiceMonitor finds nothing to scrape. Whether to add the endpoint or drop the ServiceMonitor is still open (#873).
+With `config.backend.enableMetrics` (default `true`), the backend serves `/metrics` on `backend.metricsPort` (9090). The chart adds a `metrics` port to the backend Pod and Service, and a NetworkPolicy rule that lets the namespaces in `networkPolicy.ingress.metricsFrom` (default `monitoring`) reach it. The ingress routes only the `http` port. If Prometheus runs in another namespace, change `metricsFrom`.
+
+The ServiceMonitor and PrometheusRule render only when the `monitoring.coreos.com/v1` CRDs exist. `LeafLockBackupFailed` can't fire yet: nothing records `leaflock_backups_total` (#924). `up{job="leaflock-backend"}` assumes the release is named `leaflock`; the job label is the backend Service's name.
 
 ```yaml
 monitoring:

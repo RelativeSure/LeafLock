@@ -27,7 +27,7 @@ Every variable in [Environment Variables](/getting-started/environment-variables
 | Service | Image | Notes |
 | --- | --- | --- |
 | `frontend` | `caddy:2.10-alpine` with the built app | Serves `frontend/dist`, proxies `/api/*` to `BACKEND_INTERNAL_URL` (`frontend/Caddyfile`), answers `/health`. Port 3000. |
-| `backend` | built from `backend/Dockerfile` | Go API on port 8080. Optional Prometheus middleware with `ENABLE_METRICS=true`. |
+| `backend` | built from `backend/Dockerfile` | Go API on port 8080. With `ENABLE_METRICS=true` (the compose default), Prometheus metrics on port 9090, which compose doesn't publish. |
 | `postgres` | `postgres:19-alpine` | Database `leaflock`, data in the `postgres_data` volume, `pg_isready` health check. |
 | `redis` | `redis:8-alpine` | Sessions and rate limits, data in `redis_data`. No password by default. |
 
