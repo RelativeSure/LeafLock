@@ -619,7 +619,15 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     try {
       // The store only holds notes loaded this session; ask the server what is in the trash.
       const trashedNotes = await contentService.getTrash()
-      await Promise.all(trashedNotes.map((note) => contentService.permanentlyDeleteNote(note.id)))
+      if (trashedNotes.length > 0) {
+        // One request: a delete per note runs into the CRUD limit of 100 a minute (#916)
+        const result = await contentService.bulkPermanentlyDeleteNotes(
+          trashedNotes.map((note) => note.id)
+        )
+        if (result.failed > 0) {
+          throw new Error(`${result.failed} of ${trashedNotes.length} notes were not deleted`)
+        }
+      }
 
       set((state) => ({ notes: state.notes.filter((note) => !note.isTrashed) }))
     } catch (error) {

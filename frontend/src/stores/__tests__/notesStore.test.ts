@@ -550,29 +550,6 @@ describe('notesStore', () => {
       const restored = useNotesStore.getState().notes.find((note) => note.id === 'note-2')
       expect(restored?.isTrashed).toBe(false)
     })
-
-    it('empties trash by permanently deleting trashed notes', async () => {
-      vi.mocked(contentService.getTrash).mockResolvedValue([
-        { ...mockNote, id: 'note-2', isTrashed: true },
-      ] as never)
-      vi.mocked(contentService.permanentlyDeleteNote).mockResolvedValue(undefined as never)
-
-      await useNotesStore.getState().emptyTrash()
-
-      expect(contentService.permanentlyDeleteNote).toHaveBeenCalledWith('note-2')
-      expect(useNotesStore.getState().notes).toHaveLength(1)
-    })
-
-    it('empties notes trashed in an earlier session, which the store never loaded', async () => {
-      vi.mocked(contentService.getTrash).mockResolvedValue([
-        { ...mockNote, id: 'old-trashed', isTrashed: true },
-      ] as never)
-      vi.mocked(contentService.permanentlyDeleteNote).mockResolvedValue(undefined as never)
-
-      await useNotesStore.getState().emptyTrash()
-
-      expect(contentService.permanentlyDeleteNote).toHaveBeenCalledWith('old-trashed')
-    })
   })
 
   describe('note versions', () => {
@@ -1066,29 +1043,6 @@ describe('notesStore', () => {
     })
   })
 
-  describe('emptyTrash', () => {
-    beforeEach(() => {
-      const trashedNote1 = { ...mockNote, id: 'note-1', isTrashed: true }
-      const trashedNote2 = { ...mockNote, id: 'note-2', isTrashed: true }
-      const activeNote = { ...mockNote, id: 'note-3', isTrashed: false }
-      useNotesStore.setState({ notes: [trashedNote1, trashedNote2, activeNote] })
-    })
-
-    it('should permanently delete all trashed notes', async () => {
-      vi.mocked(contentService.getTrash).mockResolvedValue([
-        { ...mockNote, id: 'note-1', isTrashed: true },
-        { ...mockNote, id: 'note-2', isTrashed: true },
-      ])
-      vi.mocked(contentService.permanentlyDeleteNote).mockResolvedValue(undefined)
-
-      await useNotesStore.getState().emptyTrash()
-
-      expect(contentService.permanentlyDeleteNote).toHaveBeenCalledTimes(2)
-      expect(useNotesStore.getState().notes).toHaveLength(1)
-      expect(useNotesStore.getState().notes[0].id).toBe('note-3')
-    })
-  })
-
   describe('getTrashedNotes', () => {
     it('should get trashed notes from API', async () => {
       const trashedNote = { ...mockNote, isTrashed: true }
@@ -1314,6 +1268,51 @@ describe('notesStore', () => {
       expect(contentService.updateRetentionPolicy).toHaveBeenCalledWith('note-1', 30)
       // Note: retentionPolicy is not part of the Note type in the actual implementation,
       // but the store adds it dynamically during the update. This test verifies the API call.
+    })
+  })
+
+  describe('emptyTrash', () => {
+    const trashed = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ ...mockNote, id: `trashed-${i}`, isTrashed: true }))
+
+    it('deletes a trash of 150 notes, loaded or not, with one bulk request', async () => {
+      vi.mocked(contentService.getTrash).mockResolvedValue(trashed(150))
+      vi.mocked(contentService.bulkPermanentlyDeleteNotes).mockResolvedValue({
+        successful: 150,
+        failed: 0,
+        errors: [],
+      })
+      useNotesStore.setState({ notes: [{ ...mockNote, id: 'kept' }, ...trashed(2)] })
+
+      await useNotesStore.getState().emptyTrash()
+
+      expect(contentService.bulkPermanentlyDeleteNotes).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(contentService.bulkPermanentlyDeleteNotes).mock.calls[0][0]).toHaveLength(150)
+      expect(contentService.permanentlyDeleteNote).not.toHaveBeenCalled()
+      expect(useNotesStore.getState().notes.map((n) => n.id)).toEqual(['kept'])
+    })
+
+    it('sends no request when the trash is empty', async () => {
+      vi.mocked(contentService.getTrash).mockResolvedValue([])
+
+      await useNotesStore.getState().emptyTrash()
+
+      expect(contentService.bulkPermanentlyDeleteNotes).not.toHaveBeenCalled()
+    })
+
+    it('rejects and keeps the trashed notes when the server deletes only some', async () => {
+      vi.mocked(contentService.getTrash).mockResolvedValue(trashed(3))
+      vi.mocked(contentService.bulkPermanentlyDeleteNotes).mockResolvedValue({
+        successful: 2,
+        failed: 1,
+        errors: [],
+      })
+      useNotesStore.setState({ notes: trashed(3) })
+
+      await expect(useNotesStore.getState().emptyTrash()).rejects.toThrow(
+        '1 of 3 notes were not deleted'
+      )
+      expect(useNotesStore.getState().notes).toHaveLength(3)
     })
   })
 })
