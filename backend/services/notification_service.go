@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"html"
 	"strings"
 
 	"leaflock/database"
@@ -47,17 +48,17 @@ func (s *NotificationService) GetTemplate(ctx context.Context, name string) (*Em
 	return &template, nil
 }
 
-// RenderTemplate replaces variables in template with actual values
+// RenderTemplate fills the {{name}} placeholders. Values are HTML-escaped in
+// the HTML body: some, like sender_name, are text another user chose.
 func (s *NotificationService) RenderTemplate(template *EmailTemplate, variables map[string]string) (subject, htmlBody, textBody string) {
 	subject = template.Subject
 	htmlBody = template.BodyHTML
 	textBody = template.BodyText
 
-	// Replace all variables
 	for key, value := range variables {
 		placeholder := "{{" + key + "}}"
 		subject = strings.ReplaceAll(subject, placeholder, value)
-		htmlBody = strings.ReplaceAll(htmlBody, placeholder, value)
+		htmlBody = strings.ReplaceAll(htmlBody, placeholder, html.EscapeString(value))
 		textBody = strings.ReplaceAll(textBody, placeholder, value)
 	}
 
@@ -79,27 +80,21 @@ func (s *NotificationService) SendNotificationEmail(ctx context.Context, to, tem
 	return s.emailService.SendEmail(to, subject, htmlBody, textBody)
 }
 
-// SendNoteSharedNotification sends a notification when a note is shared
-func (s *NotificationService) SendNoteSharedNotification(ctx context.Context, recipientEmail, recipientName, senderName, noteTitle, permission, noteURL string) error {
+// SendNoteSharedNotification emails recipientEmail that senderName shared a
+// note with them. It carries no title: titles are encrypted in the browser,
+// so the server can't read them (#920).
+func (s *NotificationService) SendNoteSharedNotification(ctx context.Context, recipientEmail, recipientName, senderName, permission string) error {
+	appURL := ""
+	if s.emailService != nil && s.emailService.config != nil {
+		appURL = s.emailService.config.FrontendURL
+	}
 	variables := map[string]string{
 		"recipient_name": recipientName,
 		"sender_name":    senderName,
-		"note_title":     noteTitle,
 		"permission":     permission,
-		"note_url":       noteURL,
+		"app_url":        appURL,
 	}
 	return s.SendNotificationEmail(ctx, recipientEmail, "note_shared", variables)
-}
-
-// SendCollaborationInvite sends a notification when invited to collaborate
-func (s *NotificationService) SendCollaborationInvite(ctx context.Context, recipientEmail, recipientName, senderName, noteTitle, noteURL string) error {
-	variables := map[string]string{
-		"recipient_name": recipientName,
-		"sender_name":    senderName,
-		"note_title":     noteTitle,
-		"note_url":       noteURL,
-	}
-	return s.SendNotificationEmail(ctx, recipientEmail, "collaboration_invite", variables)
 }
 
 // SendPasswordResetEmail sends a password reset email
