@@ -27,7 +27,7 @@ test('moving a note to trash offers Undo', async ({ page }) => {
   await expect(page.getByPlaceholder('Add Title')).toHaveValue(title)
 })
 
-test('trash lists notes from earlier sessions and empties them for good', async ({ page }) => {
+test('trash lists notes from earlier sessions and empties them with one request', async ({ page }) => {
   const title = unique('Trash me')
   await openUnlocked(page)
   await page.getByRole('button', { name: 'New Note' }).first().click()
@@ -41,9 +41,16 @@ test('trash lists notes from earlier sessions and empties them for good', async 
   const dialog = await openTrash(page)
   await expect(dialog.getByText(title)).toBeVisible()
 
+  // One bulk request, never a delete per note (#916)
+  const deletes: string[] = []
+  page.on('request', (req) => {
+    const path = new URL(req.url()).pathname
+    if (path.endsWith('/permanent') || path.endsWith('/permanent-delete')) deletes.push(path)
+  })
   await dialog.getByRole('button', { name: /Empty Trash/ }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Empty Trash' }).click()
   await expect(dialog.getByText('Trash is empty')).toBeVisible()
+  expect(deletes).toEqual(['/api/v1/notes/bulk/permanent-delete'])
 
   await page.keyboard.press('Escape')
   await page.reload()
