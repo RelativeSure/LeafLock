@@ -35,7 +35,6 @@ type User struct {
 	AutoSaveInterval        int        `json:"auto_save_interval"`
 	DefaultView             string     `json:"default_view"`
 	NotificationsEnabled    bool       `json:"notifications_enabled"`
-	EmailNotifications      bool       `json:"email_notifications"`
 	EncryptionEnabled       bool       `json:"encryption_enabled"`
 	Language                string     `json:"language"`
 	DefaultNoteBehavior     string     `json:"default_note_behavior"`

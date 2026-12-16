@@ -132,7 +132,6 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS auto_save BOOLEAN DEFAULT true;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS auto_save_interval INTEGER DEFAULT 30;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS default_view VARCHAR(10) DEFAULT 'list';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS notifications_enabled BOOLEAN DEFAULT true;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS email_notifications BOOLEAN DEFAULT false;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS encryption_enabled BOOLEAN DEFAULT true;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS language VARCHAR(10) DEFAULT 'en';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS default_note_behavior VARCHAR(20) DEFAULT 'last-seen';
@@ -679,7 +678,9 @@ INSERT INTO email_templates (name, subject, body_html, body_text, variables) VAL
  '["user_name", "reset_url"]'::jsonb)
 ON CONFLICT (name) DO NOTHING;
 
--- Email notification preferences
+-- Email notification preferences. Settings' email switch writes email_on_note_shared;
+-- email_notifications was a second switch nothing read (#918).
+ALTER TABLE users DROP COLUMN IF EXISTS email_notifications;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_on_note_shared BOOLEAN DEFAULT true;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_on_collaboration BOOLEAN DEFAULT true;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_on_mention BOOLEAN DEFAULT true;

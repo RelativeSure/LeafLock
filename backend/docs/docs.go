@@ -3333,6 +3333,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "emailNotifications": {
+                    "description": "Email the user when someone shares a note with them",
                     "type": "boolean"
                 },
                 "encryptionEnabled": {

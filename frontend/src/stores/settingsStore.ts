@@ -20,7 +20,7 @@ const defaultSettings: UserSettings = {
   autoSaveInterval: 30,
   defaultView: 'list',
   notificationsEnabled: true,
-  emailNotifications: false,
+  emailNotifications: true, // the server's default (users.email_on_note_shared)
   encryptionEnabled: true,
   language: 'en',
   defaultNoteBehavior: 'last-seen',
