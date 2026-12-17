@@ -51,7 +51,7 @@ func TestHubRegisterConnection(t *testing.T) {
 	assert.Equal(t, 1, len(hub.noteUsers))
 	assert.NotNil(t, hub.noteUsers[noteID])
 	assert.Equal(t, 1, len(hub.noteUsers[noteID]))
-	assert.Equal(t, conn, hub.noteUsers[noteID][userID])
+	assert.Equal(t, conn, hub.noteUsers[noteID][conn.ID])
 	hub.mu.RUnlock()
 
 	// Clean up
@@ -256,12 +256,7 @@ func TestBroadcastToNote(t *testing.T) {
 	}
 
 	// Manually add connections (bypass Run() for this test)
-	hub.mu.Lock()
-	hub.noteUsers[noteID] = map[uuid.UUID]*Connection{
-		user1ID: conn1,
-		user2ID: conn2,
-	}
-	hub.mu.Unlock()
+	addForTest(hub, conn1, conn2)
 
 	// Broadcast a message
 	testMessage := WSMessage{
@@ -271,7 +266,7 @@ func TestBroadcastToNote(t *testing.T) {
 		Content: "test content",
 	}
 
-	hub.broadcastToNote(noteID, testMessage, senderID)
+	hub.broadcastToNote(noteID, testMessage, "") // the sender isn't connected here
 
 	// Verify both connections received the message
 	time.Sleep(50 * time.Millisecond)
@@ -328,12 +323,7 @@ func TestBroadcastExcludesSender(t *testing.T) {
 	}
 
 	// Manually add connections
-	hub.mu.Lock()
-	hub.noteUsers[noteID] = map[uuid.UUID]*Connection{
-		senderID:   senderConn,
-		receiverID: receiverConn,
-	}
-	hub.mu.Unlock()
+	addForTest(hub, senderConn, receiverConn)
 
 	// Broadcast a message
 	testMessage := WSMessage{
@@ -343,7 +333,7 @@ func TestBroadcastExcludesSender(t *testing.T) {
 		Content: "test content",
 	}
 
-	hub.broadcastToNote(noteID, testMessage, senderID)
+	hub.broadcastToNote(noteID, testMessage, senderConn.ID)
 	time.Sleep(50 * time.Millisecond)
 
 	// Verify sender did NOT receive the message
@@ -519,19 +509,14 @@ func BenchmarkBroadcastToNote(b *testing.B) {
 	userID := uuid.New()
 
 	// Add 10 connections
-	hub.mu.Lock()
-	hub.noteUsers[noteID] = make(map[uuid.UUID]*Connection)
 	for i := 0; i < 10; i++ {
-		conn := &Connection{
+		addForTest(hub, &Connection{
 			ID:     uuid.New().String(),
 			UserID: uuid.New(),
 			NoteID: noteID,
-			Conn:   nil,
 			Send:   make(chan []byte, 256),
-		}
-		hub.noteUsers[noteID][conn.UserID] = conn
+		})
 	}
-	hub.mu.Unlock()
 
 	testMessage := WSMessage{
 		Type:    "edit",
@@ -542,7 +527,7 @@ func BenchmarkBroadcastToNote(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		hub.broadcastToNote(noteID, testMessage, userID)
+		hub.broadcastToNote(noteID, testMessage, "")
 	}
 }
 
@@ -564,14 +549,14 @@ func TestBroadcastRemovesSlowConsumer(t *testing.T) {
 		Send:   make(chan []byte),
 	}
 
-	hub.noteUsers[noteID] = map[uuid.UUID]*Connection{userID: slowConn}
+	addForTest(hub, slowConn)
 
 	msg := WSMessage{
 		Type:   "presence",
 		NoteID: noteID.String(),
 	}
 
-	hub.broadcastToNote(noteID, msg, uuid.Nil)
+	hub.broadcastToNote(noteID, msg, "")
 
 	select {
 	case _, ok := <-slowConn.Send:
@@ -584,5 +569,18 @@ func TestBroadcastRemovesSlowConsumer(t *testing.T) {
 
 	if conns := hub.noteUsers[noteID]; len(conns) != 0 {
 		t.Fatalf("expected slow connection to be removed, remaining: %d", len(conns))
+	}
+}
+
+// addForTest registers connections without Run, in both maps the hub keeps.
+func addForTest(hub *Hub, conns ...*Connection) {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	for _, c := range conns {
+		hub.connections[c.ID] = c
+		if hub.noteUsers[c.NoteID] == nil {
+			hub.noteUsers[c.NoteID] = make(map[string]*Connection)
+		}
+		hub.noteUsers[c.NoteID][c.ID] = c
 	}
 }

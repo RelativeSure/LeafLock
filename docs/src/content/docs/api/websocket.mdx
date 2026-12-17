@@ -7,7 +7,7 @@ sidebar:
 
 import { Aside, Code } from '@astrojs/starlight/components';
 
-The backend serves a WebSocket at `/ws` that relays messages between users who have the same note open. **No LeafLock client uses it yet**: the web app never opens a socket, and notes sync through the REST API. It is the base for live collaborative editing; [#893](https://github.com/RelativeSure/LeafLock/issues/893) lists what that still needs, starting with the hub bugs in [#891](https://github.com/RelativeSure/LeafLock/issues/891).
+The backend serves a WebSocket at `/ws` that relays messages between users who have the same note open. **No LeafLock client uses it yet**: the web app never opens a socket, and notes sync through the REST API. It is the base for live collaborative editing; [#893](https://github.com/RelativeSure/LeafLock/issues/893) lists what that still needs.
 
 <Aside type="caution">
 `/ws` is not under `/api`, so the frontend's Caddy proxy (`frontend/Caddyfile`) and the Helm ingress don't route it. It is reachable only where the backend's port 8080 is exposed directly, as in the default `docker-compose.yml`.
@@ -28,7 +28,7 @@ Browsers can't set headers on a WebSocket upgrade, so the session token from `PO
 | Missing or invalid token | `401 Unauthorized`, counted by `AuthFailureLimiter` |
 | Valid token | Upgrade, then `HandleWebSocket` (`backend/websocket/handler.go`) |
 
-After the upgrade, the handler closes the connection without a message if `note_id` isn't a UUID, or if the user neither owns the note (through `workspaces.owner_id`) nor appears in `collaborations` for it. Deleted notes are refused for the owner. A collaborator's `permission` (`read`, `write`, `admin`) is not checked.
+After the upgrade, the handler closes the connection without a message if `note_id` isn't a UUID, or if the user neither owns the note (through `workspaces.owner_id`) nor appears in `collaborations` for it. Deleted notes are refused for the owner. Owners and collaborators with `write` or `admin` permission may send `edit`; a `read` collaborator's `edit` messages are dropped, while their `cursor` and `presence` messages go through.
 
 ## Messages
 
@@ -56,10 +56,11 @@ Other types are ignored. The server stores nothing it receives on the socket and
 
 ## Hub
 
-`backend/websocket/hub.go` keeps connections in memory in one backend process, so users on different replicas don't see each other. Each connection has a send buffer of 256 messages.
+`backend/websocket/hub.go` keeps connections in memory in one backend process, so users on different replicas don't see each other.
 
-Known problems, all in #891:
+| Limit | Value | When exceeded |
+| --- | --- | --- |
+| Incoming frame | 1 MiB (`maxMessageBytes`) | The server closes that connection |
+| Send buffer | 256 messages (`sendBufferSize`) | The client is too slow: the hub drops the connection |
 
-- A full send buffer makes the hub close the channel twice, which panics and stops the backend.
-- No read limit is set, so one frame can be any size.
-- Connections are keyed by user and note, so a second tab on the same note replaces the first.
+A user can hold several connections on one note, one per tab; closing one leaves the others connected. `GetConnectedUsers` lists each user once.
