@@ -13,7 +13,9 @@ test('Backup downloads the account data as JSON', async ({ page }) => {
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Download account data' }).click()
   expect((await download).suggestedFilename()).toMatch(/^leaflock-account-data-.*\.json$/)
-  await expect(page.locator('[data-sonner-toast]', { hasText: 'Account data downloaded' })).toBeVisible()
+  await expect(
+    page.locator('[data-sonner-toast]', { hasText: 'Account data downloaded' })
+  ).toBeVisible()
 })
 
 test.describe('deleting the account', () => {

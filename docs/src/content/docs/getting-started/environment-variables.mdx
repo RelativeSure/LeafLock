@@ -76,7 +76,7 @@ Build-time variables, read by Vite:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `VITE_API_URL` | Dockerfile: `http://localhost:8080`; Compose: `/api/v1` | API base URL baked into the build. Use `/api/v1` so the browser calls its own origin and Caddy proxies it (#894). |
+| `VITE_API_URL` | `/api/v1` | Build-time API base URL. Leave it: the browser calls its own origin and Caddy proxies `/api/*` to `BACKEND_INTERNAL_URL`. Set it only when the API is on another origin. |
 | `VITE_DEV_PORT` / `VITE_DEV_HOST` | `3000` / `::` | `pnpm dev` server. |
 | `VITE_DEV_PROXY_TARGET` | | Backend for the dev server's `/api` proxy. |
 | `VITE_DEV_BACKEND_PROTOCOL` / `_HOST` / `_PORT` | `http` / `localhost` / `8080` | The same, in parts. |

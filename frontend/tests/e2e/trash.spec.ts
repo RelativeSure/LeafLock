@@ -27,7 +27,9 @@ test('moving a note to trash offers Undo', async ({ page }) => {
   await expect(page.getByPlaceholder('Add Title')).toHaveValue(title)
 })
 
-test('trash lists notes from earlier sessions and empties them with one request', async ({ page }) => {
+test('trash lists notes from earlier sessions and empties them with one request', async ({
+  page,
+}) => {
   const title = unique('Trash me')
   await openUnlocked(page)
   await page.getByRole('button', { name: 'New Note' }).first().click()

@@ -1287,7 +1287,9 @@ describe('notesStore', () => {
       await useNotesStore.getState().emptyTrash()
 
       expect(contentService.bulkPermanentlyDeleteNotes).toHaveBeenCalledTimes(1)
-      expect(vi.mocked(contentService.bulkPermanentlyDeleteNotes).mock.calls[0][0]).toHaveLength(150)
+      expect(vi.mocked(contentService.bulkPermanentlyDeleteNotes).mock.calls[0][0]).toHaveLength(
+        150
+      )
       expect(contentService.permanentlyDeleteNote).not.toHaveBeenCalled()
       expect(useNotesStore.getState().notes.map((n) => n.id)).toEqual(['kept'])
     })

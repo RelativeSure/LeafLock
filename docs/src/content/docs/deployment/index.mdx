@@ -26,7 +26,7 @@ LeafLock runs anywhere Docker does. Pick the option that matches how you ship so
 All platforms share the same requirements:
 
 - Generate `POSTGRES_PASSWORD` and `AUTH_SECRET` (at least 32 characters) with `openssl rand -hex 32`; set `REDIS_PASSWORD` too if your Redis requires one
-- Point `CORS_ORIGINS` and `VITE_API_URL` at the URL your users will hit
+- Point `CORS_ORIGINS` at the URL your users will hit
 - Keep `ENABLE_REGISTRATION=false` unless you want public sign-ups on day one
 - Expose `8080` for the backend and `80` (or your chosen ingress) for the frontend
 
