@@ -34,6 +34,16 @@ type assignTagRequest struct {
 	TagID string `json:"tag_id" validate:"required"`
 }
 
+// GetTags lists the user's tags.
+//
+// @Summary List tags
+// @Description The user's tags. Names are decrypted on the server.
+// @Tags Tags
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} object{tags=[]object{id=string,name=string,color=string,created_at=string,updated_at=string}} "The tags"
+// @Failure 500 {object} map[string]string "Database error"
+// @Router /tags [get]
 func (h *TagsHandler) GetTags(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()
@@ -81,6 +91,20 @@ func (h *TagsHandler) GetTags(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"tags": tags})
 }
 
+// CreateTag creates a tag. Names are unique per user, ignoring case.
+//
+// @Summary Create a tag
+// @Description Creates a tag. Names are trimmed and must be unique per user, ignoring case. color defaults to #3b82f6.
+// @Tags Tags
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body createTagRequest true "Tag name and color"
+// @Success 201 {object} object{id=string,message=string} "The new tag's ID"
+// @Failure 400 {object} map[string]string "Invalid body, empty name or invalid color"
+// @Failure 409 {object} map[string]string "A tag with this name exists"
+// @Failure 500 {object} map[string]string "Database error"
+// @Router /tags [post]
 func (h *TagsHandler) CreateTag(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	var req createTagRequest
@@ -128,6 +152,19 @@ func (h *TagsHandler) CreateTag(c *fiber.Ctx) error {
 	return c.Status(201).JSON(fiber.Map{"id": tagID, "message": "Tag created successfully"})
 }
 
+// DeleteTag deletes a tag and removes it from every note.
+//
+// @Summary Delete a tag
+// @Description Deletes the tag and removes it from every note.
+// @Tags Tags
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Tag ID"
+// @Success 200 {object} object{message=string} "Tag deleted"
+// @Failure 400 {object} map[string]string "Invalid tag ID"
+// @Failure 404 {object} map[string]string "Tag not found"
+// @Failure 500 {object} map[string]string "Database error"
+// @Router /tags/{id} [delete]
 func (h *TagsHandler) DeleteTag(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	tagID, err := uuid.Parse(c.Params("id"))
@@ -151,6 +188,21 @@ func (h *TagsHandler) DeleteTag(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"message": "Tag deleted successfully"})
 }
 
+// AssignTagToNote adds a tag to a note. Adding a tag twice is not an error.
+//
+// @Summary Add a tag to a note
+// @Description Adds the tag to the note. Adding a tag the note already has succeeds and changes nothing.
+// @Tags Tags
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Note ID"
+// @Param request body assignTagRequest true "Tag ID"
+// @Success 200 {object} object{message=string} "Tag added"
+// @Failure 400 {object} map[string]string "Invalid body, note ID or tag ID"
+// @Failure 404 {object} map[string]string "Tag or note not found"
+// @Failure 500 {object} map[string]string "Database error"
+// @Router /notes/{id}/tags [post]
 func (h *TagsHandler) AssignTagToNote(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	noteID, err := uuid.Parse(c.Params("id"))
@@ -200,6 +252,19 @@ func (h *TagsHandler) AssignTagToNote(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"message": "Tag assigned successfully"})
 }
 
+// RemoveTagFromNote removes a tag from a note.
+//
+// @Summary Remove a tag from a note
+// @Tags Tags
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Note ID"
+// @Param tag_id path string true "Tag ID"
+// @Success 200 {object} object{message=string} "Tag removed"
+// @Failure 400 {object} map[string]string "Invalid note ID or tag ID"
+// @Failure 404 {object} map[string]string "The note doesn't have this tag"
+// @Failure 500 {object} map[string]string "Database error"
+// @Router /notes/{id}/tags/{tag_id} [delete]
 func (h *TagsHandler) RemoveTagFromNote(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	noteID, err := uuid.Parse(c.Params("id"))

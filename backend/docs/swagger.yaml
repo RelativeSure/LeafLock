@@ -115,6 +115,19 @@ definitions:
       user_id:
         type: string
     type: object
+  handlers.CreateFolderRequest:
+    properties:
+      color:
+        type: string
+      name:
+        type: string
+      parent_id:
+        type: string
+      position:
+        type: integer
+    required:
+    - name
+    type: object
   handlers.CreateNoteRequest:
     properties:
       content_encrypted:
@@ -167,6 +180,26 @@ definitions:
         type: string
     required:
     - permission
+    type: object
+  handlers.CreateTemplateRequest:
+    properties:
+      content:
+        type: string
+      description:
+        type: string
+      icon:
+        type: string
+      is_public:
+        type: boolean
+      name:
+        type: string
+      tags:
+        items:
+          type: string
+        type: array
+    required:
+    - content
+    - name
     type: object
   handlers.DeleteAccountRequest:
     properties:
@@ -221,6 +254,11 @@ definitions:
         type: integer
       total:
         type: integer
+    type: object
+  handlers.MoveNoteToFolderRequest:
+    properties:
+      folder_id:
+        type: string
     type: object
   handlers.Notification:
     properties:
@@ -371,6 +409,33 @@ definitions:
       theme:
         type: string
     type: object
+  handlers.UpdateTemplateRequest:
+    properties:
+      content:
+        type: string
+      description:
+        type: string
+      icon:
+        type: string
+      is_public:
+        type: boolean
+      name:
+        type: string
+      tags:
+        items:
+          type: string
+        type: array
+    required:
+    - content
+    - name
+    type: object
+  handlers.UseTemplateRequest:
+    properties:
+      folder_id:
+        type: string
+      title:
+        type: string
+    type: object
   handlers.UserSettings:
     properties:
       autoSave:
@@ -399,6 +464,46 @@ definitions:
         type: object
       theme:
         type: string
+    type: object
+  handlers.assignTagRequest:
+    properties:
+      tag_id:
+        type: string
+    required:
+    - tag_id
+    type: object
+  handlers.bulkFolderRequest:
+    properties:
+      folder_id:
+        type: string
+      note_ids:
+        items:
+          type: string
+        type: array
+    type: object
+  handlers.bulkTagsRequest:
+    properties:
+      add_tag_ids:
+        items:
+          type: string
+        type: array
+      note_ids:
+        items:
+          type: string
+        type: array
+      remove_tag_ids:
+        items:
+          type: string
+        type: array
+    type: object
+  handlers.createTagRequest:
+    properties:
+      color:
+        type: string
+      name:
+        type: string
+    required:
+    - name
     type: object
 host: localhost:8080
 info:
@@ -892,6 +997,139 @@ paths:
       summary: Get shared notes
       tags:
       - Collaboration
+  /folders:
+    get:
+      description: The user's folders, ordered by path, then position. Names are decrypted
+        on the server.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The folders
+          schema:
+            properties:
+              folders:
+                items:
+                  properties:
+                    color:
+                      type: string
+                    created_at:
+                      type: string
+                    depth:
+                      type: integer
+                    id:
+                      type: string
+                    name:
+                      type: string
+                    parent_id:
+                      type: string
+                    path:
+                      type: string
+                    position:
+                      type: integer
+                    updated_at:
+                      type: string
+                  type: object
+                type: array
+            type: object
+        "500":
+          description: Database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List folders
+      tags:
+      - Folders
+    post:
+      consumes:
+      - application/json
+      description: 'Creates a folder at the top level, or inside parent_id (at most
+        10 levels deep). A missing or invalid color becomes #3b82f6.'
+      parameters:
+      - description: Folder name, parent, color and position
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.CreateFolderRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The new folder
+          schema:
+            properties:
+              color:
+                type: string
+              depth:
+                type: integer
+              id:
+                type: string
+              message:
+                type: string
+              name:
+                type: string
+              path:
+                type: string
+            type: object
+        "400":
+          description: Invalid body, invalid or unknown parent, or nesting too deep
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Create a folder
+      tags:
+      - Folders
+  /folders/{id}:
+    delete:
+      description: Deletes the folder. Its notes move to the parent folder, or out
+        of any folder for a top-level folder. Returns 200 even when the user has no
+        folder with this ID.
+      parameters:
+      - description: Folder ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Folder deleted
+          schema:
+            properties:
+              message:
+                type: string
+            type: object
+        "400":
+          description: Invalid folder ID
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Delete a folder
+      tags:
+      - Folders
   /notes:
     get:
       description: Get all notes for the authenticated user
@@ -1138,6 +1376,51 @@ paths:
       summary: Remove collaborator from note
       tags:
       - Collaboration
+  /notes/{id}/folder:
+    post:
+      consumes:
+      - application/json
+      description: Puts the note into folder_id, or out of any folder when folder_id
+        is null or empty. Returns 200 even when the user has no note with this ID.
+      parameters:
+      - description: Note ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Target folder, or null
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.MoveNoteToFolderRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Note moved
+          schema:
+            properties:
+              message:
+                type: string
+            type: object
+        "400":
+          description: Invalid body, invalid note or folder ID, or folder not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Move a note to a folder
+      tags:
+      - Folders
   /notes/{id}/permanent:
     delete:
       description: Permanently delete a note from trash (cannot be recovered)
@@ -1419,6 +1702,103 @@ paths:
       summary: Create a shareable link for a note
       tags:
       - ShareLinks
+  /notes/{id}/tags:
+    post:
+      consumes:
+      - application/json
+      description: Adds the tag to the note. Adding a tag the note already has succeeds
+        and changes nothing.
+      parameters:
+      - description: Note ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Tag ID
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.assignTagRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Tag added
+          schema:
+            properties:
+              message:
+                type: string
+            type: object
+        "400":
+          description: Invalid body, note ID or tag ID
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Tag or note not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Add a tag to a note
+      tags:
+      - Tags
+  /notes/{id}/tags/{tag_id}:
+    delete:
+      parameters:
+      - description: Note ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Tag ID
+        in: path
+        name: tag_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Tag removed
+          schema:
+            properties:
+              message:
+                type: string
+            type: object
+        "400":
+          description: Invalid note ID or tag ID
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: The note doesn't have this tag
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Remove a tag from a note
+      tags:
+      - Tags
   /notes/{id}/versions:
     get:
       description: Get version history for a specific note
@@ -1609,6 +1989,53 @@ paths:
       summary: Bulk soft delete notes
       tags:
       - Notes
+  /notes/bulk/folder:
+    post:
+      consumes:
+      - application/json
+      description: Puts up to 500 of the user's notes into folder_id, or out of any
+        folder when folder_id is null or empty. Notes in the trash and IDs the user
+        doesn't own are skipped. updated is the number of notes moved.
+      parameters:
+      - description: Note IDs and the target folder, or null
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.bulkFolderRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Number of notes moved
+          schema:
+            properties:
+              updated:
+                type: integer
+            type: object
+        "400":
+          description: Invalid body, 0 or over 500 note IDs, or invalid folder ID
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Folder not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Move notes to a folder
+      tags:
+      - Folders
   /notes/bulk/permanent-delete:
     post:
       consumes:
@@ -1683,6 +2110,54 @@ paths:
       summary: Bulk restore notes from trash
       tags:
       - Notes
+  /notes/bulk/tags:
+    post:
+      consumes:
+      - application/json
+      description: Adds add_tag_ids to and removes remove_tag_ids from up to 500 of
+        the user's notes, in one transaction. Notes in the trash and IDs the user
+        doesn't own are skipped. updated is the number of notes matched.
+      parameters:
+      - description: Note IDs and the tag IDs to add and remove
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.bulkTagsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Number of notes matched
+          schema:
+            properties:
+              updated:
+                type: integer
+            type: object
+        "400":
+          description: Invalid body, 0 or over 500 note IDs, invalid tag ID, or no
+            tags given
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Tag not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Add and remove tags on notes
+      tags:
+      - Tags
   /notes/trash:
     get:
       description: Get all deleted notes for the authenticated user
@@ -2122,6 +2597,477 @@ paths:
       summary: Access a note via share link (public endpoint)
       tags:
       - ShareLinks
+  /tags:
+    get:
+      description: The user's tags. Names are decrypted on the server.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The tags
+          schema:
+            properties:
+              tags:
+                items:
+                  properties:
+                    color:
+                      type: string
+                    created_at:
+                      type: string
+                    id:
+                      type: string
+                    name:
+                      type: string
+                    updated_at:
+                      type: string
+                  type: object
+                type: array
+            type: object
+        "500":
+          description: Database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List tags
+      tags:
+      - Tags
+    post:
+      consumes:
+      - application/json
+      description: 'Creates a tag. Names are trimmed and must be unique per user,
+        ignoring case. color defaults to #3b82f6.'
+      parameters:
+      - description: Tag name and color
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.createTagRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: The new tag's ID
+          schema:
+            properties:
+              id:
+                type: string
+              message:
+                type: string
+            type: object
+        "400":
+          description: Invalid body, empty name or invalid color
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: A tag with this name exists
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Create a tag
+      tags:
+      - Tags
+  /tags/{id}:
+    delete:
+      description: Deletes the tag and removes it from every note.
+      parameters:
+      - description: Tag ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Tag deleted
+          schema:
+            properties:
+              message:
+                type: string
+            type: object
+        "400":
+          description: Invalid tag ID
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Tag not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Delete a tag
+      tags:
+      - Tags
+  /templates:
+    get:
+      description: The user's templates and every public template, newest first, without
+        content. Fields are decrypted on the server. templates is null when there
+        are none.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The templates
+          schema:
+            properties:
+              templates:
+                items:
+                  properties:
+                    created_at:
+                      type: string
+                    description:
+                      type: string
+                    icon:
+                      type: string
+                    id:
+                      type: string
+                    is_public:
+                      type: boolean
+                    name:
+                      type: string
+                    tags:
+                      items:
+                        type: string
+                      type: array
+                    updated_at:
+                      type: string
+                    usage_count:
+                      type: integer
+                    user_id:
+                      type: string
+                  type: object
+                type: array
+            type: object
+        "500":
+          description: Database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List templates
+      tags:
+      - Templates
+    post:
+      consumes:
+      - application/json
+      description: "Creates a template. Name, description and content are encrypted
+        with the server key, not end-to-end. icon defaults to \U0001F4DD."
+      parameters:
+      - description: The template
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.CreateTemplateRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: The new template
+          schema:
+            properties:
+              content:
+                type: string
+              created_at:
+                type: string
+              description:
+                type: string
+              icon:
+                type: string
+              id:
+                type: string
+              is_public:
+                type: boolean
+              name:
+                type: string
+              tags:
+                items:
+                  type: string
+                type: array
+              updated_at:
+                type: string
+              usage_count:
+                type: integer
+              user_id:
+                type: string
+            type: object
+        "400":
+          description: Invalid body
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Encryption or database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Create a template
+      tags:
+      - Templates
+  /templates/{id}:
+    delete:
+      parameters:
+      - description: Template ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Template deleted
+          schema:
+            properties:
+              message:
+                type: string
+            type: object
+        "400":
+          description: Invalid template ID
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: The user has no template with this ID
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Delete a template
+      tags:
+      - Templates
+    get:
+      description: One of the user's templates, or a public one, with its content.
+      parameters:
+      - description: Template ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The template
+          schema:
+            properties:
+              content:
+                type: string
+              created_at:
+                type: string
+              description:
+                type: string
+              icon:
+                type: string
+              id:
+                type: string
+              is_public:
+                type: boolean
+              name:
+                type: string
+              tags:
+                items:
+                  type: string
+                type: array
+              updated_at:
+                type: string
+              usage_count:
+                type: integer
+              user_id:
+                type: string
+            type: object
+        "400":
+          description: Invalid template ID
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Template not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Decryption failed
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get a template
+      tags:
+      - Templates
+    put:
+      consumes:
+      - application/json
+      description: "Replaces every field of one of the user's templates. icon defaults
+        to \U0001F4DD."
+      parameters:
+      - description: Template ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: The template
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.UpdateTemplateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The updated template
+          schema:
+            properties:
+              content:
+                type: string
+              created_at:
+                type: string
+              description:
+                type: string
+              icon:
+                type: string
+              id:
+                type: string
+              is_public:
+                type: boolean
+              name:
+                type: string
+              tags:
+                items:
+                  type: string
+                type: array
+              updated_at:
+                type: string
+              usage_count:
+                type: integer
+              user_id:
+                type: string
+            type: object
+        "400":
+          description: Invalid body or template ID
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: The user has no template with this ID
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Encryption or database error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Update a template
+      tags:
+      - Templates
+  /templates/{id}/use:
+    post:
+      consumes:
+      - application/json
+      description: 'Returns the template''s content with variables such as ${date}
+        and ${email} filled in, and adds one to usage_count. It creates no note: the
+        browser encrypts the content into a new note. The body must be JSON, but its
+        fields are not used; send {}. tags is always empty.'
+      parameters:
+      - description: Template ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 'Send {}: the fields are not used'
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.UseTemplateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: The filled-in content
+          schema:
+            properties:
+              content:
+                type: string
+              tags:
+                items:
+                  type: string
+                type: array
+            type: object
+        "400":
+          description: Invalid body or template ID
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Template not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Decryption failed
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Use a template
+      tags:
+      - Templates
 schemes:
 - http
 - https

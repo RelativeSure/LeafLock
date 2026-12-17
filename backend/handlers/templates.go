@@ -49,6 +49,16 @@ type UseTemplateRequest struct {
 	FolderID *string `json:"folder_id,omitempty"`
 }
 
+// GetTemplates lists the user's templates and all public ones, without content.
+//
+// @Summary List templates
+// @Description The user's templates and every public template, newest first, without content. Fields are decrypted on the server. templates is null when there are none.
+// @Tags Templates
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} object{templates=[]object{id=string,user_id=string,name=string,description=string,tags=[]string,icon=string,is_public=bool,usage_count=int,created_at=string,updated_at=string}} "The templates"
+// @Failure 500 {object} map[string]string "Database error"
+// @Router /templates [get]
 func (h *TemplatesHandler) GetTemplates(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()
@@ -121,6 +131,19 @@ func (h *TemplatesHandler) GetTemplates(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"templates": templates})
 }
 
+// GetTemplate returns one template with its content.
+//
+// @Summary Get a template
+// @Description One of the user's templates, or a public one, with its content.
+// @Tags Templates
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Template ID"
+// @Success 200 {object} object{id=string,user_id=string,name=string,description=string,content=string,tags=[]string,icon=string,is_public=bool,usage_count=int,created_at=string,updated_at=string} "The template"
+// @Failure 400 {object} map[string]string "Invalid template ID"
+// @Failure 404 {object} map[string]string "Template not found"
+// @Failure 500 {object} map[string]string "Decryption failed"
+// @Router /templates/{id} [get]
 func (h *TemplatesHandler) GetTemplate(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	templateID, err := uuid.Parse(c.Params("id"))
@@ -191,6 +214,19 @@ func (h *TemplatesHandler) GetTemplate(c *fiber.Ctx) error {
 	return c.JSON(template)
 }
 
+// CreateTemplate creates a template.
+//
+// @Summary Create a template
+// @Description Creates a template. Name, description and content are encrypted with the server key, not end-to-end. icon defaults to 📝.
+// @Tags Templates
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body CreateTemplateRequest true "The template"
+// @Success 201 {object} object{id=string,user_id=string,name=string,description=string,content=string,tags=[]string,icon=string,is_public=bool,usage_count=int,created_at=string,updated_at=string} "The new template"
+// @Failure 400 {object} map[string]string "Invalid body"
+// @Failure 500 {object} map[string]string "Encryption or database error"
+// @Router /templates [post]
 func (h *TemplatesHandler) CreateTemplate(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	var req CreateTemplateRequest
@@ -257,6 +293,21 @@ func (h *TemplatesHandler) CreateTemplate(c *fiber.Ctx) error {
 	})
 }
 
+// UpdateTemplate replaces one of the user's templates.
+//
+// @Summary Update a template
+// @Description Replaces every field of one of the user's templates. icon defaults to 📝.
+// @Tags Templates
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Template ID"
+// @Param request body UpdateTemplateRequest true "The template"
+// @Success 200 {object} object{id=string,user_id=string,name=string,description=string,content=string,tags=[]string,icon=string,is_public=bool,usage_count=int,created_at=string,updated_at=string} "The updated template"
+// @Failure 400 {object} map[string]string "Invalid body or template ID"
+// @Failure 404 {object} map[string]string "The user has no template with this ID"
+// @Failure 500 {object} map[string]string "Encryption or database error"
+// @Router /templates/{id} [put]
 func (h *TemplatesHandler) UpdateTemplate(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	templateID, err := uuid.Parse(c.Params("id"))
@@ -339,6 +390,18 @@ func (h *TemplatesHandler) UpdateTemplate(c *fiber.Ctx) error {
 	})
 }
 
+// DeleteTemplate deletes one of the user's templates.
+//
+// @Summary Delete a template
+// @Tags Templates
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Template ID"
+// @Success 200 {object} object{message=string} "Template deleted"
+// @Failure 400 {object} map[string]string "Invalid template ID"
+// @Failure 404 {object} map[string]string "The user has no template with this ID"
+// @Failure 500 {object} map[string]string "Database error"
+// @Router /templates/{id} [delete]
 func (h *TemplatesHandler) DeleteTemplate(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	templateID, err := uuid.Parse(c.Params("id"))
@@ -360,6 +423,22 @@ func (h *TemplatesHandler) DeleteTemplate(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"message": "Template deleted successfully"})
 }
 
+// UseTemplate returns a template's content with its variables filled in, for
+// the browser to encrypt into a new note.
+//
+// @Summary Use a template
+// @Description Returns the template's content with variables such as ${date} and ${email} filled in, and adds one to usage_count. It creates no note: the browser encrypts the content into a new note. The body must be JSON, but its fields are not used; send {}. tags is always empty.
+// @Tags Templates
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Template ID"
+// @Param request body UseTemplateRequest true "Send {}: the fields are not used"
+// @Success 200 {object} object{content=string,tags=[]string} "The filled-in content"
+// @Failure 400 {object} map[string]string "Invalid body or template ID"
+// @Failure 404 {object} map[string]string "Template not found"
+// @Failure 500 {object} map[string]string "Decryption failed"
+// @Router /templates/{id}/use [post]
 func (h *TemplatesHandler) UseTemplate(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	templateID, err := uuid.Parse(c.Params("id"))

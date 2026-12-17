@@ -43,7 +43,19 @@ type bulkFolderRequest struct {
 
 // BulkMoveNotesToFolder moves the user's notes into one folder, or out of
 // any folder when folder_id is null or empty.
-// POST /notes/bulk/folder {note_ids, folder_id}
+//
+// @Summary Move notes to a folder
+// @Description Puts up to 500 of the user's notes into folder_id, or out of any folder when folder_id is null or empty. Notes in the trash and IDs the user doesn't own are skipped. updated is the number of notes moved.
+// @Tags Folders
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body bulkFolderRequest true "Note IDs and the target folder, or null"
+// @Success 200 {object} object{updated=int} "Number of notes moved"
+// @Failure 400 {object} map[string]string "Invalid body, 0 or over 500 note IDs, or invalid folder ID"
+// @Failure 404 {object} map[string]string "Folder not found"
+// @Failure 500 {object} map[string]string "Database error"
+// @Router /notes/bulk/folder [post]
 func (h *FoldersHandler) BulkMoveNotesToFolder(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 
@@ -96,7 +108,19 @@ type bulkTagsRequest struct {
 
 // BulkUpdateNoteTags adds and removes tags on the user's notes in one
 // transaction.
-// POST /notes/bulk/tags {note_ids, add_tag_ids, remove_tag_ids}
+//
+// @Summary Add and remove tags on notes
+// @Description Adds add_tag_ids to and removes remove_tag_ids from up to 500 of the user's notes, in one transaction. Notes in the trash and IDs the user doesn't own are skipped. updated is the number of notes matched.
+// @Tags Tags
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body bulkTagsRequest true "Note IDs and the tag IDs to add and remove"
+// @Success 200 {object} object{updated=int} "Number of notes matched"
+// @Failure 400 {object} map[string]string "Invalid body, 0 or over 500 note IDs, invalid tag ID, or no tags given"
+// @Failure 404 {object} map[string]string "Tag not found"
+// @Failure 500 {object} map[string]string "Database error"
+// @Router /notes/bulk/tags [post]
 func (h *TagsHandler) BulkUpdateNoteTags(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 
