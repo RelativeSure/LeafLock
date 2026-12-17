@@ -5,211 +5,93 @@ sidebar:
   order: 1
 ---
 
-import { Aside, Card, CardGrid, Code, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
 
-## Overview
+Base URL: `/api/v1`. Every route is registered in `backend/routes.go`, with handlers in `backend/handlers/` and `backend/auth/`. Protected routes need `Authorization: Bearer <token>`, where the token comes from `POST /auth/login` or `POST /auth/mfa/verify`.
 
-<CardGrid columns={2}>
-  <Card title="Swagger UI" icon="open-book" link="/swagger/">
-    Interactive docs exposed at <code>/swagger</code> or <code>/api/v1/docs</code>. Generated from <code>backend/swagger.go</code>.
-  </Card>
-  <Card title="Handlers" icon="terminal">
-    All routes defined in <code>backend/routes.go</code> and implemented under <code>backend/handlers/</code>.
-  </Card>
-</CardGrid>
-
-Base URL: `/api/v1`. Protected endpoints require `Authorization: Bearer <session_token>`, where the token comes from `POST /auth/login` or `POST /auth/mfa/verify`. CSRF checks are skipped for `/api/v1/*` because auth is a header, not a cookie.
+The full reference, with request and response schemas, is Swagger UI at `/api/v1/docs` (also `/swagger`); the spec is at `/api/v1/docs/openapi.json`. It's generated from the handlers' `@Router` annotations with `make -C backend swagger` and embedded into the binary from `backend/docs/openapi.json`.
 
 ## Authentication
 
-<Tabs>
-  <TabItem label="Login">
-<Code
-  code={`POST /api/v1/auth/login
+```http
+POST /api/v1/auth/login
 Content-Type: application/json
-{
-  "email": "alice@example.com",
-  "password": "correct horse battery staple"
-}`}
-  language="http"
-/>
-<Aside type="tip">
-Handler: `backend/auth/handlers.go:Login`. If MFA is enabled and no `mfa_code` is sent, the response is `{ "mfa_required": true, "session_token": "..." }`.
-</Aside>
-</TabItem>
-  <TabItem label="Verify MFA">
-<Code
-  code={`POST /api/v1/auth/mfa/verify
-{
-  "session_token": "<pending token>",
-  "code": "123456"
-}`}
-  language="http"
-/>
-<Aside type="note">
-Handler: `backend/auth/handlers.go:VerifyMFA`. Accepts a TOTP or backup code. Rate limited by `MFAVerifyLimiter`.
-</Aside>
-</TabItem>
-  <TabItem label="Backup Codes">
-<Code
-  code={`POST /api/v1/auth/mfa/backup-codes/regenerate
-Authorization: Bearer <session_token>
-{
-  "password": "..."
-}`}
-  language="http"
-/>
-<Aside type="note">
-Handler: `backend/auth/handlers.go:RegenerateBackupCodes`. Returns 10 new codes; only Argon2id hashes are stored (`users.mfa_backup_codes`).
-</Aside>
-</TabItem>
-</Tabs>
 
-Full endpoint list and response shapes: [Authentication](/features/authentication/#endpoints).
+{ "email": "alice@example.com", "password": "correct horse battery staple" }
+```
 
-## Notes & Versions
+The response holds `token`, `user_id`, `workspace_id`, `is_admin`, `expires_at` and `encryption_salt`. The browser derives the note key from the password and `encryption_salt`. With MFA on, the response is `{ "mfa_required": true, "session_token": "...", ... }` instead, and the client finishes with `POST /auth/mfa/verify` `{ "session_token": "...", "code": "123456" }`, which takes a TOTP or backup code.
 
-- `GET /notes` → list decrypted note metadata (handler: `handlers/notes.go:GetNotes`)
-- `POST /notes` → create note; payload must include encrypted title/content strings
-- `GET /notes/:id/versions` → fetch version history, stored in `note_versions`
-- `POST /notes/:id/versions/:version` → restore a historic version
+`POST /auth/register` always returns 202, whether or not the account exists. Endpoint list: [Authentication](/features/authentication/#endpoints).
 
-<Code
-  code={`POST /api/v1/notes
-Authorization: Bearer <session_token>
-Content-Type: application/json
-{
-  "workspace_id": "c76c0c3d-0c2d-4ac3-a71c-1b1837a8cb6d",
-  "title_encrypted": "BASE64...",
-  "content_encrypted": "BASE64...",
-  "content_hash": "BASE64..."
-}`}
-  language="http"
-/>
+## Notes
 
-## Tags, Folders, Templates
+The server stores and returns ciphertext only. `title_encrypted` and `content_encrypted` are encrypted in the browser.
 
-<CardGrid columns={3}>
-  <Card title="Tags" icon="tag">
-    CRUD handlers in <code>handlers/tags.go</code>. Deterministic hashes stored in <code>tags.name_hash</code>.
-  </Card>
-  <Card title="Folders" icon="folder">
-    Endpoints live in <code>handlers/folders.go</code>. Moving a note triggers a `folder_id` update with auditing.
-  </Card>
-  <Card title="Templates" icon="book">
-    Handled by <code>handlers/templates.go</code>. `POST /templates/:id/use` increments <code>usage_count</code>.
-  </Card>
-</CardGrid>
+| Endpoint | Notes |
+| --- | --- |
+| `GET /notes` | `{notes}`: the user's notes, still encrypted, each with `folder_id` and its tag names in `tags` |
+| `POST /notes` | `{title_encrypted, content_encrypted, encryption_version, is_pinned, pinned_order}`; returns `{note}` |
+| `GET /notes/:id/versions` | `{versions}`; see [note history rules](#note-history) |
+| `GET /notes/:id/versions/:version` | One version's ciphertext |
+| `POST /notes/:id/versions/:version` | Restores that version |
 
-Example assign tag request:
+### Note history
 
-<Code
-  code={`POST /api/v1/notes/b9fa1ed4-9d03-4d56-94f1-8b2b50f5b9de/tags
-{
-  "tag_id": "11c8a517-11e2-43dd-96df-49ca8e5d0080"
-}`}
-  language="http"
-/>
-
-## Collaboration & Share Links
-
-- Collaborator management resides in `handlers/collaboration.go`.
-- Share links served by `handlers/share_links.go` with Redis caching.
-
-<Tabs>
-  <TabItem label="Invite Collaborator">
-<Code
-  code={`POST /api/v1/notes/:id/share
-{
-  "email": "teammate@example.com",
-  "permission": "write"
-}`}
-  language="http"
-/>
-</TabItem>
-  <TabItem label="Create Share Link">
-<Code
-  code={`POST /api/v1/notes/:id/share-links
-{
-  "permission": "read",
-  "expires_at": "2024-12-31T23:59:00Z"
-}`}
-  language="http"
-/>
-<Aside type="note">
-The response holds <code>token</code> and <code>share_url</code>. They appear only here: the server stores a SHA-256 of the token, so the list endpoints can't show the link again. Revoke or update a link by its <code>id</code> (<code>DELETE</code>/<code>PUT /api/v1/share-links/:id</code>). Public access uses <code>GET /api/v1/share/:token</code> without authentication.
-</Aside>
-</TabItem>
-</Tabs>
+A save keeps the state it replaces as a version only when the newest version is over 5 minutes old; a restore always keeps it. Versions are pruned to the note's `retention_policy` (10, 20 or 50). The browser decrypts and diffs versions; the server can't.
 
 ## Bulk changes
 
-The sidebar's Select mode sends one request per action, whatever the number of notes. Each takes 1-500 note IDs; notes the caller doesn't own, or that are in the trash, are skipped. All run under `StandardCRUDLimiter`.
+The sidebar's Select mode sends one request per action, however many notes are selected. Notes the caller doesn't own are never changed. All run under `StandardCRUDLimiter`.
 
 | Endpoint | Body | Result |
 | --- | --- | --- |
 | `POST /notes/bulk/folder` | `{"note_ids": [...], "folder_id": "<uuid>" or null}` | `{"updated": n}`; null takes notes out of any folder |
 | `POST /notes/bulk/tags` | `{"note_ids": [...], "add_tag_ids": [...], "remove_tag_ids": [...]}` | `{"updated": n}`; 404 if any tag isn't the caller's, and nothing changes |
-| `POST /notes/bulk/delete` | `{"note_ids": [...]}` | `{"successful", "failed", "errors"}`; moves to the trash |
-| `POST /notes/bulk/restore` | `{"note_ids": [...]}` | same shape; takes notes out of the trash |
+| `POST /notes/bulk/delete` | `{"note_ids": [...]}` | `{"successful", "failed", "errors"}`; moves notes to the trash |
+| `POST /notes/bulk/restore` | `{"note_ids": [...]}` | Same shape; takes notes out of the trash |
+| `POST /notes/bulk/permanent-delete` | `{"note_ids": [...]}` | Same shape; only notes already in the trash |
 
-Handlers: `handlers/notes_bulk.go` (folder, tags) and `handlers/notes.go` (delete, restore). `GET /notes` includes each note's `folder_id` and decrypted tag names (`tags`).
+`folder` and `tags` take 1-500 note IDs and skip notes in the trash. Handlers: `handlers/notes_bulk.go` (folder, tags) and `handlers/notes.go` (the rest).
+
+## Folders, tags and templates
+
+Folder, tag and template names are encrypted with the server key (`AUTH_SECRET`), not end-to-end, so the server returns them decrypted.
+
+| Area | Endpoints | Handler |
+| --- | --- | --- |
+| Folders | `GET`/`POST /folders`, `DELETE /folders/:id`, `POST /notes/:id/folder` | `handlers/folders.go` |
+| Tags | `GET`/`POST /tags`, `DELETE /tags/:id`, `POST /notes/:id/tags`, `DELETE /notes/:id/tags/:tag_id` | `handlers/tags.go` |
+| Templates | `GET`/`POST /templates`, `GET`/`PUT`/`DELETE /templates/:id`, `POST /templates/:id/use` | `handlers/templates.go` |
+
+Deleting a folder moves its notes to the parent folder, or out of any folder. Tag names are unique per user, ignoring case. `POST /templates/:id/use` returns `{content}` with variables such as `${date}` filled in and adds one to `usage_count`; it creates no note, because the browser encrypts the content into a new one.
+
+## Sharing
+
+The share-link (`/notes/:id/share-links`, `/share-links/:id`, `GET /share/:token`) and collaborator (`/notes/:id/share`, `/notes/:id/collaborators`, `/collaborations`) endpoints exist, but the app has no UI for them. They hand out ciphertext that the recipient has no key for. #837 decides whether sharing is redesigned or removed. Share-link tokens are returned once, at creation; the server keeps only their SHA-256.
 
 ## Search, import and export
 
 These run in the browser. The server can't read note content, so it has no search, import, export or attachment endpoints; they were removed in #861. Search filters the decrypted notes in the sidebar, and export is `lib/export-utils.ts`. Account-level export (`GET /account/export`) returns ciphertext.
 
-## Health & Diagnostics
+## Health
 
-- `GET /health/live` → confirms process running
-- `GET /health/ready` → verifies database, Redis, and template/admin readiness
-- `GET /health` → returns service status plus user counts
+Defined in `backend/server/app.go` and unauthenticated. The Helm chart probes them (`helm/leaflock/values.yaml`).
 
-Handlers live directly in `backend/routes.go`. These endpoints are unauthenticated and safe for platform probes.
+- `GET /health/live`: the process is up.
+- `GET /health/ready`: startup has finished and both the database and Redis answer. Returns 503 with per-component flags (`templates_ready`, `redis_ready`, ...) while starting up.
 
-## Responses & Errors
+`/api/v1/health` and `/api/v1/ready` don't exist.
 
-Standard error envelope:
+## Errors
 
-<Code
-  code={`HTTP/1.1 429 Too Many Requests
-Content-Type: application/json
+Errors are JSON with an `error` message, for example `{ "error": "Too many requests. Please try again later." }` with status 429. Session failures return 401 with `{ "error": "Invalid or expired session", "code": "INVALID_TOKEN" }`, and the frontend then clears the session and goes to `/login`. Every response carries an `X-Request-ID` header that matches the server log line.
 
-{ "error": "Too many requests. Please try again later." }`}
-  language="http"
-/>
+## CORS and CSRF
 
-- JSON validation errors include `fields` array from `utils.ValidationError`.
-- Authorization failures return `401` with `"error": "Unauthorized"`.
-- CSRF violations surface as `403` with `"error": "invalid csrf token"`.
+- CORS (`routes.go`): with `APP_ENV=development` every origin is allowed. Otherwise the allowed origins come from `CORS_ORIGINS`, a comma-separated list.
+- CSRF middleware skips everything under `/api/v1/`: the API authenticates with the Bearer header, never a cookie.
 
-<Aside type="tip">
-Enable debug logging (`LOG_LEVEL=debug`) to include `request_id` and stack traces in responses for local development only.
+<Aside type="note">
+Sessions are checked by `RequireSession` in `backend/auth/session_middleware.go`. Protected routes are registered through `protected` in `routes.go`; see AGENTS.md for why an empty-prefix group must not be used.
 </Aside>
-
-## CORS & CSRF
-
-`RequireSession` (per route) and global CORS middleware protect the API:
-
-- Allowed origins derived from `config.AllowedOrigins` (`CORS_ORIGINS` env).
-- `AllowHeaders` includes `X-CSRF-Token`.
-- CSRF middleware applies only outside `/api/v1/*`; API requests authenticate with the Bearer header instead of cookies.
-
-Implementation references:
-
-- `backend/routes.go` → CORS + CSRF setup
-- `backend/auth/session_middleware.go` → `RequireSession` / `OptionalSession`
-
-## Implementation Map
-
-<CardGrid columns={2}>
-  <Card title="Auth" icon="lock">
-    `backend/auth/handlers.go`, `backend/auth/session_middleware.go`, `backend/auth/middleware.go`
-  </Card>
-  <Card title="Notes" icon="document">
-    `backend/handlers/notes.go`, `handlers/templates.go`
-  </Card>
-  <Card title="Collaboration" icon="users">
-    `handlers/collaboration.go`, `websocket/hub.go`
-  </Card>
-</CardGrid>
