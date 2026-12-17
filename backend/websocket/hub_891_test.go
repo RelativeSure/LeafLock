@@ -172,7 +172,13 @@ func TestWebSocketEndToEnd(t *testing.T) {
 	}
 
 	tab1, tab2, ro := dial(owner), dial(owner), dial(reader)
-	waitFor(t, func() bool { return len(hub.GetConnectedUsers(noteID)) == 2 })
+	// Wait for all three connections. GetConnectedUsers counts the owner once,
+	// so it can report 2 before tab2 has registered.
+	waitFor(t, func() bool {
+		hub.mu.RLock()
+		defer hub.mu.RUnlock()
+		return len(hub.noteUsers[noteID]) == 3
+	})
 
 	// A read-only collaborator's edit is dropped; their cursor reaches both owner tabs
 	send(ro, "edit", "should not arrive")
