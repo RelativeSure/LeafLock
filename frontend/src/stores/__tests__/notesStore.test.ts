@@ -40,6 +40,7 @@ vi.mock('@/services/api', () => ({
   socialService: {
     togglePin: vi.fn(),
   },
+  isPageUnloadAbort: (error: unknown) => (error as { code?: string })?.code === 'PAGE_UNLOAD',
 }))
 
 vi.mock('@/lib/encryption-utils', async (importOriginal) => {

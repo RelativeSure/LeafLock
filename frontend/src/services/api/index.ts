@@ -1,6 +1,6 @@
 // Export all services
 export { authService } from './authService'
-export { apiClient, ApiClient, ApiError } from './apiClient'
+export { apiClient, ApiClient, ApiError, isPageUnloadAbort } from './apiClient'
 export { contentService } from './contentService'
 export { socialService } from './socialService'
 export { organizationService } from './organizationService'
