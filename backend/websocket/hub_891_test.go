@@ -141,12 +141,29 @@ func TestWebSocketEndToEnd(t *testing.T) {
 	go func() { _ = app.Listener(ln) }()
 	t.Cleanup(func() { _ = app.Shutdown() })
 
+	// Close every client and wait until the server has removed them all.
+	// Otherwise a handler still unregistering after the test returns sets the
+	// process-wide connections gauge and breaks the next test (it made
+	// TestHubReportsOpenConnectionsToMetrics flaky in CI). Registered last, so
+	// it runs before the server and hub stop.
+	var clients []*fastws.Conn
+	t.Cleanup(func() {
+		for _, c := range clients {
+			_ = c.Close()
+		}
+		waitFor(t, func() bool {
+			hub.mu.RLock()
+			defer hub.mu.RUnlock()
+			return len(hub.connections) == 0
+		})
+	})
+
 	dial := func(user uuid.UUID) *fastws.Conn {
 		t.Helper()
 		url := fmt.Sprintf("ws://%s/ws?note_id=%s&user=%s", ln.Addr(), noteID, user)
 		c, _, err := fastws.DefaultDialer.Dial(url, nil)
 		require.NoError(t, err)
-		t.Cleanup(func() { _ = c.Close() })
+		clients = append(clients, c)
 		return c
 	}
 	send := func(c *fastws.Conn, msgType string, content interface{}) {
