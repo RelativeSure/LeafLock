@@ -1,5 +1,3 @@
-// Package websocket provides real-time collaboration functionality through WebSocket connections.
-// Manages user presence, note synchronization, and multi-user editing capabilities.
 package websocket
 
 import (
@@ -12,21 +10,24 @@ import (
 	"leaflock/metrics"
 )
 
-// Connection represents a WebSocket connection for a user collaborating on a note
-// Manages bidirectional communication channel for real-time collaboration features
+// Connection is one open socket: a user can have several on the same note,
+// one per tab.
 type Connection struct {
 	ID     string
 	UserID uuid.UUID
 	NoteID uuid.UUID
-	Conn   *websocket.Conn
-	Send   chan []byte
+	// CanEdit is false for read-only collaborators; their "edit" messages are
+	// dropped (#891).
+	CanEdit bool
+	Conn    *websocket.Conn
+	Send    chan []byte
 }
 
-// Hub manages WebSocket connections and message broadcasting for real-time collaboration
-// Thread-safe connection registry with channel-based event processing for scalable multi-user editing
+// Hub tracks open connections and relays messages between those on the same
+// note. Send channels are closed only by remove, under mu, once (#891).
 type Hub struct {
 	connections map[string]*Connection
-	noteUsers   map[uuid.UUID]map[uuid.UUID]*Connection // noteID -> userID -> connection
+	noteUsers   map[uuid.UUID]map[string]*Connection // noteID -> connection ID -> connection
 	register    chan *Connection
 	unregister  chan *Connection
 	broadcast   chan []byte
@@ -38,7 +39,7 @@ type Hub struct {
 func NewHub() *Hub {
 	return &Hub{
 		connections: make(map[string]*Connection),
-		noteUsers:   make(map[uuid.UUID]map[uuid.UUID]*Connection),
+		noteUsers:   make(map[uuid.UUID]map[string]*Connection),
 		register:    make(chan *Connection),
 		unregister:  make(chan *Connection),
 		broadcast:   make(chan []byte),
@@ -46,29 +47,37 @@ func NewHub() *Hub {
 	}
 }
 
-// Close gracefully shuts down the hub and releases underlying resources.
+// Close stops Run. It leaves the channels open: connection handlers may still
+// be unregistering, and a send on a closed channel would panic.
 func (h *Hub) Close() {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	select {
 	case <-h.done:
-		// already closed
 	default:
 		close(h.done)
-		close(h.register)
-		close(h.unregister)
-		close(h.broadcast)
 	}
-	h.mu.Unlock()
 }
 
-// RegisterConnection schedules a connection to be added to the hub.
-func (h *Hub) RegisterConnection(conn *Connection) {
-	h.register <- conn
+// RegisterConnection hands conn to Run. It reports false once the hub has
+// stopped.
+func (h *Hub) RegisterConnection(conn *Connection) bool {
+	select {
+	case h.register <- conn:
+		return true
+	case <-h.done:
+		return false
+	}
 }
 
-// UnregisterConnection schedules a connection to be removed from the hub.
+// UnregisterConnection hands conn to Run, or removes it directly once the hub
+// has stopped, so its Send channel is still closed and its writer ends.
 func (h *Hub) UnregisterConnection(conn *Connection) {
-	h.unregister <- conn
+	select {
+	case h.unregister <- conn:
+	case <-h.done:
+		h.remove(conn)
+	}
 }
 
 // Run starts the Hub's main event loop for managing connections and broadcasts
@@ -83,81 +92,105 @@ func (h *Hub) Run() {
 			}
 			h.mu.Lock()
 			h.connections[conn.ID] = conn
-
 			if h.noteUsers[conn.NoteID] == nil {
-				h.noteUsers[conn.NoteID] = make(map[uuid.UUID]*Connection)
+				h.noteUsers[conn.NoteID] = make(map[string]*Connection)
 			}
-			h.noteUsers[conn.NoteID][conn.UserID] = conn
+			h.noteUsers[conn.NoteID][conn.ID] = conn
 			metrics.UpdateWebSocketConnections(len(h.connections))
 			h.mu.Unlock()
 
-			// Notify others about new user joining
-			h.broadcastToNote(conn.NoteID, WSMessage{
-				Type:   "presence",
-				NoteID: conn.NoteID.String(),
-				Content: PresenceMessage{
-					UserID: conn.UserID.String(),
-					Status: "online",
-				},
-			}, conn.UserID)
+			h.broadcastPresence(conn, "online")
 
 		case conn, ok := <-h.unregister:
 			if !ok {
 				return
 			}
-			h.mu.Lock()
-			if _, exists := h.connections[conn.ID]; exists {
-				delete(h.connections, conn.ID)
-				if noteConns, exists := h.noteUsers[conn.NoteID]; exists {
-					delete(noteConns, conn.UserID)
-					if len(noteConns) == 0 {
-						delete(h.noteUsers, conn.NoteID)
-					}
-				}
-				close(conn.Send)
+			// Both the reader and the writer unregister on exit, and a slow
+			// connection may already be gone: announce only the first removal.
+			if h.remove(conn) {
+				h.broadcastPresence(conn, "offline")
 			}
-			metrics.UpdateWebSocketConnections(len(h.connections))
-			h.mu.Unlock()
-
-			// Notify others about user leaving
-			h.broadcastToNote(conn.NoteID, WSMessage{
-				Type:   "presence",
-				NoteID: conn.NoteID.String(),
-				Content: PresenceMessage{
-					UserID: conn.UserID.String(),
-					Status: "offline",
-				},
-			}, conn.UserID)
 		}
 	}
 }
 
-// broadcastToNote sends a message to all users connected to a specific note,
-// excluding the specified user ID
-func (h *Hub) broadcastToNote(noteID uuid.UUID, message WSMessage, excludeUserID uuid.UUID) {
-	h.mu.RLock()
-	noteConns := h.noteUsers[noteID]
-	h.mu.RUnlock()
-
-	if noteConns == nil {
-		return
+// remove takes conn out of the hub and closes its Send channel. It returns
+// false if conn was already removed, so the channel is closed exactly once.
+func (h *Hub) remove(conn *Connection) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, exists := h.connections[conn.ID]; !exists {
+		return false
 	}
+	delete(h.connections, conn.ID)
+	if noteConns, exists := h.noteUsers[conn.NoteID]; exists {
+		delete(noteConns, conn.ID)
+		if len(noteConns) == 0 {
+			delete(h.noteUsers, conn.NoteID)
+		}
+	}
+	close(conn.Send)
+	metrics.UpdateWebSocketConnections(len(h.connections))
+	return true
+}
 
+func (h *Hub) broadcastPresence(conn *Connection, status string) {
+	h.broadcastToNote(conn.NoteID, WSMessage{
+		Type:   "presence",
+		NoteID: conn.NoteID.String(),
+		Content: PresenceMessage{
+			UserID: conn.UserID.String(),
+			Status: status,
+		},
+	}, conn.ID)
+}
+
+// broadcastToNote sends message to every connection on the note except the
+// one with excludeConnID. A connection whose buffer is full is too slow to
+// keep: it is removed, which closes its channel and ends its writer.
+func (h *Hub) broadcastToNote(noteID uuid.UUID, message WSMessage, excludeConnID string) {
 	data, err := json.Marshal(message)
 	if err != nil {
 		return
 	}
 
-	for userID, conn := range noteConns {
-		if userID != excludeUserID {
-			select {
-			case conn.Send <- data:
-			default:
-				close(conn.Send)
-				delete(noteConns, userID)
-			}
+	var slow []*Connection
+	h.mu.RLock()
+	for id, conn := range h.noteUsers[noteID] {
+		if id == excludeConnID {
+			continue
+		}
+		select {
+		case conn.Send <- data:
+		default:
+			slow = append(slow, conn)
 		}
 	}
+	h.mu.RUnlock()
+
+	for _, conn := range slow {
+		h.remove(conn)
+	}
+}
+
+// relay forwards a message read from conn to the note's other connections.
+// The server never stores or reads Content.
+func (h *Hub) relay(conn *Connection, msg WSMessage) {
+	switch msg.Type {
+	case "edit":
+		if !conn.CanEdit {
+			return
+		}
+	case "cursor", "presence":
+	default:
+		return
+	}
+	h.broadcastToNote(conn.NoteID, WSMessage{
+		Type:    msg.Type,
+		NoteID:  conn.NoteID.String(),
+		UserID:  conn.UserID.String(),
+		Content: msg.Content,
+	}, conn.ID)
 }
 
 // Stop gracefully shuts down the Hub
@@ -175,9 +208,13 @@ func (h *Hub) GetConnectedUsers(noteID uuid.UUID) []string {
 		return []string{}
 	}
 
+	seen := make(map[uuid.UUID]bool, len(noteConns))
 	users := make([]string, 0, len(noteConns))
-	for userID := range noteConns {
-		users = append(users, userID.String())
+	for _, conn := range noteConns {
+		if !seen[conn.UserID] {
+			seen[conn.UserID] = true
+			users = append(users, conn.UserID.String())
+		}
 	}
 	return users
 }

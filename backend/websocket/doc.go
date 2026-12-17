@@ -11,6 +11,10 @@
 // must encrypt note text before sending it. State lives in memory in one
 // process, so replicas don't share connections.
 //
+// Read-only collaborators' "edit" messages are dropped, frames over 1 MiB
+// close the connection, and a client whose 256-message buffer fills is
+// disconnected. A user may hold several connections (tabs) on one note.
+//
 // It is meant for live collaborative editing. No client uses it yet; #893
-// lists what that needs, and #891 the hub's known bugs.
+// lists what that needs.
 package websocket
