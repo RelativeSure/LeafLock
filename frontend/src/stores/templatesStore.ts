@@ -23,8 +23,8 @@ interface TemplatesState {
 
   deleteTemplate: (id: string) => Promise<void>
 
-  /** `POST /templates/:id/use`: returns the content and tags for a new note. */
-  applyTemplate: (templateId: string) => Promise<{ content: string; tags: string[] }>
+  /** `POST /templates/:id/use`: returns the content for a new note. */
+  applyTemplate: (templateId: string) => Promise<{ content: string }>
 
   /** Sets `isPublic` through `updateTemplate`. */
   shareTemplate: (id: string, isPublic: boolean) => Promise<void>
@@ -187,11 +187,8 @@ export const useTemplatesStore = create<TemplatesState>((set, get) => ({
 
   applyTemplate: async (templateId: string) => {
     try {
-      const note = await contentService.useTemplate(templateId)
-      return {
-        content: note.content,
-        tags: note.tags,
-      }
+      const { content } = await contentService.useTemplate(templateId)
+      return { content }
     } catch (error) {
       logger.error('Failed to apply template:', error)
       throw error

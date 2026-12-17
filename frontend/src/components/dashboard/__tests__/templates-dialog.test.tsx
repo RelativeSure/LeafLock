@@ -115,7 +115,7 @@ describe('TemplatesDialog', () => {
     vi.clearAllMocks()
 
     loadTemplatesMock.mockResolvedValue(undefined)
-    applyTemplateMock.mockResolvedValue({ content: '<p>Template</p>', tags: ['tag'] })
+    applyTemplateMock.mockResolvedValue({ content: '<p>Template</p>' })
     createNoteMock.mockResolvedValue({ id: 'note-created' })
 
     // Default mock
@@ -177,7 +177,7 @@ describe('TemplatesDialog', () => {
 
     await waitFor(() => {
       expect(applyTemplateMock).toHaveBeenCalledWith('tpl-use')
-      expect(createNoteMock).toHaveBeenCalledWith({ content: '<p>Template</p>', tags: ['tag'] })
+      expect(createNoteMock).toHaveBeenCalledWith({ content: '<p>Template</p>' })
       expect(selectNoteMock).toHaveBeenCalledWith('note-created')
     })
   })

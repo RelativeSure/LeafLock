@@ -918,7 +918,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Deletes the folder. Its notes move to the parent folder, or out of any folder for a top-level folder. Returns 200 even when the user has no folder with this ID.",
+                "description": "Deletes the folder. Its notes move to the parent folder, or out of any folder for a top-level folder.",
                 "produces": [
                     "application/json"
                 ],
@@ -949,6 +949,15 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Invalid folder ID",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The user has no folder with this ID",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -1694,7 +1703,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Puts the note into folder_id, or out of any folder when folder_id is null or empty. Returns 200 even when the user has no note with this ID.",
+                "description": "Puts the note into folder_id, or out of any folder when folder_id is null or empty.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1737,6 +1746,15 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Invalid body, invalid note or folder ID, or folder not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The user has no note with this ID",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -3397,7 +3415,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The user's templates and every public template, newest first, without content. Fields are decrypted on the server. templates is null when there are none.",
+                "description": "The user's templates and every public template, newest first, without content. Fields are decrypted on the server.",
                 "produces": [
                     "application/json"
                 ],
@@ -3838,10 +3856,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Returns the template's content with variables such as ${date} and ${email} filled in, and adds one to usage_count. It creates no note: the browser encrypts the content into a new note. The body must be JSON, but its fields are not used; send {}. tags is always empty.",
-                "consumes": [
-                    "application/json"
-                ],
+                "description": "Returns the template's content with variables such as ${date} and ${email} filled in, and adds one to usage_count. It creates no note: the browser encrypts the content into a new note.",
                 "produces": [
                     "application/json"
                 ],
@@ -3856,15 +3871,6 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
-                    },
-                    {
-                        "description": "Send {}: the fields are not used",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/handlers.UseTemplateRequest"
-                        }
                     }
                 ],
                 "responses": {
@@ -3875,18 +3881,12 @@ const docTemplate = `{
                             "properties": {
                                 "content": {
                                     "type": "string"
-                                },
-                                "tags": {
-                                    "type": "array",
-                                    "items": {
-                                        "type": "string"
-                                    }
                                 }
                             }
                         }
                     },
                     "400": {
-                        "description": "Invalid body or template ID",
+                        "description": "Invalid template ID",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -4555,17 +4555,6 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
-                }
-            }
-        },
-        "handlers.UseTemplateRequest": {
-            "type": "object",
-            "properties": {
-                "folder_id": {
-                    "type": "string"
-                },
-                "title": {
-                    "type": "string"
                 }
             }
         },

@@ -106,16 +106,13 @@ func TestUseTemplateCreatesNote(t *testing.T) {
 		return handler.UseTemplate(c)
 	})
 
-	body := map[string]string{"title": "Custom Note"}
-	payload, _ := json.Marshal(body)
-	req := httptest.NewRequest("POST", "/"+templateID.String()+"/use", bytes.NewReader(payload))
-	req.Header.Set("Content-Type", "application/json")
+	// No body: the handler doesn't read one.
+	req := httptest.NewRequest("POST", "/"+templateID.String()+"/use", nil)
 
 	resp, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatalf("request failed: %v", err)
 	}
-	// UseTemplate returns 200 with content and tags for client-side E2E encryption
 	if resp.StatusCode != 200 {
 		t.Fatalf("expected 200, got %d", resp.StatusCode)
 	}
@@ -127,5 +124,8 @@ func TestUseTemplateCreatesNote(t *testing.T) {
 	// Verify content is returned (decrypted)
 	if result["content"] != "Template Content" {
 		t.Fatalf("expected content 'Template Content', got %v", result["content"])
+	}
+	if _, ok := result["tags"]; ok {
+		t.Fatalf("expected no tags key, got %v", result["tags"])
 	}
 }

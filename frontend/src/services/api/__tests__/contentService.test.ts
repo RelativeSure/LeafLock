@@ -334,18 +334,14 @@ describe('contentService', () => {
       )
     })
 
-    it('uses a template to create a note', async () => {
+    it("returns a template's filled-in content", async () => {
       const { contentService, requestSpy } = await setupContentService()
-      requestSpy.mockResolvedValue({
-        note: { id: 'note-1', title_encrypted: 'From template' },
-      })
+      requestSpy.mockResolvedValue({ content: '<p>From template</p>' })
 
-      await contentService.useTemplate('tpl-1')
+      const result = await contentService.useTemplate('tpl-1')
 
-      expect(requestSpy).toHaveBeenCalledWith(
-        '/templates/tpl-1/use',
-        expect.objectContaining({ method: 'POST' })
-      )
+      expect(requestSpy).toHaveBeenCalledWith('/templates/tpl-1/use', { method: 'POST' })
+      expect(result).toEqual({ content: '<p>From template</p>' })
     })
   })
 
