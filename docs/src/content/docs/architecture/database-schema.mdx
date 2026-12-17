@@ -40,17 +40,24 @@ Run `psql -d leaflock -f schema.sql` with the exported `DatabaseSchema` string t
 ## Critical Columns & Indexes
 
 <Code
-  code={`CREATE TABLE users (
-    email_hash BYTEA UNIQUE NOT NULL,
-    email_encrypted BYTEA NOT NULL,
+  code={`-- users, excerpt (backend/database/schema.go; some columns are added later
+-- with ALTER TABLE ... ADD COLUMN IF NOT EXISTS)
+CREATE TABLE users (
+    id UUID PRIMARY KEY,
+    email_hash BYTEA UNIQUE NOT NULL,     -- SHA-256, for lookups
+    email_plaintext TEXT NOT NULL,        -- password reset, notifications
+    email_search_hash BYTEA UNIQUE,
+    password_hash TEXT NOT NULL,          -- Argon2id
+    salt BYTEA NOT NULL,
     master_key_encrypted BYTEA NOT NULL,
-    public_key BYTEA,
-    private_key_encrypted BYTEA,
-    mfa_secret_encrypted BYTEA,
+    mfa_secret_encrypted BYTEA,           -- server key (AUTH_SECRET)
+    mfa_enabled BOOLEAN DEFAULT false,
+    failed_attempts INT DEFAULT 0,
+    locked_until TIMESTAMPTZ,
+    is_admin BOOLEAN DEFAULT false,
     storage_used BIGINT DEFAULT 0,
     storage_limit BIGINT DEFAULT 5242880,
-    is_admin BOOLEAN DEFAULT false,
-    theme_preference VARCHAR(20) DEFAULT 'system'
+    deleted_at TIMESTAMPTZ
 );
 
 CREATE INDEX idx_users_email_search_hash
