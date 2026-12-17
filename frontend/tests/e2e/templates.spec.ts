@@ -9,7 +9,11 @@ test('using a starter template opens a new note with its filled-in content', asy
   await page.getByRole('menuitem', { name: 'Templates' }).click()
 
   const dialog = page.getByRole('dialog', { name: 'Templates' })
-  await dialog.getByRole('tab', { name: /Starter/ }).click()
+  // Opens on Starter even though the templates load after the dialog renders
+  await expect(dialog.getByRole('tab', { name: /Starter/ })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
   await dialog.getByPlaceholder('Search templates...').fill('Daily Journal')
   await dialog.getByRole('button', { name: 'Use' }).first().click()
   await expect(dialog).toBeHidden()
