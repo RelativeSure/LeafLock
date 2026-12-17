@@ -89,7 +89,6 @@ LeafLock is a privacy-first notes application with end-to-end encryption, real-t
 - `frontend/`: Vite + React app managed with pnpm
 - `docs/`: User and operator documentation
 - `helm/`: Helm charts for Kubernetes deployments
-- `scripts/`: Local tooling, including git hook setup
 
 ## Development
 

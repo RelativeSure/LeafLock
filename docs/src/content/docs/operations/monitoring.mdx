@@ -40,7 +40,7 @@ On Kubernetes, the chart adds a `metrics` port to the backend Pod and Service, a
 
 The Go runtime and process metrics (`go_*`, `process_*`) are there as well.
 
-Backups run outside the backend (`scripts/backup.sh`, the chart's `backup` CronJob), so the backend has no backup metrics. Alert on the CronJob's Job status from kube-state-metrics instead.
+LeafLock doesn't run backups itself, so there are no backup metrics. Monitor whatever schedules your `pg_dump` (a cron job, your provider's backups) where it runs.
 
 ## Alerts
 

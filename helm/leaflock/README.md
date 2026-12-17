@@ -7,7 +7,7 @@ Helm chart for LeafLock. Note titles and content are encrypted in the browser (X
 - Backend and frontend Deployments, with an optional HorizontalPodAutoscaler and PodDisruptionBudget.
 - PostgreSQL 19 and Redis 8 as StatefulSets on the official `postgres` and `redis` images, pinned by digest. Point `externalDatabase` / `externalRedis` at your own instead.
 - NetworkPolicies, RBAC and restricted security contexts.
-- Optional Ingress, ServiceMonitor, PrometheusRule and a backup CronJob.
+- Optional Ingress, ServiceMonitor and PrometheusRule.
 - Per-environment values in `values-dev.yaml` and `values-prod.yaml`.
 
 ## Prerequisites
@@ -309,7 +309,7 @@ All pods run as a non-root user with a read-only root filesystem and all capabil
 
 With `config.backend.enableMetrics` (default `true`), the backend serves `/metrics` on `backend.metricsPort` (9090). The chart adds a `metrics` port to the backend Pod and Service, and a NetworkPolicy rule that lets the namespaces in `networkPolicy.ingress.metricsFrom` (default `monitoring`) reach it. The ingress routes only the `http` port. If Prometheus runs in another namespace, change `metricsFrom`.
 
-The ServiceMonitor and PrometheusRule render only when the `monitoring.coreos.com/v1` CRDs exist. The default rules are `LeafLockBackendDown` and `LeafLockHighErrorRate` (over 10% of requests returning 5xx). `up{job="leaflock-backend"}` assumes the release is named `leaflock`; the job label is the backend Service's name. The backend has no backup metrics; alert on the backup CronJob's Jobs with kube-state-metrics.
+The ServiceMonitor and PrometheusRule render only when the `monitoring.coreos.com/v1` CRDs exist. The default rules are `LeafLockBackendDown` and `LeafLockHighErrorRate` (over 10% of requests returning 5xx). `up{job="leaflock-backend"}` assumes the release is named `leaflock`; the job label is the backend Service's name.
 
 ```yaml
 monitoring:
