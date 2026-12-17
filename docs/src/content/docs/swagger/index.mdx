@@ -290,7 +290,7 @@ To regenerate Swagger docs after adding/modifying endpoints:
 
 ```bash
 cd backend
-swag init --parseDependency --parseInternal --output ./docs/swagger
+go run github.com/swaggo/swag/cmd/swag@v1.16.6 init -g main.go --parseDependency --parseInternal --output ./docs
 ```
 
 This scans all `@` annotations in Go files and generates:
