@@ -64,8 +64,8 @@ export function DeleteAccount() {
           Delete account
         </CardTitle>
         <CardDescription>
-          Deletes your account, notes, folders, tags, templates and activity log on the server.
-          This can&apos;t be undone. Download a backup first if you want to keep your notes.
+          Deletes your account, notes, folders, tags, templates and activity log on the server. This
+          can&apos;t be undone. Download a backup first if you want to keep your notes.
         </CardDescription>
       </CardHeader>
       <CardContent>

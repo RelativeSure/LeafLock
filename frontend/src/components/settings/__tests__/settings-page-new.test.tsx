@@ -93,7 +93,9 @@ describe('SettingsPage toasts', () => {
     render(<SettingsPage />)
     fireEvent.click(screen.getByRole('button', { name: 'Download account data' }))
     await waitFor(() =>
-      expect(toastMock.error).toHaveBeenCalledWith("Couldn't download your account data. Try again.")
+      expect(toastMock.error).toHaveBeenCalledWith(
+        "Couldn't download your account data. Try again."
+      )
     )
   })
 

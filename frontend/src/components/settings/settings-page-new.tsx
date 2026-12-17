@@ -289,9 +289,8 @@ export function SettingsPage() {
           <div className="space-y-4">
             <h3 className="text-lg font-semibold">Account data</h3>
             <p className="text-sm text-muted-foreground">
-              Your notes, folders, tags, templates and workspace as the server stores them, as
-              JSON. Notes stay encrypted, so this is not a readable backup; use Export Backup for
-              that.
+              Your notes, folders, tags, templates and workspace as the server stores them, as JSON.
+              Notes stay encrypted, so this is not a readable backup; use Export Backup for that.
             </p>
             <Button
               variant="outline"
