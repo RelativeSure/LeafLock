@@ -1,5 +1,6 @@
 import React from 'react'
 import { useAuthStore } from '@/stores/authStore'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { isOnAuthRoute, safeRedirectToLogin } from '@/lib/navigation'
 import AppLayout from './app-layout'
 import { UnlockPrompt } from './unlock-prompt'
@@ -17,15 +18,16 @@ export const ProtectedLayout: React.FC = () => {
     }
   }, [isAuthenticated])
 
-  // Notes loading guarded to run once per session
-  const notesLoadedFor = React.useRef<string | null>(null)
+  // Settings and notes load once per session. The default note depends on
+  // defaultNoteBehavior, so it is chosen after both are in (#914).
+  const loadedFor = React.useRef<string | null>(null)
   React.useEffect(() => {
-    if (!user || notesLoadedFor.current === user.id) return
-    notesLoadedFor.current = user.id
+    if (!user || loadedFor.current === user.id) return
+    loadedFor.current = user.id
     import('@/stores/notesStore').then(({ useNotesStore }) => {
       const store = useNotesStore.getState()
-      store
-        .loadData()
+      // loadSettings never rejects: it falls back to the defaults
+      Promise.all([useSettingsStore.getState().loadSettings(), store.loadData()])
         .then(() => store.initializeDefaultNote())
         .catch(() => {
           // The dashboard shows its own error state; don't block the layout.
