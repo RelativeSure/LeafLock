@@ -597,36 +597,6 @@ monitoring:
           summary: "High error rate in LeafLock"
           description: "{{ $value | humanizePercentage }} of API requests returned 5xx over the last 5 minutes"
 
-# Backup CronJob (needs a backup image and backup.existingSecret)
-backup:
-  enabled: false
-  image:
-    registry: ""
-    repository: leaflock/backup
-    tag: "latest"
-    pullPolicy: IfNotPresent
-
-  schedule: "0 2 * * *"  # Daily at 2 AM
-  retentionDays: 30
-  timezone: "UTC"
-
-  s3:
-    enabled: true
-    endpoint: "https://s3.amazonaws.com"
-    region: "us-east-1"
-    bucket: ""  # Set via secret
-
-  # Backup credentials stored in secrets
-  existingSecret: "leaflock-backup-secret"
-
-  resources:
-    requests:
-      cpu: 100m
-      memory: 128Mi
-    limits:
-      cpu: 200m
-      memory: 256Mi
-
 # Tests
 tests:
   enabled: true

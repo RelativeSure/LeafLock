@@ -78,7 +78,6 @@ ignore:
   - "backend/main.go"
   - "backend/cmd/**"
   - "docs/**"
-  - "scripts/**"
   - ".github/**"
   - "helm/**"
   - "k8s/**"

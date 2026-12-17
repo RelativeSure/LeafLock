@@ -5,7 +5,7 @@ sidebar:
   order: 2
 ---
 
-import { Aside, Code } from '@astrojs/starlight/components';
+import { Code } from '@astrojs/starlight/components';
 
 ## What to keep
 
@@ -50,10 +50,6 @@ kubectl -n leaflock scale deploy/leaflock-backend --replicas=2`}
 />
 
 With `externalDatabase`, use your provider's backups or run `pg_dump` against it directly.
-
-<Aside type="caution">
-`scripts/backup.sh` and the chart's `backup` CronJob don't work as shipped: nothing builds the `leaflock/backup` image they need (#897).
-</Aside>
 
 ## After a restore
 
