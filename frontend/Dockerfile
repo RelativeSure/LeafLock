@@ -4,7 +4,8 @@ RUN apk --no-cache add git
 
 WORKDIR /app
 
-ARG VITE_API_URL=http://localhost:8080
+# Same-origin: Caddy proxies /api/* to BACKEND_INTERNAL_URL (#894)
+ARG VITE_API_URL=/api/v1
 ENV VITE_API_URL=$VITE_API_URL
 
 RUN npm install -g pnpm@10.24.0

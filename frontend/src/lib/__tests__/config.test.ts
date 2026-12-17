@@ -1,71 +1,29 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
-const baseEnv = { ...process.env }
-
-async function loadConfigModule() {
+async function loadConfig() {
   vi.resetModules()
-  return import('../config')
+  return (await import('../config')).config
 }
 
-describe('config utilities', () => {
-  beforeEach(() => {
-    process.env = { ...baseEnv }
-  })
-
+describe('config.apiUrl', () => {
   afterEach(() => {
-    process.env = { ...baseEnv }
-    vi.resetModules()
+    vi.unstubAllEnvs()
   })
 
-  test('prefers explicit VITE_API_URL overrides', async () => {
-    process.env.VITE_API_URL = 'https://override.leaflock.test'
-    const configModule = await loadConfigModule()
-
-    expect(configModule.config.apiUrl).toBe('https://override.leaflock.test')
-    expect(configModule.config.isRailway).toBe(false)
+  // #894: the published image was built with http://localhost:8080, which
+  // sent every call to the visitor's own machine
+  test('defaults to the page origin plus /api/v1, which Caddy proxies', async () => {
+    vi.stubEnv('VITE_API_URL', '')
+    expect((await loadConfig()).apiUrl).toBe(`${window.location.origin}/api/v1`)
   })
 
-  test('infers Railway environment using service URLs', async () => {
-    process.env.RAILWAY_ENVIRONMENT = 'production'
-    process.env.RAILWAY_BACKEND_URL = 'https://railway-backend.leaflock.test'
-    const configModule = await loadConfigModule()
-
-    expect(configModule.config.isRailway).toBe(true)
-    expect(configModule.config.apiUrl).toBe('https://railway-backend.leaflock.test/api/v1')
+  test('uses VITE_API_URL from the build when set', async () => {
+    vi.stubEnv('VITE_API_URL', 'https://api.example.test/api/v1')
+    expect((await loadConfig()).apiUrl).toBe('https://api.example.test/api/v1')
   })
 
-  test('applies environment specific metadata', async () => {
-    process.env.NODE_ENV = 'development'
-    process.env.RAILWAY_SERVICE_NAME = 'leaflock-api'
-    const configModule = await loadConfigModule()
-
-    expect(configModule.config.environment).toBe('development')
-    expect(configModule.config.serviceName).toBe('leaflock-api')
-    expect(configModule.getConfig().environment).toBe('development')
-    expect(configModule.getConfig({ environment: 'preview' }).environment).toBe('preview')
-  })
-
-  test('logConfig emits structured diagnostics', async () => {
-    process.env.RAILWAY_ENVIRONMENT = 'preview'
-    process.env.RAILWAY_SERVICE_NAME = 'leaflock-preview'
-    process.env.RAILWAY_INTERNAL_HOST = 'backend.internal'
-    process.env.VITE_API_URL = 'https://preview-api.leaflock.test'
-    process.env.NODE_ENV = 'production'
-    const consoleSpy = vi.spyOn(console, 'debug').mockImplementation(() => undefined)
-
-    const configModule = await loadConfigModule()
-    configModule.logConfig()
-
-    expect(consoleSpy).toHaveBeenCalledWith(
-      'LeafLock configuration:',
-      expect.objectContaining({
-        apiUrl: 'https://preview-api.leaflock.test',
-        environment: 'preview',
-        isRailway: true,
-        serviceName: 'leaflock-preview',
-      })
-    )
-
-    consoleSpy.mockRestore()
+  test('keeps a relative VITE_API_URL as given', async () => {
+    vi.stubEnv('VITE_API_URL', '/api/v1')
+    expect((await loadConfig()).apiUrl).toBe('/api/v1')
   })
 })

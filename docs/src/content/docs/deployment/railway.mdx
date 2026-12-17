@@ -51,9 +51,8 @@ At startup, `frontend/docker-entrypoint.sh` works out where the backend is and p
 2. `RAILWAY_SERVICE_*_URL` variables whose name matches `RAILWAY_BACKEND_KEYWORDS`
 3. `RAILWAY_BACKEND_PRIVATE_DOMAIN` or `RAILWAY_PRIVATE_DOMAIN`, on port 8080
 4. `RAILWAY_BACKEND_PUBLIC_DOMAIN` or `RAILWAY_PUBLIC_DOMAIN`
-5. `VITE_API_URL`
-6. A DNS lookup of `backend`, `leaflock-backend`, `api`, `server` or `app`
-7. `http://backend:8080`
+5. A DNS lookup of `backend`, `leaflock-backend`, `api`, `server` or `app`
+6. `http://backend:8080`
 
 Setting it yourself is the most predictable choice:
 
@@ -64,9 +63,7 @@ Setting it yourself is the most predictable choice:
 
 The container logs the URL it picked at startup.
 
-<Aside type="caution">
-Build the frontend with `VITE_API_URL=/api/v1`, as `docker-compose.yml` does. The Dockerfile's default sends API calls to `http://localhost:8080` (#894).
-</Aside>
+The browser calls the frontend's own origin (`/api/v1`) and Caddy forwards to that URL, so `VITE_API_URL` isn't needed.
 
 ## Deploy and check
 
@@ -80,14 +77,14 @@ curl https://<frontend domain>/api/v1/health/ready    # backend, database and Re
 
 ## PR previews
 
-Preview environments use `backend/railway.toml` as it is, so the backend runs with `APP_ENV=development`. Build the preview frontend with `VITE_API_URL=/api/v1` too, so it calls its own Caddy, which proxies to the preview's backend.
+Preview environments use `backend/railway.toml` as it is, so the backend runs with `APP_ENV=development`. The preview frontend calls its own Caddy, which proxies to the preview's backend.
 
 ## Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
 | `502` on `/api/*` | The frontend logs show which `BACKEND_INTERNAL_URL` it chose. Make sure the backend is up and the URL includes port 8080. |
-| API calls go to `localhost:8080` | The frontend was built without `VITE_API_URL=/api/v1` (#894). |
+| API calls go to `localhost:8080` | The image predates #894, or was built with an old `VITE_API_URL`. Rebuild without it. |
 | Backend exits on start | `AUTH_SECRET` missing or shorter than 32 characters with `APP_ENV=production`. |
 | CORS errors | `CORS_ORIGINS` must list the frontend's exact origin, including `https://`. |
 | `/health/ready` returns 503 | Still starting (migrations and template seeding), or it can't reach PostgreSQL or Redis; check `DATABASE_URL`, `REDIS_URL` and `REDIS_PASSWORD`. |
