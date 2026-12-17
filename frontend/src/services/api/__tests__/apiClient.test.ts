@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { safeRedirectToLogin } from '@/lib/navigation'
 import { useAuthStore } from '@/stores/authStore'
-import { ApiClient, ApiError, isPublicEndpoint } from '../apiClient'
+import { ApiClient, ApiError, isPageUnloadAbort, isPublicEndpoint } from '../apiClient'
 
 vi.mock('@/lib/navigation', () => ({
   safeRedirectToLogin: vi.fn(),
@@ -166,6 +166,59 @@ describe('ApiClient', () => {
   it('wraps network failures in an ApiError', async () => {
     fetchMock.mockRejectedValue(new TypeError('boom'))
 
+    await expect(client.post('/notes', {})).rejects.toMatchObject({ code: 'NETWORK_ERROR' })
+  })
+
+  // #904: the body can fail after the headers arrived (status 200, then
+  // ERR_ABORTED); it used to escape as a raw TypeError
+  const bodyFails = (error: Error) =>
+    ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: () => Promise.reject(error),
+      text: () => Promise.reject(error),
+    }) as unknown as Response
+
+  it('retries a GET whose body fails to arrive', async () => {
+    fetchMock
+      .mockResolvedValueOnce(bodyFails(new TypeError('Failed to fetch')))
+      .mockResolvedValueOnce(jsonResponse(200, { notes: [] }))
+
+    await expect(client.get('/notes')).resolves.toEqual({ notes: [] })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('wraps a failed body on a write as a network error, without retrying', async () => {
+    fetchMock.mockResolvedValueOnce(bodyFails(new TypeError('Failed to fetch')))
+
+    await expect(client.post('/notes', {})).rejects.toMatchObject({ code: 'NETWORK_ERROR' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports malformed JSON as an invalid response, not a network error', async () => {
+    fetchMock.mockResolvedValueOnce(bodyFails(new SyntaxError('Unexpected token')))
+
+    await expect(client.get('/notes')).rejects.toMatchObject({
+      code: 'INVALID_RESPONSE',
+      status: 200,
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a request cut off by page unload as PAGE_UNLOAD, without retrying', async () => {
+    window.dispatchEvent(new Event('pagehide'))
+    try {
+      fetchMock.mockResolvedValueOnce(bodyFails(new TypeError('Failed to fetch')))
+      const error = await client.get('/notes').catch((e: unknown) => e)
+      expect(error).toMatchObject({ code: 'PAGE_UNLOAD' })
+      expect(isPageUnloadAbort(error)).toBe(true)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    } finally {
+      window.dispatchEvent(new Event('pageshow'))
+    }
+
+    fetchMock.mockRejectedValueOnce(new TypeError('boom'))
     await expect(client.post('/notes', {})).rejects.toMatchObject({ code: 'NETWORK_ERROR' })
   })
 

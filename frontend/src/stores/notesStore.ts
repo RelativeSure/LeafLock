@@ -7,6 +7,7 @@
 import { create } from 'zustand'
 import {
   contentService,
+  isPageUnloadAbort,
   organizationService,
   socialService,
   type Note,
@@ -232,7 +233,8 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
       set({ notes, folders, tags })
     } catch (error) {
-      logger.error('Failed to load data:', error)
+      // A reload or navigation cancelled the requests; nothing went wrong
+      if (!isPageUnloadAbort(error)) logger.error('Failed to load data:', error)
     } finally {
       set({ isLoading: false })
     }

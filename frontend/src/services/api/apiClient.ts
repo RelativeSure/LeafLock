@@ -58,6 +58,25 @@ interface ErrorBody {
 
 const NETWORK_ERROR_PATTERNS = ['Failed to fetch', 'NetworkError', 'ECONNREFUSED', 'ETIMEDOUT']
 
+// A reload or navigation makes the browser abort requests still in flight.
+// pagehide fires first, so a failure after it is a cancellation, not an
+// error worth logging (#904). pageshow clears it when the page comes back
+// from the back/forward cache.
+let pageUnloading = false
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    pageUnloading = true
+  })
+  window.addEventListener('pageshow', () => {
+    pageUnloading = false
+  })
+}
+
+/** True for a request the browser cancelled because the page was unloading. */
+export function isPageUnloadAbort(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'PAGE_UNLOAD'
+}
+
 export class ApiClient {
   protected baseURL: string
   private maxRetries: number
@@ -134,12 +153,7 @@ export class ApiClient {
         headers: this.buildHeaders(options, token),
       })
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      if (canRetry && NETWORK_ERROR_PATTERNS.some((p) => message.includes(p))) {
-        await this.sleep(this.retryDelay * attempt)
-        return this.execute<T>(endpoint, options, attempt + 1)
-      }
-      throw new ApiError('Network error occurred', undefined, 'NETWORK_ERROR', error)
+      return this.networkFailure<T>(error, endpoint, options, attempt, canRetry)
     }
 
     if (!response.ok) {
@@ -154,11 +168,43 @@ export class ApiClient {
       return null as T
     }
 
-    const contentType = response.headers.get('content-type') || ''
-    if (contentType.includes('application/json')) {
-      return (await response.json()) as T
+    // The body can still fail after the headers arrived (the connection drops,
+    // or a navigation aborts it): handle that like a failed fetch (#904)
+    try {
+      const contentType = response.headers.get('content-type') || ''
+      if (contentType.includes('application/json')) {
+        return (await response.json()) as T
+      }
+      return (await response.text()) as T
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new ApiError('Response is not valid JSON', response.status, 'INVALID_RESPONSE', error)
+      }
+      return this.networkFailure<T>(error, endpoint, options, attempt, canRetry)
     }
-    return (await response.text()) as T
+  }
+
+  private async networkFailure<T>(
+    error: unknown,
+    endpoint: string,
+    options: RequestInit,
+    attempt: number,
+    canRetry: boolean
+  ): Promise<T> {
+    if (pageUnloading) {
+      throw new ApiError(
+        'Request cancelled: the page is unloading',
+        undefined,
+        'PAGE_UNLOAD',
+        error
+      )
+    }
+    const message = error instanceof Error ? error.message : String(error)
+    if (canRetry && NETWORK_ERROR_PATTERNS.some((p) => message.includes(p))) {
+      await this.sleep(this.retryDelay * attempt)
+      return this.execute<T>(endpoint, options, attempt + 1)
+    }
+    throw new ApiError('Network error occurred', undefined, 'NETWORK_ERROR', error)
   }
 
   private async toError(response: Response, endpoint: string): Promise<ApiError> {
