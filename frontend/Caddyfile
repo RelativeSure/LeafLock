@@ -54,8 +54,12 @@
 		# Permissions Policy - disable problematic features with conservative syntax
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=(), fullscreen=(), picture-in-picture=()"
 
-		# Content Security Policy
-		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' local.adguard.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' http://localhost:8080 ws://localhost:8080 https:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		# Content Security Policy (#889). Scripts only from this origin; libsodium
+		# compiles its WebAssembly module, which needs 'wasm-unsafe-eval' (not
+		# 'unsafe-eval'). Radix and sonner insert <style> elements, hence
+		# style-src 'unsafe-inline'. The API is same-origin (/api), and the only
+		# outside images are Gravatar avatars.
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://www.gravatar.com; font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 	}
 
 	# Logging
