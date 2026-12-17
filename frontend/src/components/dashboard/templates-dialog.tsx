@@ -60,10 +60,15 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
   )
   const { createNote, selectNote } = useNotesStore()
   const [searchQuery, setSearchQuery] = useState('')
+  // Null until the user picks a tab. Templates load after the first render, so
+  // an uncontrolled defaultValue would settle on My Templates before the
+  // starter templates arrive.
+  const [pickedTab, setPickedTab] = useState<string | null>(null)
 
   const myTemplates = templates || []
   const starter = starterTemplates || []
   const community = (communityTemplates || []).filter((t) => t.userId !== user?.id)
+  const tab = pickedTab ?? (starter.length > 0 ? 'starter-templates' : 'my-templates')
 
   useEffect(() => {
     if (open) {
@@ -252,10 +257,7 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
           />
         </div>
 
-        <Tabs
-          defaultValue={starter.length > 0 ? 'starter-templates' : 'my-templates'}
-          className="flex-1 flex flex-col min-h-0"
-        >
+        <Tabs value={tab} onValueChange={setPickedTab} className="flex-1 flex flex-col min-h-0">
           <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="starter-templates">Starter ({starter.length})</TabsTrigger>
             <TabsTrigger value="my-templates">My Templates ({myTemplates.length})</TabsTrigger>
