@@ -34,6 +34,16 @@ type MoveNoteToFolderRequest struct {
 	FolderID *string `json:"folder_id"`
 }
 
+// GetFolders lists the user's folders, ordered by path and position.
+//
+// @Summary List folders
+// @Description The user's folders, ordered by path, then position. Names are decrypted on the server.
+// @Tags Folders
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} object{folders=[]object{id=string,parent_id=string,name=string,color=string,position=int,depth=int,path=string,created_at=string,updated_at=string}} "The folders"
+// @Failure 500 {object} map[string]string "Database error"
+// @Router /folders [get]
 func (h *FoldersHandler) GetFolders(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	ctx := context.Background()
@@ -92,6 +102,19 @@ func (h *FoldersHandler) GetFolders(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"folders": folders})
 }
 
+// CreateFolder creates a folder, at the top level or inside parent_id.
+//
+// @Summary Create a folder
+// @Description Creates a folder at the top level, or inside parent_id (at most 10 levels deep). A missing or invalid color becomes #3b82f6.
+// @Tags Folders
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body CreateFolderRequest true "Folder name, parent, color and position"
+// @Success 200 {object} object{id=string,name=string,color=string,depth=int,path=string,message=string} "The new folder"
+// @Failure 400 {object} map[string]string "Invalid body, invalid or unknown parent, or nesting too deep"
+// @Failure 500 {object} map[string]string "Database error"
+// @Router /folders [post]
 func (h *FoldersHandler) CreateFolder(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	var req CreateFolderRequest
@@ -188,6 +211,18 @@ func (h *FoldersHandler) CreateFolder(c *fiber.Ctx) error {
 	})
 }
 
+// DeleteFolder deletes a folder and moves its notes to the parent folder.
+//
+// @Summary Delete a folder
+// @Description Deletes the folder. Its notes move to the parent folder, or out of any folder for a top-level folder. Returns 200 even when the user has no folder with this ID.
+// @Tags Folders
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Folder ID"
+// @Success 200 {object} object{message=string} "Folder deleted"
+// @Failure 400 {object} map[string]string "Invalid folder ID"
+// @Failure 500 {object} map[string]string "Database error"
+// @Router /folders/{id} [delete]
 func (h *FoldersHandler) DeleteFolder(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	folderID, err := uuid.Parse(c.Params("id"))
@@ -223,6 +258,20 @@ func (h *FoldersHandler) DeleteFolder(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"message": "Folder deleted successfully"})
 }
 
+// MoveNoteToFolder puts one note into a folder, or takes it out of any folder.
+//
+// @Summary Move a note to a folder
+// @Description Puts the note into folder_id, or out of any folder when folder_id is null or empty. Returns 200 even when the user has no note with this ID.
+// @Tags Folders
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Note ID"
+// @Param request body MoveNoteToFolderRequest true "Target folder, or null"
+// @Success 200 {object} object{message=string} "Note moved"
+// @Failure 400 {object} map[string]string "Invalid body, invalid note or folder ID, or folder not found"
+// @Failure 500 {object} map[string]string "Database error"
+// @Router /notes/{id}/folder [post]
 func (h *FoldersHandler) MoveNoteToFolder(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	noteID, err := uuid.Parse(c.Params("id"))
