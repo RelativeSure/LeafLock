@@ -44,15 +44,10 @@ type UpdateTemplateRequest struct {
 	IsPublic    bool     `json:"is_public,omitempty"`
 }
 
-type UseTemplateRequest struct {
-	Title    string  `json:"title,omitempty"`
-	FolderID *string `json:"folder_id,omitempty"`
-}
-
 // GetTemplates lists the user's templates and all public ones, without content.
 //
 // @Summary List templates
-// @Description The user's templates and every public template, newest first, without content. Fields are decrypted on the server. templates is null when there are none.
+// @Description The user's templates and every public template, newest first, without content. Fields are decrypted on the server.
 // @Tags Templates
 // @Produce json
 // @Security BearerAuth
@@ -75,7 +70,7 @@ func (h *TemplatesHandler) GetTemplates(c *fiber.Ctx) error {
 	}
 	defer rows.Close()
 
-	var templates []map[string]interface{}
+	templates := []map[string]interface{}{}
 	for rows.Next() {
 		var id uuid.UUID
 		var nameEncrypted, descriptionEncrypted, contentEncrypted []byte
@@ -427,15 +422,13 @@ func (h *TemplatesHandler) DeleteTemplate(c *fiber.Ctx) error {
 // the browser to encrypt into a new note.
 //
 // @Summary Use a template
-// @Description Returns the template's content with variables such as ${date} and ${email} filled in, and adds one to usage_count. It creates no note: the browser encrypts the content into a new note. The body must be JSON, but its fields are not used; send {}. tags is always empty.
+// @Description Returns the template's content with variables such as ${date} and ${email} filled in, and adds one to usage_count. It creates no note: the browser encrypts the content into a new note.
 // @Tags Templates
-// @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "Template ID"
-// @Param request body UseTemplateRequest true "Send {}: the fields are not used"
-// @Success 200 {object} object{content=string,tags=[]string} "The filled-in content"
-// @Failure 400 {object} map[string]string "Invalid body or template ID"
+// @Success 200 {object} object{content=string} "The filled-in content"
+// @Failure 400 {object} map[string]string "Invalid template ID"
 // @Failure 404 {object} map[string]string "Template not found"
 // @Failure 500 {object} map[string]string "Decryption failed"
 // @Router /templates/{id}/use [post]
@@ -444,11 +437,6 @@ func (h *TemplatesHandler) UseTemplate(c *fiber.Ctx) error {
 	templateID, err := uuid.Parse(c.Params("id"))
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid template ID"})
-	}
-
-	var req UseTemplateRequest
-	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
 
 	ctx := context.Background()
@@ -495,10 +483,7 @@ func (h *TemplatesHandler) UseTemplate(c *fiber.Ctx) error {
 
 	// Return decrypted template content for client-side E2E encryption
 	// The frontend will create the note with proper E2E encryption
-	return c.JSON(fiber.Map{
-		"content": content,
-		"tags":    []string{},
-	})
+	return c.JSON(fiber.Map{"content": content})
 }
 
 // substituteTemplateVariables replaces template variables with actual values

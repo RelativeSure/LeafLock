@@ -201,6 +201,73 @@ func TestFoldersHandler_DeleteFolder_NotFound(t *testing.T) {
 	resp, err := app.Test(req, -1)
 
 	require.NoError(t, err)
-	// Should handle gracefully - either 404 or 200
-	assert.True(t, resp.StatusCode == 404 || resp.StatusCode == 200)
+	assert.Equal(t, 404, resp.StatusCode)
+}
+
+func deleteFolderAs(t *testing.T, h *FoldersHandler, userID, folderID uuid.UUID) int {
+	t.Helper()
+	app := fiber.New()
+	app.Delete("/folders/:id", func(c *fiber.Ctx) error {
+		c.Locals("user_id", userID)
+		return h.DeleteFolder(c)
+	})
+	resp, err := app.Test(httptest.NewRequest("DELETE", "/folders/"+folderID.String(), nil), -1)
+	require.NoError(t, err)
+	return resp.StatusCode
+}
+
+func TestDeleteFolderMovesNotesToParent(t *testing.T) {
+	f := newBulkFixture(t)
+	h := NewFoldersHandler(f.pool, crypto.NewCryptoService(make([]byte, 32)))
+	ctx := context.Background()
+
+	var child uuid.UUID
+	require.NoError(t, f.pool.QueryRow(ctx, `
+		INSERT INTO folders (user_id, parent_id, name_encrypted) VALUES ($1, $2, 'c') RETURNING id`,
+		f.userID, f.folder).Scan(&child))
+	_, err := f.pool.Exec(ctx, `UPDATE notes SET folder_id = $1 WHERE id = $2`, child, f.notes[0])
+	require.NoError(t, err)
+
+	require.Equal(t, 200, deleteFolderAs(t, h, f.userID, child))
+	require.Equal(t, f.folder, *f.folderOf(t, f.notes[0]))
+
+	require.Equal(t, 200, deleteFolderAs(t, h, f.userID, f.folder))
+	require.Nil(t, f.folderOf(t, f.notes[0]))
+}
+
+func TestDeleteFolderLeavesOtherUsersFolderAlone(t *testing.T) {
+	f := newBulkFixture(t)
+	h := NewFoldersHandler(f.pool, crypto.NewCryptoService(make([]byte, 32)))
+	_, err := f.pool.Exec(context.Background(), `UPDATE notes SET folder_id = $1 WHERE id = $2`, f.folder, f.notes[0])
+	require.NoError(t, err)
+
+	var otherUser uuid.UUID
+	require.NoError(t, f.pool.QueryRow(context.Background(), `
+		SELECT w.owner_id FROM notes n JOIN workspaces w ON n.workspace_id = w.id WHERE n.id = $1`,
+		f.otherNote).Scan(&otherUser))
+
+	require.Equal(t, 404, deleteFolderAs(t, h, otherUser, f.folder))
+	require.Equal(t, f.folder, *f.folderOf(t, f.notes[0]))
+	var exists bool
+	require.NoError(t, f.pool.QueryRow(context.Background(),
+		`SELECT EXISTS (SELECT 1 FROM folders WHERE id = $1)`, f.folder).Scan(&exists))
+	require.True(t, exists)
+}
+
+func TestMoveNoteToFolderReturns404ForOtherUsersNote(t *testing.T) {
+	f := newBulkFixture(t)
+	h := NewFoldersHandler(f.pool, crypto.NewCryptoService(make([]byte, 32)))
+
+	path := "/notes/" + f.otherNote.String() + "/folder"
+	app := fiber.New()
+	app.Post("/notes/:id/folder", func(c *fiber.Ctx) error {
+		c.Locals("user_id", f.userID)
+		return h.MoveNoteToFolder(c)
+	})
+	req := httptest.NewRequest("POST", path, bytes.NewBufferString(`{"folder_id":"`+f.folder.String()+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req, -1)
+	require.NoError(t, err)
+	require.Equal(t, 404, resp.StatusCode)
+	require.Nil(t, f.folderOf(t, f.otherNote))
 }

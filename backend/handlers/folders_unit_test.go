@@ -260,38 +260,6 @@ func TestFoldersHandler_CreateFolderInvalidParent(t *testing.T) {
 	mockDB.AssertExpectations(t)
 }
 
-func TestFoldersHandler_DeleteFolder(t *testing.T) {
-	mockDB := new(MockDB)
-	handler := NewFoldersHandler(mockDB, crypto.NewCryptoService(make([]byte, 32)))
-
-	userID := uuid.New()
-	folderID := uuid.New()
-
-	mockDB.On("Exec",
-		mock.Anything,
-		mock.MatchedBy(func(query string) bool { return true }),
-		folderID, userID,
-	).Return(int64(1), nil).Once()
-
-	mockDB.On("Exec",
-		mock.Anything,
-		mock.MatchedBy(func(query string) bool { return true }),
-		folderID, userID,
-	).Return(int64(1), nil).Once()
-
-	app := fiber.New()
-	app.Delete("/folders/:id", func(c *fiber.Ctx) error {
-		c.Locals("user_id", userID)
-		return handler.DeleteFolder(c)
-	})
-
-	resp, err := app.Test(httptest.NewRequest("DELETE", "/folders/"+folderID.String(), nil))
-	require.NoError(t, err)
-	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
-
-	mockDB.AssertExpectations(t)
-}
-
 func TestFoldersHandler_MoveNoteToFolder(t *testing.T) {
 	mockDB := new(MockDB)
 	handler := NewFoldersHandler(mockDB, crypto.NewCryptoService(make([]byte, 32)))

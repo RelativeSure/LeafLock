@@ -91,7 +91,7 @@ export function TemplatesDialog({ open, onOpenChange }: TemplatesDialogProps) {
   const handleUseTemplate = async (templateId: string) => {
     try {
       const templateData = await applyTemplate(templateId)
-      const note = await createNote({ content: templateData.content, tags: templateData.tags })
+      const note = await createNote({ content: templateData.content })
       selectNote(note.id)
       onOpenChange(false)
     } catch (error) {

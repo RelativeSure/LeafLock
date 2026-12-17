@@ -2,10 +2,12 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"leaflock/crypto"
 	"leaflock/database"
@@ -214,13 +216,14 @@ func (h *FoldersHandler) CreateFolder(c *fiber.Ctx) error {
 // DeleteFolder deletes a folder and moves its notes to the parent folder.
 //
 // @Summary Delete a folder
-// @Description Deletes the folder. Its notes move to the parent folder, or out of any folder for a top-level folder. Returns 200 even when the user has no folder with this ID.
+// @Description Deletes the folder. Its notes move to the parent folder, or out of any folder for a top-level folder.
 // @Tags Folders
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "Folder ID"
 // @Success 200 {object} object{message=string} "Folder deleted"
 // @Failure 400 {object} map[string]string "Invalid folder ID"
+// @Failure 404 {object} map[string]string "The user has no folder with this ID"
 // @Failure 500 {object} map[string]string "Database error"
 // @Router /folders/{id} [delete]
 func (h *FoldersHandler) DeleteFolder(c *fiber.Ctx) error {
@@ -231,27 +234,39 @@ func (h *FoldersHandler) DeleteFolder(c *fiber.Ctx) error {
 	}
 
 	ctx := context.Background()
-
-	_, err = h.db.Exec(ctx, `
-		UPDATE notes
-		SET folder_id = (
-			SELECT parent_id FROM folders WHERE id = $1 AND user_id = $2
-		)
-		WHERE folder_id = $1`,
-		folderID, userID)
-
+	tx, err := h.db.Begin(ctx)
 	if err != nil {
+		utils.LogRequestError(c, "DeleteFolder: failed to start transaction", err)
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete folder"})
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Check ownership before touching notes: moving notes first let any user
+	// empty someone else's folder by its ID.
+	var parentID *uuid.UUID
+	err = tx.QueryRow(ctx, `
+		SELECT parent_id FROM folders
+		WHERE id = $1 AND user_id = $2
+		FOR UPDATE`,
+		folderID, userID).Scan(&parentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c.Status(404).JSON(fiber.Map{"error": "Folder not found"})
+	}
+	if err != nil {
+		utils.LogRequestError(c, "DeleteFolder: failed to look up folder", err)
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete folder"})
+	}
+
+	if _, err = tx.Exec(ctx, `UPDATE notes SET folder_id = $1 WHERE folder_id = $2`, parentID, folderID); err != nil {
 		utils.LogRequestError(c, "DeleteFolder: failed to move notes from folder", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to move notes from folder"})
 	}
-
-	_, err = h.db.Exec(ctx, `
-		DELETE FROM folders
-		WHERE id = $1 AND user_id = $2`,
-		folderID, userID)
-
-	if err != nil {
+	if _, err = tx.Exec(ctx, `DELETE FROM folders WHERE id = $1`, folderID); err != nil {
 		utils.LogRequestError(c, "DeleteFolder: failed to delete folder", err)
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete folder"})
+	}
+	if err = tx.Commit(ctx); err != nil {
+		utils.LogRequestError(c, "DeleteFolder: failed to commit", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete folder"})
 	}
 
@@ -261,7 +276,7 @@ func (h *FoldersHandler) DeleteFolder(c *fiber.Ctx) error {
 // MoveNoteToFolder puts one note into a folder, or takes it out of any folder.
 //
 // @Summary Move a note to a folder
-// @Description Puts the note into folder_id, or out of any folder when folder_id is null or empty. Returns 200 even when the user has no note with this ID.
+// @Description Puts the note into folder_id, or out of any folder when folder_id is null or empty.
 // @Tags Folders
 // @Accept json
 // @Produce json
@@ -270,6 +285,7 @@ func (h *FoldersHandler) DeleteFolder(c *fiber.Ctx) error {
 // @Param request body MoveNoteToFolderRequest true "Target folder, or null"
 // @Success 200 {object} object{message=string} "Note moved"
 // @Failure 400 {object} map[string]string "Invalid body, invalid note or folder ID, or folder not found"
+// @Failure 404 {object} map[string]string "The user has no note with this ID"
 // @Failure 500 {object} map[string]string "Database error"
 // @Router /notes/{id}/folder [post]
 func (h *FoldersHandler) MoveNoteToFolder(c *fiber.Ctx) error {
@@ -301,7 +317,7 @@ func (h *FoldersHandler) MoveNoteToFolder(c *fiber.Ctx) error {
 		}
 	}
 
-	_, err = h.db.Exec(ctx, `
+	result, err := h.db.Exec(ctx, `
 		UPDATE notes
 		SET folder_id = $1, updated_at = NOW()
 		FROM workspaces w
@@ -313,6 +329,9 @@ func (h *FoldersHandler) MoveNoteToFolder(c *fiber.Ctx) error {
 	if err != nil {
 		utils.LogRequestError(c, "MoveNoteToFolder: failed to move note", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to move note"})
+	}
+	if result.RowsAffected() == 0 {
+		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
 	}
 
 	return c.JSON(fiber.Map{"message": "Note moved successfully"})

@@ -178,19 +178,12 @@ class ContentService extends ApiClient {
     })
   }
 
-  async useTemplate(id: string): Promise<{ content: string; tags: string[] }> {
-    const response = await this.request<{ content: string; tags: string[] }>(
-      `/templates/${id}/use`,
-      {
-        method: 'POST',
-        body: JSON.stringify({}), // Backend expects request body
-      }
-    )
+  async useTemplate(id: string): Promise<{ content: string }> {
+    const response = await this.request<{ content: string }>(`/templates/${id}/use`, {
+      method: 'POST',
+    })
 
-    return {
-      content: response.content || '',
-      tags: response.tags || [],
-    }
+    return { content: response.content || '' }
   }
 
   private buildTemplatePayload(template: Partial<Template>) {

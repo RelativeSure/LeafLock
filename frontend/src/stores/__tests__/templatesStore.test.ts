@@ -397,13 +397,10 @@ describe('templatesStore', () => {
   })
 
   describe('applyTemplate', () => {
-    it("returns the template's content and tags", async () => {
-      const mockNote = {
-        content: 'Applied content',
-        tags: ['applied', 'template'],
-      }
+    it("returns the template's content", async () => {
+      const mockNote = { content: 'Applied content' }
 
-      vi.mocked(contentService.useTemplate).mockResolvedValue(mockNote as any)
+      vi.mocked(contentService.useTemplate).mockResolvedValue(mockNote)
 
       const result = await useTemplatesStore.getState().applyTemplate('template-1')
 
