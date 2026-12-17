@@ -78,7 +78,7 @@ func LoadConfig() *Config {
 
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
-		// Try Coolify-provided Postgres envs first
+		// Try platform-provided Postgres variables first
 		if built := buildDatabaseURLFromEnv(); built != "" {
 			dbURL = built
 		} else {
@@ -272,7 +272,7 @@ func resolveRedisPassword(redisURL, explicit string) string {
 	return explicit
 }
 
-// buildDatabaseURLFromEnv builds a postgres URL from common env vars (Railway/Coolify/Postgres add-on style)
+// buildDatabaseURLFromEnv builds a postgres URL from common env vars (Railway or Postgres add-on style)
 // Recognized: POSTGRESQL_* vars, Railway PG* vars, and POSTGRES_PASSWORD
 func buildDatabaseURLFromEnv() string {
 	host := strings.TrimSpace(os.Getenv("POSTGRESQL_HOST"))

@@ -14,7 +14,8 @@ func main() {
 		_ = os.Setenv("PORT", "8080")
 	}
 
-	// Optional startup delay for Coolify compatibility
+	// Optional startup delay (STARTUP_DELAY, e.g. "5s") for platforms that
+	// start the backend before its database accepts connections
 	if delay := os.Getenv("STARTUP_DELAY"); delay != "" {
 		if d, err := time.ParseDuration(delay); err == nil && d > 0 {
 			log.Printf("Applying startup delay: %v", d)
