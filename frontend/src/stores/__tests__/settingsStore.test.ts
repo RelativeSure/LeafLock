@@ -299,4 +299,50 @@ describe('settingsStore', () => {
       }
     })
   })
+
+  // #914: nothing loaded saved settings, so every reload showed the defaults
+  describe('loadSettings', () => {
+    it('replaces the defaults with what the server saved', async () => {
+      vi.mocked(organizationService.getSettings).mockResolvedValue({
+        ...defaultSettings,
+        defaultNoteBehavior: 'new-note',
+        emailNotifications: true,
+        profilePicture: { type: 'initials' },
+      })
+
+      await useSettingsStore.getState().loadSettings()
+
+      const { settings, isLoading } = useSettingsStore.getState()
+      expect(settings.defaultNoteBehavior).toBe('new-note')
+      expect(settings.emailNotifications).toBe(true)
+      expect(settings.profilePicture.type).toBe('initials')
+      expect(isLoading).toBe(false)
+    })
+
+    it('fills fields a partial response leaves out', async () => {
+      vi.mocked(organizationService.getSettings).mockResolvedValue({
+        defaultNoteBehavior: 'new-note',
+      } as unknown as UserSettings)
+
+      await useSettingsStore.getState().loadSettings()
+
+      const { settings } = useSettingsStore.getState()
+      expect(settings.defaultNoteBehavior).toBe('new-note')
+      expect(settings.theme).toBe('system')
+      expect(settings.profilePicture.type).toBe('gravatar')
+    })
+
+    it("falls back to the defaults on failure, dropping another user's settings", async () => {
+      useSettingsStore.setState({
+        settings: { ...defaultSettings, defaultNoteBehavior: 'new-note' },
+      })
+      vi.mocked(organizationService.getSettings).mockRejectedValue(new Error('offline'))
+
+      await expect(useSettingsStore.getState().loadSettings()).resolves.toBeUndefined()
+
+      const { settings, isLoading } = useSettingsStore.getState()
+      expect(settings.defaultNoteBehavior).toBe('last-seen')
+      expect(isLoading).toBe(false)
+    })
+  })
 })

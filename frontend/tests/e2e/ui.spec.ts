@@ -144,3 +144,27 @@ test('Lock notes saves pending edits, locks the tab, and unlocks again', async (
   await openNote(page, title)
   await expect(page.locator('.ProseMirror').first()).toContainText('typed right before locking')
 })
+
+// #914: settings were saved but never loaded, so a reload showed the defaults
+test('a saved setting is still there after a reload', async ({ page }) => {
+  await openUnlocked(page, '/settings?tab=preferences')
+  const toggle = page.getByRole('switch', { name: 'Email Notifications' })
+  const before = await toggle.getAttribute('aria-checked')
+  const flipped = before === 'true' ? 'false' : 'true'
+
+  const save = (expected: string) =>
+    Promise.all([
+      page.waitForResponse(
+        (r) => r.url().endsWith('/settings') && r.request().method() === 'PUT' && r.ok()
+      ),
+      toggle.click(),
+    ]).then(() => expect(toggle).toHaveAttribute('aria-checked', expected))
+
+  await save(flipped)
+  await page.reload()
+  await openUnlocked(page, '/settings?tab=preferences')
+  await expect(toggle).toHaveAttribute('aria-checked', flipped)
+
+  // The suite shares one account: put it back
+  await save(before ?? 'true')
+})
