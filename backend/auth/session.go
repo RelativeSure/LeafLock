@@ -60,7 +60,7 @@ func (sm *SessionManager) CreateSession(ctx context.Context, userID uuid.UUID, i
 		IsHalfAuthed: false,
 	}
 
-	// Hash token for Redis key (Argon2id for consistency)
+	// The Redis key holds the SHA-256 of the token, never the token itself
 	tokenHash := sm.hashToken(token)
 	redisKey := sessionPrefix + tokenHash
 
