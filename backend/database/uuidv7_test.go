@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// An existing database still has uuid-ossp and v4 defaults. Applying the
-// schema moves every id column to uuidv7() and drops uuid-ossp and the old
-// uuid_generate_v7() (#862). It runs in a transaction that is rolled back, so
+// An existing database still has uuid-ossp, pgcrypto, pg_trgm and v4
+// defaults. Applying the schema moves every id column to uuidv7() and drops
+// the old uuid_generate_v7() and the three extensions (#862). It runs in a transaction that is rolled back, so
 // other packages using the test database are not affected.
 func TestSchemaMovesRowIDsToUUIDv7(t *testing.T) {
 	if testing.Short() {
@@ -35,6 +35,8 @@ func TestSchemaMovesRowIDsToUUIDv7(t *testing.T) {
 	// The state before #862
 	_, err = tx.Exec(ctx, `
 		CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+		CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+		CREATE EXTENSION IF NOT EXISTS "pg_trgm";
 		ALTER TABLE tags ALTER COLUMN id SET DEFAULT uuid_generate_v4();
 		CREATE OR REPLACE FUNCTION uuid_generate_v7() RETURNS UUID AS 'SELECT gen_random_uuid()' LANGUAGE sql;
 		ALTER TABLE notes ALTER COLUMN id SET DEFAULT uuid_generate_v7();`)
@@ -59,10 +61,13 @@ func TestSchemaMovesRowIDsToUUIDv7(t *testing.T) {
 		require.Equal(t, "uuidv7()", def, "default of %s.id", table)
 	}
 
-	var ext, fn bool
-	require.NoError(t, tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'uuid-ossp')`).Scan(&ext))
+	var exts []string
+	require.NoError(t, tx.QueryRow(ctx, `
+		SELECT COALESCE(array_agg(extname::text), '{}') FROM pg_extension
+		WHERE extname IN ('uuid-ossp', 'pgcrypto', 'pg_trgm')`).Scan(&exts))
+	require.Empty(t, exts, "unused extensions should be dropped")
+	var fn bool
 	require.NoError(t, tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'uuid_generate_v7')`).Scan(&fn))
-	require.False(t, ext, "uuid-ossp should be dropped")
 	require.False(t, fn, "uuid_generate_v7() should be dropped")
 
 	var id uuid.UUID

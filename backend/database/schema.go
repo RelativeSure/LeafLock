@@ -8,10 +8,8 @@ package database
 // in email_plaintext, with email_hash for lookups. Trashed notes stay 30 days
 // (services/cleanup.go). The triggers only maintain updated_at.
 const DatabaseSchema = `
--- Enable required extensions. Row IDs come from the built-in uuidv7()
--- (PostgreSQL 18+, checked in SetupDatabase), not from an extension.
-CREATE EXTENSION IF NOT EXISTS "pgcrypto";
-CREATE EXTENSION IF NOT EXISTS "pg_trgm";
+-- No extensions: row IDs come from the built-in uuidv7() (PostgreSQL 18+,
+-- checked in SetupDatabase) and hashes from the built-in sha256().
 
 -- Users: email in plain text plus a hash for lookups, Argon2id password hash
 -- This table implements the core user account system with privacy-first design:
@@ -670,12 +668,20 @@ ALTER TABLE email_templates ALTER COLUMN id SET DEFAULT uuidv7();
 -- Nothing uses these once the defaults above have changed. Without CASCADE
 -- the drops fail, and the migration rolls back, if something still does.
 DROP FUNCTION IF EXISTS uuid_generate_v7();
--- On a managed database an admin may own uuid-ossp. Leaving it installed is
--- harmless, so a missing privilege must not stop the migration.
+-- Earlier schemas also created pgcrypto (only uuid_generate_v7() used it) and
+-- pg_trgm (for the server-side search removed in #883). On a managed database
+-- an admin may own these. Leaving one installed is harmless, so a missing
+-- privilege must not stop the migration.
 DO $$
+DECLARE
+    ext TEXT;
 BEGIN
-    DROP EXTENSION IF EXISTS "uuid-ossp";
-EXCEPTION WHEN insufficient_privilege THEN
-    RAISE NOTICE 'uuid-ossp is no longer used; drop it as its owner';
+    FOREACH ext IN ARRAY ARRAY['uuid-ossp', 'pgcrypto', 'pg_trgm'] LOOP
+        BEGIN
+            EXECUTE format('DROP EXTENSION IF EXISTS %I', ext);
+        EXCEPTION WHEN insufficient_privilege THEN
+            RAISE NOTICE '% is no longer used; drop it as its owner', ext;
+        END;
+    END LOOP;
 END $$;
 `

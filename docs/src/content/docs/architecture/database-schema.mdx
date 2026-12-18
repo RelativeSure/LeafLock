@@ -11,7 +11,7 @@ import { Aside, Card, CardGrid, Code } from '@astrojs/starlight/components';
 
 - Canonical definition lives in `backend/database/schema.go` as a multi-line SQL string (`DatabaseSchema`).
 - Startup migrations execute this script against PostgreSQL 19; incremental changes append to the same constant.
-- PostgreSQL 18 or newer is required: every table's `id` defaults to the built-in `uuidv7()`, and the backend refuses to start on an older server (`checkServerVersion` in `backend/database/database.go`). The schema creates the `pgcrypto` and `pg_trgm` extensions.
+- PostgreSQL 18 or newer is required: every table's `id` defaults to the built-in `uuidv7()`, and the backend refuses to start on an older server (`checkServerVersion` in `backend/database/database.go`). The schema needs no extensions.
 - Row IDs are UUIDv7, so they sort by creation time. Rows created before #862 keep their v4 IDs. A v7 ID's first 48 bits are its creation time in milliseconds, so never use a row ID as a secret: session, share-link and reset tokens are separate random values.
 
 <Aside type="tip">
