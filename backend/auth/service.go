@@ -124,7 +124,7 @@ func (s *Service) Register(ctx context.Context, email, password string) (*AuthRe
 	}()
 
 	// Insert user
-	userID := uuid.New()
+	userID := uuid.Must(uuid.NewV7())
 	insertUserQuery := `
 		INSERT INTO users (
 			id, email_hash, email_plaintext, email_search_hash,
@@ -161,7 +161,7 @@ func (s *Service) Register(ctx context.Context, email, password string) (*AuthRe
 	}
 
 	// Create default workspace
-	workspaceID := uuid.New()
+	workspaceID := uuid.Must(uuid.NewV7())
 	workspaceKey := make([]byte, 32)
 	if _, err := rand.Read(workspaceKey); err != nil {
 		return nil, fmt.Errorf("failed to generate workspace key: %w", err)

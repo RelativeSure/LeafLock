@@ -37,8 +37,9 @@ LeafLock is a privacy-first notes application with end-to-end encryption, real-t
 - Docker or Podman with Compose support
 - Linux, macOS, or Windows with WSL2
 - At least 2GB RAM (4GB recommended)
+- PostgreSQL 18 or newer if you bring your own database (Compose and the Helm chart run 19); the backend refuses to start on older versions
 - Go toolchain (if you develop the backend)
-- Node.js 18+ and pnpm 10 (if you develop the frontend)
+- Node.js 26 and pnpm 10 (if you develop the frontend)
 
 ## Getting Started
 

@@ -65,7 +65,7 @@ func HandleWebSocket(c *websocket.Conn, hub *Hub, db database.Database) {
 	c.SetReadLimit(maxMessageBytes)
 
 	conn := &Connection{
-		ID:      uuid.New().String(),
+		ID:      uuid.Must(uuid.NewV7()).String(),
 		UserID:  userID,
 		NoteID:  noteID,
 		CanEdit: canEdit,

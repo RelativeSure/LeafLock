@@ -174,16 +174,14 @@ func TestSchemaContainsTriggers(t *testing.T) {
 }
 
 func TestSchemaContainsExtensions(t *testing.T) {
-	extensions := []string{
-		"uuid-ossp",
-		"pgcrypto",
-		"pg_trgm",
-	}
-
-	for _, ext := range extensions {
-		if !containsString(DatabaseSchema, ext) {
-			t.Errorf("DatabaseSchema should contain extension %s", ext)
+	for _, ext := range []string{"pgcrypto", "pg_trgm"} {
+		if !containsString(DatabaseSchema, `CREATE EXTENSION IF NOT EXISTS "`+ext+`"`) {
+			t.Errorf("DatabaseSchema should create extension %s", ext)
 		}
+	}
+	// Row IDs come from the built-in uuidv7() (#862)
+	if containsString(DatabaseSchema, `CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`) {
+		t.Error("DatabaseSchema should not create uuid-ossp")
 	}
 }
 
