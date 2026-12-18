@@ -31,7 +31,8 @@ func TestNotificationsHandler_CreateNotification_Broadcasts(t *testing.T) {
 	broadcaster := &stubBroadcaster{}
 	handler := NewNotificationsHandler(mockDB, broadcaster)
 
-	userID := uuid.New().String()
+	userUUID := uuid.New()
+	userID := userUUID.String()
 	row := new(MockRow)
 	row.On("Scan", mock.AnythingOfType("*uuid.UUID")).Run(func(args mock.Arguments) {
 		*(args[0].(*uuid.UUID)) = uuid.New()
@@ -40,7 +41,7 @@ func TestNotificationsHandler_CreateNotification_Broadcasts(t *testing.T) {
 	mockDB.On("QueryRow",
 		mock.Anything,
 		mock.MatchedBy(func(query string) bool { return true }),
-		userID, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+		userUUID, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
 	).Return(row).Once()
 
 	app := fiber.New()

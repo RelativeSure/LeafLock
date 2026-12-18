@@ -19,7 +19,9 @@ GOFMT=gofmt
 GOLINT=golangci-lint
 GORACE=-race
 GOBENCH=-bench=.
-GOCOVER=-coverprofile=coverage.out -covermode=atomic
+# -coverpkg credits code to every test that runs it, so the router tests in
+# package main count toward handlers/ and middleware/.
+GOCOVER=-coverprofile=coverage.out -covermode=atomic -coverpkg=./...
 GOTESTSUM=gotestsum
 
 # Binary names
