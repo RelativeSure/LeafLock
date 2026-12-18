@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"leaflock/database"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type notificationBroadcaster interface {
@@ -72,10 +74,11 @@ func (h *NotificationsHandler) GetNotifications(c *fiber.Ctx) error {
 
 	// Parse query parameters
 	limit := c.QueryInt("limit", 50)
-	if limit > 100 {
-		limit = 100
+	if limit <= 0 {
+		limit = 50
 	}
-	offset := c.QueryInt("offset", 0)
+	limit = min(limit, 100)
+	offset := max(c.QueryInt("offset", 0), 0)
 	unreadOnly := c.QueryBool("unread_only", false)
 
 	// Build query
@@ -169,10 +172,17 @@ func (h *NotificationsHandler) GetNotifications(c *fiber.Ctx) error {
 // @Param notification body CreateNotificationRequest true "Notification data"
 // @Success 201 {object} Notification
 // @Failure 400 {object} map[string]string
+// @Failure 404 {object} map[string]string
 // @Failure 500 {object} map[string]string
 // @Router /notifications/{user_id} [post]
 func (h *NotificationsHandler) CreateNotification(c *fiber.Ctx) error {
-	targetUserID := c.Params("user_id")
+	targetUUID, err := uuid.Parse(c.Params("user_id"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid user ID",
+		})
+	}
+	targetUserID := targetUUID.String()
 	ctx := context.Background()
 
 	var req CreateNotificationRequest
@@ -198,12 +208,17 @@ func (h *NotificationsHandler) CreateNotification(c *fiber.Ctx) error {
 	}
 
 	var notificationID uuid.UUID
-	err := h.db.QueryRow(ctx, `
+	err = h.db.QueryRow(ctx, `
 		INSERT INTO notifications (user_id, type, title, message, action_url, metadata)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		SELECT id, $2, $3, $4, $5, $6 FROM users WHERE id = $1 AND deleted_at IS NULL
 		RETURNING id`,
-		targetUserID, req.Type, req.Title, req.Message, req.ActionURL, req.Metadata).Scan(&notificationID)
+		targetUUID, req.Type, req.Title, req.Message, req.ActionURL, req.Metadata).Scan(&notificationID)
 
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "User not found",
+		})
+	}
 	if err != nil {
 		utils.LogRequestError(c, "CreateNotification: failed to create notification", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -225,23 +240,20 @@ func (h *NotificationsHandler) CreateNotification(c *fiber.Ctx) error {
 
 	// Broadcast notification via WebSocket if user is connected
 	if h.hub != nil {
-		targetUUID, err := uuid.Parse(targetUserID)
-		if err == nil {
-			wsMessage := websocket.WSMessage{
-				Type:   "notification",
-				UserID: targetUserID,
-				Content: websocket.NotificationMessage{
-					ID:        notification.ID,
-					Type:      notification.Type,
-					Title:     notification.Title,
-					Message:   notification.Message,
-					ActionURL: notification.ActionURL,
-					Metadata:  notification.Metadata,
-					CreatedAt: notification.CreatedAt.Format(time.RFC3339),
-				},
-			}
-			_ = h.hub.BroadcastToUser(targetUUID, wsMessage)
+		wsMessage := websocket.WSMessage{
+			Type:   "notification",
+			UserID: targetUserID,
+			Content: websocket.NotificationMessage{
+				ID:        notification.ID,
+				Type:      notification.Type,
+				Title:     notification.Title,
+				Message:   notification.Message,
+				ActionURL: notification.ActionURL,
+				Metadata:  notification.Metadata,
+				CreatedAt: notification.CreatedAt.Format(time.RFC3339),
+			},
 		}
+		_ = h.hub.BroadcastToUser(targetUUID, wsMessage)
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(notification)
@@ -261,7 +273,10 @@ func (h *NotificationsHandler) CreateNotification(c *fiber.Ctx) error {
 // @Router /notifications/{id}/read [post]
 func (h *NotificationsHandler) MarkAsRead(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
-	notificationID := c.Params("id")
+	notificationID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return notificationNotFound(c)
+	}
 	ctx := context.Background()
 
 	result, err := h.db.Exec(ctx, `
@@ -278,9 +293,7 @@ func (h *NotificationsHandler) MarkAsRead(c *fiber.Ctx) error {
 	}
 
 	if result.RowsAffected() == 0 {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": "Notification not found",
-		})
+		return notificationNotFound(c)
 	}
 
 	return c.JSON(fiber.Map{
@@ -333,7 +346,10 @@ func (h *NotificationsHandler) MarkAllAsRead(c *fiber.Ctx) error {
 // @Router /notifications/{id} [delete]
 func (h *NotificationsHandler) DeleteNotification(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
-	notificationID := c.Params("id")
+	notificationID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return notificationNotFound(c)
+	}
 	ctx := context.Background()
 
 	result, err := h.db.Exec(ctx, `
@@ -349,9 +365,7 @@ func (h *NotificationsHandler) DeleteNotification(c *fiber.Ctx) error {
 	}
 
 	if result.RowsAffected() == 0 {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": "Notification not found",
-		})
+		return notificationNotFound(c)
 	}
 
 	return c.JSON(fiber.Map{
@@ -387,5 +401,12 @@ func (h *NotificationsHandler) GetUnreadCount(c *fiber.Ctx) error {
 
 	return c.JSON(fiber.Map{
 		"unread_count": unreadCount,
+	})
+}
+
+// notificationNotFound also answers malformed IDs, which can't name a notification.
+func notificationNotFound(c *fiber.Ctx) error {
+	return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+		"error": "Notification not found",
 	})
 }

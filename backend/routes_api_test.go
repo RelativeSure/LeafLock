@@ -1,0 +1,314 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/require"
+
+	"leaflock/auth"
+	appconfig "leaflock/config"
+	appdb "leaflock/database"
+	appserver "leaflock/server"
+)
+
+// These tests send requests through setupRoutes, with the real middleware, the
+// test database (make test-db-up) and an in-memory Redis. Route order and the
+// admin check live in routes.go, so handler-level tests can't see them (#824).
+
+type apiFixture struct {
+	app  *fiber.App
+	pool *pgxpool.Pool
+	auth *auth.Service
+}
+
+type apiUser struct {
+	id    uuid.UUID
+	token string
+}
+
+func newAPIFixture(t *testing.T) apiFixture {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("needs the test database (make test-db-up)")
+	}
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		url = "postgres://test:test@localhost:5433/leaflock_test?sslmode=disable" // secretlint-disable-line
+	}
+	pool, err := appdb.SetupDatabase(url)
+	if err != nil {
+		t.Skipf("needs the test database (make test-db-up): %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	cfg := &appconfig.Config{
+		AllowedOrigins: []string{"*"},
+		AuthSecret:     strings.Repeat("r", 32),
+		Environment:    "development",
+	}
+	app := fiber.New(fiber.Config{DisableStartupMessage: true})
+	setupRoutes(app, pool, rdb, cfg, time.Now(), appserver.NewReadyState(nil, cfg, rdb))
+	return apiFixture{app: app, pool: pool, auth: auth.NewService(pool, rdb, cfg.AuthSecret)}
+}
+
+// do sends a request and decodes a JSON response body into out, if given.
+func (f apiFixture) do(t *testing.T, method, path, token, body string, out any) int {
+	t.Helper()
+	var r io.Reader
+	if body != "" {
+		r = strings.NewReader(body)
+	}
+	req := httptest.NewRequest(method, "/api/v1"+path, r)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := f.app.Test(req, -1)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	if out != nil {
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(out), "%s %s", method, path)
+	}
+	return resp.StatusCode
+}
+
+// user creates an account and signs it in through the API. It registers
+// through the service, because POST /auth/register depends on
+// ENABLE_REGISTRATION and a shared app_settings row.
+func (f apiFixture) user(t *testing.T, isAdmin bool) apiUser {
+	t.Helper()
+	ctx := context.Background()
+	email := fmt.Sprintf("api-%s@example.com", uuid.NewString())
+	const password = "Api-Test-Passw0rd!"
+	creds := fmt.Sprintf(`{"email":%q,"password":%q}`, email, password)
+
+	reg, err := f.auth.Register(ctx, email, password)
+	require.NoError(t, err)
+	id := uuid.MustParse(reg.UserID)
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(ctx, `DELETE FROM audit_log WHERE user_id = $1`, id)
+		_, _ = f.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
+	})
+	if isAdmin {
+		_, err = f.pool.Exec(ctx, `UPDATE users SET is_admin = true WHERE id = $1`, id)
+		require.NoError(t, err)
+	}
+
+	var login struct {
+		Token string `json:"token"`
+	}
+	require.Equal(t, 200, f.do(t, "POST", "/auth/login", "", creds, &login))
+	require.NotEmpty(t, login.Token)
+	return apiUser{id: id, token: login.Token}
+}
+
+func (f apiFixture) notification(t *testing.T, userID uuid.UUID, title string) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	require.NoError(t, f.pool.QueryRow(context.Background(), `
+		INSERT INTO notifications (user_id, type, title, message, metadata)
+		VALUES ($1, 'system', $2, 'message', '{"k":"v"}') RETURNING id`, userID, title).Scan(&id))
+	return id
+}
+
+func TestProfileAPI(t *testing.T) {
+	f := newAPIFixture(t)
+	u := f.user(t, false)
+
+	var p struct {
+		ID          string  `json:"id"`
+		Email       string  `json:"email"`
+		GravatarURL string  `json:"gravatar_url"`
+		CreatedAt   string  `json:"created_at"`
+		LastLogin   *string `json:"last_login"`
+	}
+	require.Equal(t, 200, f.do(t, "GET", "/profile", u.token, "", &p))
+	require.Equal(t, u.id.String(), p.ID)
+	require.True(t, strings.HasPrefix(p.Email, "api-"))
+	require.True(t, strings.HasPrefix(p.GravatarURL, "https://www.gravatar.com/avatar/"))
+	_, err := time.Parse(time.RFC3339, p.CreatedAt)
+	require.NoError(t, err, "created_at is RFC 3339")
+	require.NotNil(t, p.LastLogin, "login sets last_login")
+
+	require.Equal(t, 401, f.do(t, "GET", "/profile", "", "", nil))
+}
+
+func TestNotificationsAPI(t *testing.T) {
+	f := newAPIFixture(t)
+	alice := f.user(t, false)
+	bob := f.user(t, false)
+
+	first := f.notification(t, alice.id, "first")
+	second := f.notification(t, alice.id, "second")
+	bobs := f.notification(t, bob.id, "bob's")
+
+	type list struct {
+		Notifications []struct {
+			ID       string         `json:"id"`
+			Title    string         `json:"title"`
+			IsRead   bool           `json:"is_read"`
+			Metadata map[string]any `json:"metadata"`
+		} `json:"notifications"`
+		UnreadCount int `json:"unread_count"`
+	}
+	titles := func(l list) []string {
+		var out []string
+		for _, n := range l.Notifications {
+			out = append(out, n.Title)
+		}
+		return out
+	}
+	unread := func() int {
+		var c struct {
+			UnreadCount int `json:"unread_count"`
+		}
+		require.Equal(t, 200, f.do(t, "GET", "/notifications/unread-count", alice.token, "", &c))
+		return c.UnreadCount
+	}
+
+	var l list
+	require.Equal(t, 200, f.do(t, "GET", "/notifications", alice.token, "", &l))
+	require.ElementsMatch(t, []string{"first", "second"}, titles(l), "only the caller's notifications")
+	require.Equal(t, 2, l.UnreadCount)
+	require.Equal(t, map[string]any{"k": "v"}, l.Notifications[0].Metadata)
+	require.Equal(t, 2, unread())
+
+	t.Run("read one", func(t *testing.T) {
+		require.Equal(t, 200, f.do(t, "POST", "/notifications/"+first.String()+"/read", alice.token, "", nil))
+		require.Equal(t, 1, unread())
+		var l list
+		require.Equal(t, 200, f.do(t, "GET", "/notifications?unread_only=true", alice.token, "", &l))
+		require.Equal(t, []string{"second"}, titles(l))
+	})
+
+	t.Run("another user's notification is not found", func(t *testing.T) {
+		require.Equal(t, 404, f.do(t, "POST", "/notifications/"+bobs.String()+"/read", alice.token, "", nil))
+		require.Equal(t, 404, f.do(t, "DELETE", "/notifications/"+bobs.String(), alice.token, "", nil))
+		var read bool
+		require.NoError(t, f.pool.QueryRow(context.Background(),
+			`SELECT is_read FROM notifications WHERE id = $1`, bobs).Scan(&read))
+		require.False(t, read)
+	})
+
+	t.Run("a malformed ID is not found", func(t *testing.T) {
+		require.Equal(t, 404, f.do(t, "POST", "/notifications/not-a-uuid/read", alice.token, "", nil))
+		require.Equal(t, 404, f.do(t, "DELETE", "/notifications/not-a-uuid", alice.token, "", nil))
+	})
+
+	t.Run("read-all reaches its own route", func(t *testing.T) {
+		// Registered before /notifications/:user_id, which is admin-only
+		require.Equal(t, 200, f.do(t, "POST", "/notifications/read-all", alice.token, "", nil))
+		require.Equal(t, 0, unread())
+	})
+
+	t.Run("delete", func(t *testing.T) {
+		require.Equal(t, 200, f.do(t, "DELETE", "/notifications/"+second.String(), alice.token, "", nil))
+		require.Equal(t, 404, f.do(t, "DELETE", "/notifications/"+second.String(), alice.token, "", nil))
+	})
+
+	t.Run("bad paging is clamped", func(t *testing.T) {
+		var l list
+		require.Equal(t, 200, f.do(t, "GET", "/notifications?limit=-1&offset=-5", alice.token, "", &l))
+		require.Equal(t, []string{"first"}, titles(l))
+	})
+}
+
+func TestCreateNotificationAPIIsAdminOnly(t *testing.T) {
+	f := newAPIFixture(t)
+	user := f.user(t, false)
+	admin := f.user(t, true)
+	body := `{"type":"system","title":"hello","message":"from the admin"}`
+	path := "/notifications/" + user.id.String()
+
+	require.Equal(t, 403, f.do(t, "POST", path, user.token, body, nil))
+
+	var n struct {
+		ID     string `json:"id"`
+		UserID string `json:"user_id"`
+	}
+	require.Equal(t, 201, f.do(t, "POST", path, admin.token, body, &n))
+	require.Equal(t, user.id.String(), n.UserID)
+
+	var count int
+	require.NoError(t, f.pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM notifications WHERE user_id = $1 AND title = 'hello'`, user.id).Scan(&count))
+	require.Equal(t, 1, count, "one notification created, none for anyone else")
+
+	require.Equal(t, 400, f.do(t, "POST", path, admin.token, `{"type":"bogus","title":"x","message":"y"}`, nil))
+	require.Equal(t, 400, f.do(t, "POST", "/notifications/not-a-uuid", admin.token, body, nil))
+	require.Equal(t, 404, f.do(t, "POST", "/notifications/"+uuid.NewString(), admin.token, body, nil))
+}
+
+func TestAuditLogsAPI(t *testing.T) {
+	f := newAPIFixture(t)
+	ctx := context.Background()
+	alice := f.user(t, false)
+	bob := f.user(t, false)
+
+	// Start from a known set: drop what register and login wrote
+	_, err := f.pool.Exec(ctx, `DELETE FROM audit_log WHERE user_id = ANY($1)`, []uuid.UUID{alice.id, bob.id})
+	require.NoError(t, err)
+	for i := range 5 {
+		_, err := f.pool.Exec(ctx, `
+			INSERT INTO audit_log (user_id, action, resource_type, created_at)
+			VALUES ($1, $2, 'auth', NOW() - make_interval(mins => $3))`,
+			alice.id, fmt.Sprintf("action-%d", i), i)
+		require.NoError(t, err)
+	}
+	_, err = f.pool.Exec(ctx, `INSERT INTO audit_log (user_id, action) VALUES ($1, 'bob-only')`, bob.id)
+	require.NoError(t, err)
+
+	type page struct {
+		Logs []struct {
+			UserID *string `json:"user_id"`
+			Action string  `json:"action"`
+		} `json:"logs"`
+		Total   int  `json:"total"`
+		Limit   int  `json:"limit"`
+		Offset  int  `json:"offset"`
+		HasMore bool `json:"has_more"`
+	}
+	get := func(query string) page {
+		var p page
+		require.Equal(t, 200, f.do(t, "GET", "/audit-logs"+query, alice.token, "", &p))
+		return p
+	}
+	actions := func(p page) []string {
+		var out []string
+		for _, l := range p.Logs {
+			require.Equal(t, alice.id.String(), *l.UserID, "only the caller's entries")
+			out = append(out, l.Action)
+		}
+		return out
+	}
+
+	p := get("?limit=2")
+	require.Equal(t, 5, p.Total)
+	require.True(t, p.HasMore)
+	require.Equal(t, []string{"action-0", "action-1"}, actions(p), "newest first")
+
+	p = get("?limit=2&offset=4")
+	require.False(t, p.HasMore)
+	require.Equal(t, []string{"action-4"}, actions(p))
+
+	p = get("?limit=0&offset=-3")
+	require.Equal(t, 50, p.Limit, "an invalid limit falls back to 50")
+	require.Equal(t, 0, p.Offset)
+	require.Len(t, actions(p), 5)
+}
