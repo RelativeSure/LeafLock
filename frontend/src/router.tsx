@@ -25,6 +25,7 @@ import {
   createRouter,
   createRootRoute,
   redirect,
+  type RouterHistory,
   useNavigate,
   useSearch,
 } from '@tanstack/react-router'
@@ -190,16 +191,18 @@ const manageRoute = createRoute({
   component: FoldersTagsPage,
 })
 
-// Create router
-export const router = createRouter({
-  routeTree: rootRoute.addChildren([
-    loginRoute,
-    registerRoute,
-    forgotRoute,
-    resetPasswordRoute,
-    protectedLayoutRoute.addChildren([dashboardRoute, settingsRoute, accountRoute, manageRoute]),
-  ]),
-})
+const routeTree = rootRoute.addChildren([
+  loginRoute,
+  registerRoute,
+  forgotRoute,
+  resetPasswordRoute,
+  protectedLayoutRoute.addChildren([dashboardRoute, settingsRoute, accountRoute, manageRoute]),
+])
+
+/** Builds the app's router. Tests pass a memory history; the app uses the browser's. */
+export const createAppRouter = (history?: RouterHistory) => createRouter({ routeTree, history })
+
+export const router = createAppRouter()
 
 declare module '@tanstack/react-router' {
   interface Register {

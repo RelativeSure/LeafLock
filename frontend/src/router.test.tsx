@@ -1,76 +1,128 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { RouterProvider, createMemoryHistory } from '@tanstack/react-router'
+import { createAppRouter } from './router'
+import { useAuthStore } from './stores/authStore'
 
-// Mock all dependencies
-vi.mock('@tanstack/react-router', () => ({
-  createRouter: vi.fn(() => ({
-    update: vi.fn(),
-    navigate: vi.fn(),
-    invalidate: vi.fn(),
-  })),
-  createRoute: vi.fn(() => ({
-    useParams: vi.fn(),
-    useSearch: vi.fn(),
-    addChildren: vi.fn(),
-  })),
-  createRootRoute: vi.fn(() => ({
-    addChildren: vi.fn(),
-  })),
-  Outlet: () => <div>Outlet</div>,
-  Navigate: ({ to }: any) => <div>Navigate to {to}</div>,
+// The guards and redirects in router.tsx run for real against the real auth
+// store. Only the pages behind them are replaced, and the reset-password API.
+
+vi.mock('./components/layout/protected-layout', async () => {
+  const { Outlet } = await import('@tanstack/react-router')
+  return { ProtectedLayout: () => <Outlet /> }
+})
+vi.mock('./components/dashboard/dashboard-view', () => ({ DashboardView: () => <p>dashboard</p> }))
+vi.mock('./components/settings/settings-page-new', () => ({ SettingsPage: () => <p>settings</p> }))
+vi.mock('./components/management/folders-tags-page', () => ({
+  FoldersTagsPage: () => <p>manage</p>,
 }))
 
-vi.mock('./stores/authStore', () => ({
-  useAuthStore: vi.fn(() => ({
-    user: null,
-    isAuthenticated: false,
-  })),
+const { authServiceMock } = vi.hoisted(() => ({
+  authServiceMock: { verifyResetToken: vi.fn(), confirmPasswordReset: vi.fn() },
+}))
+vi.mock('./services/api/authService', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./services/api/authService')>()),
+  authService: authServiceMock,
 }))
 
-describe('router', () => {
-  it('should define router module', async () => {
-    const routerModule = await import('./router')
-    expect(routerModule).toBeDefined()
-  }, 10000)
-
-  it('should export router instance', async () => {
-    const { router } = await import('./router')
-    expect(router).toBeDefined()
+const signIn = (expiresAt: string | null = new Date(Date.now() + 3_600_000).toISOString()) =>
+  useAuthStore.getState().setSession({
+    token: 'session-token',
+    user: { id: 'u1', email: 'me@example.com', isAdmin: false },
+    expiresAt,
   })
 
-  it('should have router methods', async () => {
-    const { router } = await import('./router')
-    expect(router.navigate).toBeDefined()
-    expect(router.invalidate).toBeDefined()
+/** Loads `path` the way a first visit does and returns where the router ended up. */
+const landOn = async (path: string) => {
+  const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }))
+  await router.load()
+  return { path: router.state.location.pathname, search: router.state.location.search }
+}
+
+describe('router guards', () => {
+  beforeEach(() => {
+    useAuthStore.getState().clearSession()
+    vi.clearAllMocks()
   })
 
-  it('should have update method on router', async () => {
-    const { router } = await import('./router')
-    expect(router.update).toBeDefined()
-    expect(typeof router.update).toBe('function')
+  it.each(['/', '/settings', '/account', '/manage'])(
+    'sends a signed-out visit to %s to /login',
+    async (path) => {
+      expect((await landOn(path)).path).toBe('/login')
+    }
+  )
+
+  it.each(['/', '/settings', '/manage'])('lets a signed-in user open %s', async (path) => {
+    signIn()
+    expect((await landOn(path)).path).toBe(path)
   })
 
-  it('should have router as object type', async () => {
-    const { router } = await import('./router')
-    expect(typeof router).toBe('object')
-    expect(router).not.toBeNull()
+  it.each(['/login', '/register'])('sends a signed-in user from %s to /', async (path) => {
+    signIn()
+    expect((await landOn(path)).path).toBe('/')
   })
 
-  it('should have all required methods', async () => {
-    const { router } = await import('./router')
-    const methods = ['navigate', 'invalidate', 'update'] as const
-    methods.forEach((method) => {
-      expect(router).toHaveProperty(method)
-      expect(typeof (router as any)[method]).toBe('function')
+  it.each(['/login', '/register', '/forgot'])('lets a signed-out visitor open %s', async (path) => {
+    expect((await landOn(path)).path).toBe(path)
+  })
+
+  it('treats an expired session as signed out and clears it', async () => {
+    signIn(new Date(Date.now() - 1000).toISOString())
+    expect((await landOn('/settings')).path).toBe('/login')
+    expect(useAuthStore.getState().token).toBeNull()
+  })
+
+  it('sends the user to /login once the session is cleared, as after a 401', async () => {
+    signIn()
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ['/settings'] }))
+    await router.load()
+    expect(router.state.location.pathname).toBe('/settings')
+
+    useAuthStore.getState().clearSession()
+    await router.navigate({ to: '/' })
+    expect(router.state.location.pathname).toBe('/login')
+  })
+
+  it('redirects /account to /settings and keeps the tab', async () => {
+    signIn()
+    expect(await landOn('/account?tab=security')).toEqual({
+      path: '/settings',
+      search: { tab: 'security' },
     })
   })
+})
 
-  it('should maintain router singleton across imports', async () => {
-    const { router: router1 } = await import('./router')
-    const { router: router2 } = await import('./router')
-    expect(router1).toBe(router2)
+describe('/reset-password', () => {
+  beforeEach(() => {
+    useAuthStore.getState().clearSession()
+    vi.clearAllMocks()
   })
 
-  it('should not throw error when importing router', async () => {
-    await expect(import('./router')).resolves.toBeDefined()
+  it('resets the password with the token from the link, then returns to /login', async () => {
+    authServiceMock.verifyResetToken.mockResolvedValue(true)
+    authServiceMock.confirmPasswordReset.mockResolvedValue(undefined)
+    const router = createAppRouter(
+      createMemoryHistory({ initialEntries: ['/reset-password?token=abc123'] })
+    )
+    render(<RouterProvider router={router} />)
+
+    const password = 'New-Passw0rd-123!'
+    fireEvent.change(await screen.findByLabelText('New password'), { target: { value: password } })
+    fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: password } })
+    fireEvent.click(screen.getByRole('button', { name: 'Update password' }))
+
+    await waitFor(() =>
+      expect(authServiceMock.confirmPasswordReset).toHaveBeenCalledWith('abc123', password)
+    )
+    expect(authServiceMock.verifyResetToken).toHaveBeenCalledWith('abc123')
+    fireEvent.click(await screen.findByRole('button', { name: /sign in/i }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'))
+  })
+
+  it('says the link expired when there is no token', async () => {
+    const router = createAppRouter(createMemoryHistory({ initialEntries: ['/reset-password'] }))
+    render(<RouterProvider router={router} />)
+    expect(await screen.findByText('Link expired')).toBeInTheDocument()
+    expect(authServiceMock.verifyResetToken).not.toHaveBeenCalled()
   })
 })
