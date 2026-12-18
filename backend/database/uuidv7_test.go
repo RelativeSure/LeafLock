@@ -1,0 +1,90 @@
+package database
+
+import (
+	"context"
+	"os"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+)
+
+// An existing database still has uuid-ossp and v4 defaults. Applying the
+// schema moves every id column to uuidv7() and drops uuid-ossp and the old
+// uuid_generate_v7() (#862). It runs in a transaction that is rolled back, so
+// other packages using the test database are not affected.
+func TestSchemaMovesRowIDsToUUIDv7(t *testing.T) {
+	if testing.Short() {
+		t.Skip("needs the test database (make test-db-up)")
+	}
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		url = "postgres://test:test@localhost:5433/leaflock_test?sslmode=disable" // secretlint-disable-line
+	}
+	pool, err := SetupDatabase(url)
+	if err != nil {
+		t.Skipf("needs the test database (make test-db-up): %v", err)
+	}
+	t.Cleanup(pool.Close)
+	ctx := context.Background()
+
+	tx, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// The state before #862
+	_, err = tx.Exec(ctx, `
+		CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+		ALTER TABLE tags ALTER COLUMN id SET DEFAULT uuid_generate_v4();
+		CREATE OR REPLACE FUNCTION uuid_generate_v7() RETURNS UUID AS 'SELECT gen_random_uuid()' LANGUAGE sql;
+		ALTER TABLE notes ALTER COLUMN id SET DEFAULT uuid_generate_v7();`)
+	require.NoError(t, err)
+
+	_, err = tx.Exec(ctx, DatabaseSchema)
+	require.NoError(t, err)
+
+	rows, err := tx.Query(ctx, `
+		SELECT table_name, column_default FROM information_schema.columns
+		WHERE table_schema = 'public' AND column_name = 'id' AND data_type = 'uuid'`)
+	require.NoError(t, err)
+	defaults := map[string]string{}
+	for rows.Next() {
+		var table, def string
+		require.NoError(t, rows.Scan(&table, &def))
+		defaults[table] = def
+	}
+	require.NoError(t, rows.Err())
+	require.Len(t, defaults, 17)
+	for table, def := range defaults {
+		require.Equal(t, "uuidv7()", def, "default of %s.id", table)
+	}
+
+	var ext, fn bool
+	require.NoError(t, tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'uuid-ossp')`).Scan(&ext))
+	require.NoError(t, tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'uuid_generate_v7')`).Scan(&fn))
+	require.False(t, ext, "uuid-ossp should be dropped")
+	require.False(t, fn, "uuid_generate_v7() should be dropped")
+
+	var id uuid.UUID
+	require.NoError(t, tx.QueryRow(ctx, `
+		INSERT INTO tags (user_id, name_encrypted)
+		SELECT id, 'x' FROM users LIMIT 1
+		RETURNING id`).Scan(&id))
+	require.Equal(t, uuid.Version(7), id.Version())
+}
+
+func TestCheckServerVersionAcceptsTestDatabase(t *testing.T) {
+	if testing.Short() {
+		t.Skip("needs the test database (make test-db-up)")
+	}
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		url = "postgres://test:test@localhost:5433/leaflock_test?sslmode=disable" // secretlint-disable-line
+	}
+	pool, err := SetupDatabaseFast(url)
+	if err != nil {
+		t.Skipf("needs the test database (make test-db-up): %v", err)
+	}
+	t.Cleanup(pool.Close)
+	require.NoError(t, checkServerVersion(context.Background(), pool))
+}

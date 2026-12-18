@@ -8,60 +8,10 @@ package database
 // in email_plaintext, with email_hash for lookups. Trashed notes stay 30 days
 // (services/cleanup.go). The triggers only maintain updated_at.
 const DatabaseSchema = `
--- Enable required extensions
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+-- Enable required extensions. Row IDs come from the built-in uuidv7()
+-- (PostgreSQL 18+, checked in SetupDatabase), not from an extension.
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 CREATE EXTENSION IF NOT EXISTS "pg_trgm";
-
--- UUIDv7 function for time-ordered UUIDs with cryptographic randomness
--- This implementation provides PostgreSQL-native UUIDv7 generation when
--- the database doesn't have built-in support (PostgreSQL < 18).
---
--- UUIDv7 Benefits over UUIDv4:
--- - Time-ordered: Reduces index fragmentation in clustered databases
--- - Sortable: Natural chronological ordering without additional columns
--- - Privacy-preserving: No MAC address or timestamp exposure like UUIDv1
--- - High entropy: 74 bits of randomness provides strong collision resistance
---
--- Structure (per RFC 9562):
--- - 48 bits: Unix timestamp in milliseconds
--- - 4 bits: Version field (0111b = 7)
--- - 12 bits: Random data
--- - 2 bits: Variant field (10b = RFC 4122)
--- - 62 bits: Random data
---
--- Security: Uses gen_random_bytes() from pgcrypto for cryptographically
--- secure randomness, suitable for security-sensitive identifiers.
-CREATE OR REPLACE FUNCTION uuid_generate_v7()
-RETURNS UUID AS $$
-DECLARE
-    unix_ts_ms BIGINT;
-    uuid_bytes BYTEA;
-    hex_string TEXT;
-BEGIN
-    -- Get current timestamp in milliseconds
-    unix_ts_ms := EXTRACT(EPOCH FROM NOW()) * 1000;
-
-    -- Build 16-byte UUID:
-    -- 6 bytes: timestamp (48 bits)
-    -- 2 bytes: version (4 bits = 0x7) + random (12 bits)
-    -- 8 bytes: variant (2 bits = 0b10) + random (62 bits)
-    uuid_bytes :=
-        substring(int8send(unix_ts_ms::BIGINT) FROM 3 FOR 6) ||  -- 6 bytes timestamp
-        set_byte(gen_random_bytes(2), 0, (get_byte(gen_random_bytes(1), 0) & 15) | 112) || -- version byte (0x70 = version 7)
-        set_byte(gen_random_bytes(8), 0, (get_byte(gen_random_bytes(1), 0) & 63) | 128);   -- variant byte (0x80-0xBF)
-
-    -- Convert to hex and format as UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)
-    hex_string := encode(uuid_bytes, 'hex');
-    RETURN (
-        substring(hex_string FROM 1 FOR 8) || '-' ||
-        substring(hex_string FROM 9 FOR 4) || '-' ||
-        substring(hex_string FROM 13 FOR 4) || '-' ||
-        substring(hex_string FROM 17 FOR 4) || '-' ||
-        substring(hex_string FROM 21 FOR 12)
-    )::UUID;
-END;
-$$ LANGUAGE plpgsql;
 
 -- Users: email in plain text plus a hash for lookups, Argon2id password hash
 -- This table implements the core user account system with privacy-first design:
@@ -86,7 +36,7 @@ $$ LANGUAGE plpgsql;
 -- - Purpose limitation: email_plaintext used only for operational purposes
 -- - Audit trail: All access logged for compliance reporting
 CREATE TABLE IF NOT EXISTS users (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     email_hash BYTEA UNIQUE NOT NULL, -- SHA-256 hash for unique constraint and GDPR lookups
     email_plaintext TEXT NOT NULL, -- Plaintext email for operational use (password reset, notifications)
     email_search_hash BYTEA UNIQUE, -- Deterministic hash for login lookups
@@ -145,7 +95,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
 
 -- Password reset tokens table for secure password recovery
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     user_id UUID REFERENCES users(id) ON DELETE CASCADE NOT NULL,
     token_hash BYTEA NOT NULL UNIQUE, -- SHA-256 hash of the reset token
     expires_at TIMESTAMPTZ NOT NULL,
@@ -166,7 +116,7 @@ CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_expires ON password_reset_t
 
 -- GDPR compliance: Add table to store GDPR deletion keys for email recovery
 CREATE TABLE IF NOT EXISTS gdpr_keys (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     email_hash BYTEA UNIQUE NOT NULL,
     deletion_key BYTEA NOT NULL, -- Key to decrypt email for GDPR requests
     created_at TIMESTAMPTZ DEFAULT NOW()
@@ -177,7 +127,7 @@ CREATE TABLE IF NOT EXISTS gdpr_keys (
 
 -- RBAC roles
 CREATE TABLE IF NOT EXISTS roles (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     name TEXT UNIQUE NOT NULL
 );
 
@@ -197,7 +147,7 @@ DROP TABLE IF EXISTS announcements;
 
 -- Workspace table
 CREATE TABLE IF NOT EXISTS workspaces (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     name_encrypted BYTEA NOT NULL, -- Encrypted workspace name
     owner_id UUID REFERENCES users(id) ON DELETE CASCADE,
     encryption_key_encrypted BYTEA NOT NULL, -- Workspace key encrypted with owner's key
@@ -207,7 +157,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
 
 -- Notes table with full encryption
 CREATE TABLE IF NOT EXISTS notes (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v7(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     workspace_id UUID REFERENCES workspaces(id) ON DELETE CASCADE,
     title_encrypted BYTEA NOT NULL, -- Encrypted title
     content_encrypted BYTEA NOT NULL, -- Encrypted content
@@ -227,7 +177,7 @@ CREATE TABLE IF NOT EXISTS notes (
 
 -- Note versions for history tracking
 CREATE TABLE IF NOT EXISTS note_versions (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     note_id UUID REFERENCES notes(id) ON DELETE CASCADE,
     version_number INT NOT NULL,
     title_encrypted BYTEA NOT NULL, -- Encrypted title at this version
@@ -244,7 +194,7 @@ DROP TABLE IF EXISTS search_index;
 
 -- Collaboration table for shared notes
 CREATE TABLE IF NOT EXISTS collaborations (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     note_id UUID REFERENCES notes(id) ON DELETE CASCADE,
     user_id UUID REFERENCES users(id) ON DELETE CASCADE,
     permission TEXT CHECK (permission IN ('read', 'write', 'admin')),
@@ -255,7 +205,7 @@ CREATE TABLE IF NOT EXISTS collaborations (
 
 -- Audit log: SHA-256 of IP and user agent, plain JSON metadata
 CREATE TABLE IF NOT EXISTS audit_log (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     user_id UUID REFERENCES users(id),
     action TEXT NOT NULL,
     resource_type TEXT,
@@ -284,7 +234,7 @@ DROP TABLE IF EXISTS attachments;
 
 -- Encryption keys rotation table
 CREATE TABLE IF NOT EXISTS key_rotations (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     user_id UUID REFERENCES users(id) ON DELETE CASCADE,
     old_key_hash BYTEA NOT NULL,
     new_key_hash BYTEA NOT NULL,
@@ -296,7 +246,7 @@ CREATE TABLE IF NOT EXISTS key_rotations (
 
 -- Folders table for organizing notes
 CREATE TABLE IF NOT EXISTS folders (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     user_id UUID REFERENCES users(id) ON DELETE CASCADE,
     parent_id UUID REFERENCES folders(id) ON DELETE SET NULL, -- NULL for root folders
     name_encrypted BYTEA NOT NULL, -- Encrypted folder name
@@ -326,7 +276,7 @@ ALTER TABLE folders ADD CONSTRAINT folders_parent_id_fkey FOREIGN KEY (parent_id
 
 -- Tags table for organizing notes
 CREATE TABLE IF NOT EXISTS tags (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     user_id UUID REFERENCES users(id) ON DELETE CASCADE,
     name_encrypted BYTEA NOT NULL, -- Encrypted tag name
     name_hash BYTEA,
@@ -346,7 +296,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_name_hash_unique
 
 -- Junction table for note-tag relationships
 CREATE TABLE IF NOT EXISTS note_tags (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     note_id UUID REFERENCES notes(id) ON DELETE CASCADE,
     tag_id UUID REFERENCES tags(id) ON DELETE CASCADE,
     created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -355,7 +305,7 @@ CREATE TABLE IF NOT EXISTS note_tags (
 
 -- Templates table for reusable note templates
 CREATE TABLE IF NOT EXISTS templates (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     user_id UUID REFERENCES users(id) ON DELETE CASCADE,
     name_encrypted BYTEA NOT NULL, -- Encrypted template name
     description_encrypted BYTEA, -- Encrypted template description
@@ -479,7 +429,7 @@ CREATE INDEX IF NOT EXISTS idx_notes_folder ON notes(folder_id);
 
 -- Share links table for shareable note links (RO/RW)
 CREATE TABLE IF NOT EXISTS share_links (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     note_id UUID REFERENCES notes(id) ON DELETE CASCADE NOT NULL,
     token_hash TEXT NOT NULL, -- hex SHA-256 of the URL token (unique index below); the token itself is never stored
     permission TEXT CHECK (permission IN ('read', 'write')) NOT NULL,
@@ -622,7 +572,7 @@ DROP TABLE IF EXISTS note_links;
 
 -- In-app notifications (Phase 2.2)
 CREATE TABLE IF NOT EXISTS notifications (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     user_id UUID REFERENCES users(id) ON DELETE CASCADE NOT NULL,
     type TEXT NOT NULL CHECK (type IN ('note_shared', 'note_commented', 'folder_shared', 'mention', 'system', 'collaboration_invite')),
     title TEXT NOT NULL,
@@ -652,7 +602,7 @@ ALTER TABLE collaborations ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
 
 -- Email notification templates (Phase 3.3)
 CREATE TABLE IF NOT EXISTS email_templates (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
     name TEXT UNIQUE NOT NULL,
     subject TEXT NOT NULL,
     body_html TEXT NOT NULL,
@@ -694,4 +644,38 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS email_on_mention BOOLEAN DEFAULT true
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_digest_frequency VARCHAR(20) DEFAULT 'never'; -- 'never', 'daily', 'weekly'
 
 -- Note: Cleanup jobs run automatically via background service every 24 hours
+
+-- Row IDs are UUIDv7 from the built-in uuidv7() (#862). CREATE TABLE IF NOT
+-- EXISTS leaves the defaults of existing tables alone, so set them here; old
+-- rows keep their v4 IDs. The ID's first 48 bits are its creation time in
+-- milliseconds: never use a row ID as a secret.
+ALTER TABLE users ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE password_reset_tokens ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE gdpr_keys ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE roles ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE workspaces ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE notes ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE note_versions ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE collaborations ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE audit_log ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE key_rotations ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE folders ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE tags ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE note_tags ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE templates ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE share_links ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE notifications ALTER COLUMN id SET DEFAULT uuidv7();
+ALTER TABLE email_templates ALTER COLUMN id SET DEFAULT uuidv7();
+
+-- Nothing uses these once the defaults above have changed. Without CASCADE
+-- the drops fail, and the migration rolls back, if something still does.
+DROP FUNCTION IF EXISTS uuid_generate_v7();
+-- On a managed database an admin may own uuid-ossp. Leaving it installed is
+-- harmless, so a missing privilege must not stop the migration.
+DO $$
+BEGIN
+    DROP EXTENSION IF EXISTS "uuid-ossp";
+EXCEPTION WHEN insufficient_privilege THEN
+    RAISE NOTICE 'uuid-ossp is no longer used; drop it as its owner';
+END $$;
 `

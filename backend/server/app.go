@@ -59,7 +59,7 @@ func CreateFiberApp(startTime time.Time, readyState *ReadyState) *fiber.App {
 
 	// Request ID middleware for error correlation
 	app.Use(func(c *fiber.Ctx) error {
-		requestID := uuid.New().String()
+		requestID := uuid.Must(uuid.NewV7()).String()
 		c.Locals("request_id", requestID)
 		c.Set("X-Request-ID", requestID)
 		return c.Next()

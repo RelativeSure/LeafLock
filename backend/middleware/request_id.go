@@ -13,7 +13,7 @@ func RequestIDMiddleware() fiber.Handler {
 		requestID := c.Get("X-Request-ID")
 		if requestID == "" {
 			// Generate new UUID for request tracking
-			requestID = uuid.New().String()
+			requestID = uuid.Must(uuid.NewV7()).String()
 		}
 
 		// Store in locals for use in handlers and logging

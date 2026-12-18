@@ -18,7 +18,23 @@ import (
 )
 
 // MigrationSchemaVersion tracks the current schema version
-const MigrationSchemaVersion = "2026.12.16.003" // note_shared email without the note title (#920)
+const MigrationSchemaVersion = "2026.12.18.001" // row IDs from the built-in uuidv7() (#862)
+
+// minServerVersionNum is PostgreSQL 18, the first release with uuidv7(),
+// which the schema uses for every row ID (#862).
+const minServerVersionNum = 180000
+
+// checkServerVersion fails when the server is older than PostgreSQL 18.
+func checkServerVersion(ctx context.Context, pool *pgxpool.Pool) error {
+	var num int
+	if err := pool.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&num); err != nil {
+		return fmt.Errorf("failed to read the PostgreSQL version: %w", err)
+	}
+	if num < minServerVersionNum {
+		return fmt.Errorf("PostgreSQL %d.%d is too old: LeafLock needs PostgreSQL 18 or newer for uuidv7()", num/10000, num%10000)
+	}
+	return nil
+}
 
 // migrationLockKey is the pg_advisory_xact_lock key that serializes migrations.
 const migrationLockKey int64 = 0x4c6561664c6f636b // "LeafLock"
@@ -89,6 +105,11 @@ func SetupDatabase(dbURL string) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
+	}
+
+	if err := checkServerVersion(ctx, pool); err != nil {
+		pool.Close()
+		return nil, err
 	}
 
 	if err := runOptimizedMigrations(ctx, pool); err != nil {
@@ -164,6 +185,10 @@ func SetupDatabaseFast(dbURL string) (*pgxpool.Pool, error) {
 	// Test connection but don't run migrations
 	if err := pool.Ping(ctx); err != nil {
 		return nil, fmt.Errorf("database ping failed: %w", err)
+	}
+	if err := checkServerVersion(ctx, pool); err != nil {
+		pool.Close()
+		return nil, err
 	}
 
 	log.Println("Database connection established (fast mode)")

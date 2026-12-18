@@ -374,6 +374,7 @@ config:
     existingSecretKey: "smtp-password"
 
 # Used when postgresql.enabled=false. Set url, or existingSecret holding a DATABASE_URL.
+# Needs PostgreSQL 18 or newer (row IDs use uuidv7()).
 externalDatabase:
   url: ""
   existingSecret: ""
@@ -476,7 +477,6 @@ postgresql:
   # Run once, when the data volume is first initialised
   initdbScripts:
     01-extensions.sql: |
-      CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
       CREATE EXTENSION IF NOT EXISTS "pgcrypto";
       CREATE EXTENSION IF NOT EXISTS "pg_trgm";
       CREATE EXTENSION IF NOT EXISTS "pg_stat_statements";

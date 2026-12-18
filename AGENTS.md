@@ -73,6 +73,7 @@ Metrics: with `ENABLE_METRICS=true`, Prometheus metrics are at `/metrics` on a s
 **Database**
 - Schema lives in `backend/database/schema.go` and must stay idempotent (`IF NOT EXISTS`, `DO $$` guards).
 - Any schema change **must** bump `MigrationSchemaVersion` in `backend/database/database.go` (format `YYYY.MM.DD.NNN`). Existing deployments skip migrations when the version is unchanged.
+- Row IDs come from PostgreSQL's built-in `uuidv7()` (PostgreSQL 18+, checked at startup); Go code that makes a row ID uses `uuid.Must(uuid.NewV7())`. A v7 ID reveals its creation time, so never use a row ID as a secret or capability.
 - Notes belong to users through `workspaces.owner_id` (there is no `notes.user_id`). The user's email column is `email_plaintext`.
 - Note history (`handlers/note_versions.go`): a save keeps the state it replaces as a version only when the newest version is over 5 minutes old (`versionSnapshotInterval`); a restore always keeps it. Versions are pruned to `notes.retention_policy` (10, 20 or 50). `content_hash` is SHA-256 of the ciphertext: it runs on every save, so never use a slow hash there.
 

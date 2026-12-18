@@ -43,7 +43,7 @@ The bundled StatefulSets are on by default (`postgresql.enabled`, `redis.enabled
 - `externalDatabase.url`, or `externalDatabase.existingSecret` holding a `DATABASE_URL`
 - `externalRedis.url` (`host:port` or `redis://…`), with `externalRedis.existingSecret` for the password
 
-Keep the PostgreSQL major version in step with `docker-compose.yml`. A major upgrade needs a dump and restore.
+Keep the PostgreSQL major version in step with `docker-compose.yml`. A major upgrade needs a dump and restore. An external database must be PostgreSQL 18 or newer; the backend refuses to start on older versions.
 
 ## Backend settings
 
