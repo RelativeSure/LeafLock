@@ -50,15 +50,20 @@ export function SettingsPage() {
   const activeTab = search.tab || 'profile'
   const [isUpdatingProfile, setIsUpdatingProfile] = React.useState(false)
 
-  const handleProfilePictureChange = (type: 'gravatar' | 'initials') => {
+  // updateSettings rethrows when PUT /settings fails, and leaves the old value
+  const saveSettings = async (changes: Parameters<typeof updateSettings>[0], saved?: string) => {
+    try {
+      await updateSettings(changes)
+      if (saved) toast.success(saved)
+    } catch {
+      toast.error("Couldn't save your settings. Try again.")
+    }
+  }
+
+  const handleProfilePictureChange = async (type: 'gravatar' | 'initials') => {
     setIsUpdatingProfile(true)
-    updateSettings({
-      profilePicture: { type },
-    })
-    setTimeout(() => {
-      setIsUpdatingProfile(false)
-      toast.success('Profile picture updated')
-    }, 300)
+    await saveSettings({ profilePicture: { type } }, 'Profile picture updated')
+    setIsUpdatingProfile(false)
   }
 
   const handleExportNotes = () => {
@@ -369,7 +374,7 @@ export function SettingsPage() {
               <Switch
                 id="email-notifications"
                 checked={settings.emailNotifications}
-                onCheckedChange={(checked) => updateSettings({ emailNotifications: checked })}
+                onCheckedChange={(checked) => saveSettings({ emailNotifications: checked })}
               />
             </div>
 
@@ -381,7 +386,7 @@ export function SettingsPage() {
               <Select
                 value={settings.defaultNoteBehavior}
                 onValueChange={(value: 'last-seen' | 'new-note') =>
-                  updateSettings({ defaultNoteBehavior: value })
+                  saveSettings({ defaultNoteBehavior: value })
                 }
               >
                 <SelectTrigger id="default-note-behavior" className="w-48">
