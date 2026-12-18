@@ -73,6 +73,13 @@ func TestSchemaMovesRowIDsToUUIDv7(t *testing.T) {
 	require.Equal(t, uuid.Version(7), id.Version())
 }
 
+func TestServerVersionError(t *testing.T) {
+	require.NoError(t, serverVersionError(180000))
+	require.NoError(t, serverVersionError(190000))
+	err := serverVersionError(170012)
+	require.EqualError(t, err, "PostgreSQL 17.12 is too old: LeafLock needs PostgreSQL 18 or newer for uuidv7()")
+}
+
 func TestCheckServerVersionAcceptsTestDatabase(t *testing.T) {
 	if testing.Short() {
 		t.Skip("needs the test database (make test-db-up)")

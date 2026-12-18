@@ -30,6 +30,12 @@ func checkServerVersion(ctx context.Context, pool *pgxpool.Pool) error {
 	if err := pool.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&num); err != nil {
 		return fmt.Errorf("failed to read the PostgreSQL version: %w", err)
 	}
+	return serverVersionError(num)
+}
+
+// serverVersionError turns a server_version_num into the error SetupDatabase
+// returns, or nil when the version is new enough.
+func serverVersionError(num int) error {
 	if num < minServerVersionNum {
 		return fmt.Errorf("PostgreSQL %d.%d is too old: LeafLock needs PostgreSQL 18 or newer for uuidv7()", num/10000, num%10000)
 	}
