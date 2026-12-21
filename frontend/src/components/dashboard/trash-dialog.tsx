@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNotesStore } from '../../stores/notesStore'
+import type { Note } from '@/types'
 import { useEncryption } from '@/lib/encryption-context'
 import { Button } from '@/components/ui/button'
 import {
@@ -46,63 +47,47 @@ export function TrashDialog({ open, onOpenChange }: TrashDialogProps = {}) {
   const { decryptText, isUnlocked } = useEncryption()
   const { toast } = useToast()
   const [trashedNotes, setTrashedNotes] = useState<DecryptedNote[]>([])
-  const [_isLoading, setIsLoading] = useState(false)
+
+  // Rows for the list: decrypted when unlocked, placeholders when locked
+  const toRows = async (notes: unknown): Promise<DecryptedNote[]> => {
+    if (!Array.isArray(notes)) return []
+    const trashed = notes as Note[]
+    if (!isUnlocked || !decryptText) {
+      return trashed.map((note) => ({
+        id: note.id,
+        title: 'Locked',
+        content: 'Unlock to view content',
+        trashedAt: note.trashedAt,
+      }))
+    }
+    return Promise.all(
+      trashed.map(async (note) => {
+        try {
+          const title = note.title ? await decryptText(note.title) : 'Untitled'
+          const content = note.content ? await decryptText(note.content) : ''
+          return { id: note.id, title, content, trashedAt: note.trashedAt }
+        } catch (error) {
+          logger.error('Failed to decrypt note:', error)
+          return { id: note.id, title: 'Untitled', content: '', trashedAt: note.trashedAt }
+        }
+      })
+    )
+  }
+
+  // Sets state only once the request answers, so it can run in an effect
+  const loadTrashedNotes = () =>
+    getTrashedNotes()
+      .then(toRows)
+      .then(setTrashedNotes, (error) => {
+        logger.error('Failed to load trashed notes:', error)
+        setTrashedNotes([])
+      })
 
   // Load on mount (for the trigger's count), on opening, and when the lock state changes
   useEffect(() => {
     if (controlled && !open) return
     loadTrashedNotes()
   }, [isUnlocked, open])
-
-  const loadTrashedNotes = async () => {
-    try {
-      const notes = await getTrashedNotes()
-      if (!Array.isArray(notes)) {
-        setTrashedNotes([])
-        return
-      }
-
-      // Decrypt notes if encryption is unlocked
-      if (isUnlocked && decryptText) {
-        const decryptedNotes = await Promise.all(
-          notes.map(async (note) => {
-            try {
-              const title = note.title ? await decryptText(note.title) : 'Untitled'
-              const content = note.content ? await decryptText(note.content) : ''
-              return {
-                id: note.id,
-                title,
-                content,
-                trashedAt: note.trashedAt,
-              }
-            } catch (error) {
-              logger.error('Failed to decrypt note:', error)
-              return {
-                id: note.id,
-                title: 'Untitled',
-                content: '',
-                trashedAt: note.trashedAt,
-              }
-            }
-          })
-        )
-        setTrashedNotes(decryptedNotes)
-      } else {
-        // If not unlocked, show placeholder text
-        setTrashedNotes(
-          notes.map((note) => ({
-            id: note.id,
-            title: 'Locked',
-            content: 'Unlock to view content',
-            trashedAt: note.trashedAt,
-          }))
-        )
-      }
-    } catch (error) {
-      logger.error('Failed to load trashed notes:', error)
-      setTrashedNotes([])
-    }
-  }
 
   const handleRestore = async (noteId: string, noteTitle: string) => {
     try {
@@ -136,7 +121,6 @@ export function TrashDialog({ open, onOpenChange }: TrashDialogProps = {}) {
 
   const handleEmptyTrash = async () => {
     try {
-      setIsLoading(true)
       await emptyTrash()
       await loadTrashedNotes() // Reload the list
       toast('Trash emptied', {
@@ -147,8 +131,6 @@ export function TrashDialog({ open, onOpenChange }: TrashDialogProps = {}) {
       toast('Error', {
         description: 'Failed to empty trash.',
       })
-    } finally {
-      setIsLoading(false)
     }
   }
 

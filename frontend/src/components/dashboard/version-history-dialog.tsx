@@ -117,57 +117,72 @@ export function VersionHistoryDialog({
     [current.title, current.content]
   )
 
-  const load = useCallback(async () => {
-    setLoading(true)
-    try {
-      const history = await getNoteVersionHistory(noteId)
-      const sorted = [...history.versions].sort((a, b) => b.versionNumber - a.versionNumber)
-      setVersions(sorted)
-      setRetention(history.retentionPolicy)
-      setSelected((prev) =>
-        prev !== null && sorted.some((v) => v.versionNumber === prev)
-          ? prev
-          : (sorted[0]?.versionNumber ?? null)
-      )
-    } catch (error) {
-      logger.error('Failed to load version history:', error)
-      toast.error('Failed to load version history')
-    } finally {
-      setLoading(false)
-    }
-  }, [getNoteVersionHistory, noteId])
+  // Sets state only once the request answers, so it can run in an effect
+  const load = useCallback(
+    () =>
+      getNoteVersionHistory(noteId).then(
+        (history) => {
+          const sorted = [...history.versions].sort((a, b) => b.versionNumber - a.versionNumber)
+          setVersions(sorted)
+          setRetention(history.retentionPolicy)
+          setSelected((prev) =>
+            prev !== null && sorted.some((v) => v.versionNumber === prev)
+              ? prev
+              : (sorted[0]?.versionNumber ?? null)
+          )
+          setLoading(false)
+        },
+        (error) => {
+          logger.error('Failed to load version history:', error)
+          toast.error('Failed to load version history')
+          setLoading(false)
+        }
+      ),
+    [getNoteVersionHistory, noteId]
+  )
 
-  useEffect(() => {
+  // Each time the dialog opens, start from a clean slate. Adjusting state
+  // while rendering, not in an effect, avoids a render with the old state.
+  const [wasOpen, setWasOpen] = useState(false)
+  if (open !== wasOpen) {
+    setWasOpen(open)
     if (open) {
       setPlain({})
       setCompareWith(CURRENT)
-      void load()
+      setLoading(true)
     }
+  }
+
+  useEffect(() => {
+    if (open) void load()
   }, [open, load])
 
   // Fetch and decrypt a version once
   const ensurePlain = useCallback(
-    async (versionNumber: number) => {
+    (versionNumber: number) => {
       if (plain[versionNumber]) return
-      try {
-        const v = await getNoteVersion(noteId, versionNumber)
-        const title = v.title ? await decryptText(v.title) : ''
-        const content = v.content ? await decryptText(v.content) : ''
-        setPlain((prev) => ({ ...prev, [versionNumber]: { title, text: htmlToText(content) } }))
-      } catch (error) {
-        logger.error('Failed to open version:', error)
-        toast.error('Could not decrypt this version')
-      }
+      void getNoteVersion(noteId, versionNumber)
+        .then(async (v) => ({
+          title: v.title ? await decryptText(v.title) : '',
+          text: htmlToText(v.content ? await decryptText(v.content) : ''),
+        }))
+        .then(
+          (text) => setPlain((prev) => ({ ...prev, [versionNumber]: text })),
+          (error) => {
+            logger.error('Failed to open version:', error)
+            toast.error('Could not decrypt this version')
+          }
+        )
     },
     [plain, getNoteVersion, noteId, decryptText]
   )
 
   useEffect(() => {
-    if (selected !== null) void ensurePlain(selected)
+    if (selected !== null) ensurePlain(selected)
   }, [selected, ensurePlain])
 
   useEffect(() => {
-    if (compareWith !== CURRENT) void ensurePlain(Number(compareWith))
+    if (compareWith !== CURRENT) ensurePlain(Number(compareWith))
   }, [compareWith, ensurePlain])
 
   const selectedVersion = versions.find((v) => v.versionNumber === selected) ?? null

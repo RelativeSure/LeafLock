@@ -67,6 +67,19 @@ interface SaveSnapshot {
   tags: string[]
 }
 
+const needsDefaultTitle = (title: string, content: string) => !title.trim() && !!content.trim()
+
+/** "Dec 21, 2026, 09:30 AM" in the user's time zone. */
+const timestampTitle = () =>
+  new Date().toLocaleString('en-US', {
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+
 export function NoteEditor() {
   // Store and context integration
   const {
@@ -243,6 +256,10 @@ export function NoteEditor() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [])
 
+  // This effect syncs the editor with the opened note, whose content arrives
+  // through async decryption. Moving its resets into render would mean reading
+  // the draft-promotion refs during render, so the rule is off for it alone.
+  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     const prevId = prevNoteIdRef.current
     prevNoteIdRef.current = selectedNote?.id ?? null
@@ -329,23 +346,11 @@ export function NoteEditor() {
     }
     wasUnlockedRef.current = isUnlocked
   }, [selectedNote?.id, isUnlocked, noteReloadToken])
+  /* eslint-enable react-hooks/set-state-in-effect */
 
-  // Set default title with timestamp if title is empty and content exists
-  useEffect(() => {
-    if (selectedNote && !title.trim() && displayContent.trim()) {
-      const now = new Date()
-      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
-      const timestamp = now.toLocaleString('en-US', {
-        timeZone,
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-      setTitle(timestamp)
-    }
-  }, [displayContent, selectedNote, title])
+  // A note with content but no title gets the current time as its title. Set
+  // while rendering, not in an effect: the condition is false once it is set.
+  if (selectedNote && needsDefaultTitle(title, displayContent)) setTitle(timestampTitle())
 
   // Save one snapshot of the editor. With flush=true the user has already left
   // the note (#809): another note may be on screen, so don't touch the title
@@ -469,10 +474,13 @@ export function NoteEditor() {
   // so the next save doesn't put the old tags back. Runs only when the stored
   // tags change.
   const storeTagsKey = (selectedNote?.tags || []).slice().sort().join('|')
+  const [seenTagsKey, setSeenTagsKey] = useState(storeTagsKey)
+  if (storeTagsKey !== seenTagsKey) {
+    setSeenTagsKey(storeTagsKey)
+    if (selectedNote) setNoteTags(selectedNote.tags || [])
+  }
   useEffect(() => {
-    if (!selectedNote) return
-    setNoteTags(selectedNote.tags || [])
-    lastSavedRef.current.tagsKey = storeTagsKey
+    if (selectedNote) lastSavedRef.current.tagsKey = storeTagsKey
   }, [storeTagsKey])
 
   const handleAddTag = (tagName: string) => {

@@ -19,7 +19,9 @@ interface ResetPasswordFormProps {
  * then `POST /auth/password/reset-confirm`).
  */
 export const ResetPasswordForm: React.FC<ResetPasswordFormProps> = ({ token, onDone }) => {
-  const [status, setStatus] = useState<'checking' | 'invalid' | 'ready' | 'done'>('checking')
+  const [checked, setStatus] = useState<'checking' | 'invalid' | 'ready' | 'done'>('checking')
+  // A link without a token is invalid without asking the server
+  const status = token ? checked : 'invalid'
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -27,10 +29,7 @@ export const ResetPasswordForm: React.FC<ResetPasswordFormProps> = ({ token, onD
 
   useEffect(() => {
     let cancelled = false
-    if (!token) {
-      setStatus('invalid')
-      return
-    }
+    if (!token) return
     authService.verifyResetToken(token).then((valid) => {
       if (!cancelled) setStatus(valid ? 'ready' : 'invalid')
     })

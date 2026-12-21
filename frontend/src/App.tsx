@@ -16,10 +16,8 @@ const App: React.FC = () => {
   const [router, setRouter] = React.useState<RouterInstance | null>(routerInstance)
 
   React.useEffect(() => {
-    if (routerInstance) {
-      setRouter(routerInstance)
-      return
-    }
+    // Already loaded: the state started with it
+    if (routerInstance) return
     // Dynamically import the router to break circular dependencies
     import('./router').then((module) => {
       routerInstance = module.router
