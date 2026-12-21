@@ -43,15 +43,6 @@
       ],
     },
     {
-      description: 'libsodium stays on 0.7.15 until the encryption code is updated for 0.8 (#987)',
-      matchPackageNames: [
-        'libsodium-wrappers-sumo',
-        'libsodium-sumo',
-        '@types/libsodium-wrappers-sumo',
-      ],
-      enabled: false,
-    },
-    {
       matchCategories: [
         'docker',
       ],

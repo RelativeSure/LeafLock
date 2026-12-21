@@ -84,7 +84,7 @@ Metrics: with `ENABLE_METRICS=true`, Prometheus metrics are at `/metrics` on a s
 
 **Frontend**
 - All API calls go through the single Bearer-aware client in `services/api/apiClient.ts`; don't add a second fetch wrapper. A 401 clears the session and redirects to `/login`.
-- `libsodium-wrappers-sumo` and `libsodium-sumo` stay pinned to 0.7.15 (dependency plus `pnpm.overrides`): 0.7.16 ships without `libsodium-sumo.mjs` and breaks the build. Moving to 0.8 is a separate change to the encryption code (#987); Renovate skips libsodium until then.
+- `libsodium-wrappers-sumo` and `libsodium-sumo` stay on the same version (a dependency plus `pnpm.overrides`). `deriveKey` passes fixed Argon2id settings (`PWHASH_*` in `encryption-utils.ts`), not libsodium's defaults: never change them, or existing notes stop decrypting. `encryption-roundtrip.test.ts` checks the key and a ciphertext made with 0.7.15; it must pass unchanged on any libsodium update.
 - Feedback goes through `toast` from `sonner`; the single `<Toaster />` is mounted in the root layout (`router.tsx`). Moving a note to the trash goes through `moveToTrashWithUndo()` (`stores/trashWithUndo.ts`); anything permanent (empty trash, delete a folder, tag or template) asks first with an `AlertDialog`.
 - Keep all `@tiptap/*` packages on one version. Since 3.30, a destroyed editor has a null schema, so guard `editor.isDestroyed` before calling `getHTML()`.
 - `logger.debug`/`info` print only in dev builds; `warn`/`error` always print. Never log note content, keys, salts, tokens or user details. Show user-facing failures with a toast.

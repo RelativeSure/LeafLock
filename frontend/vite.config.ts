@@ -81,7 +81,6 @@ export default defineConfig({
       '@tanstack/react-router',
       'zustand',
     ],
-    exclude: ['libsodium-wrappers'],
     // Force optimization of frequently used dependencies
     force: process.env.NODE_ENV === 'development',
   },
