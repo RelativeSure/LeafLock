@@ -9,7 +9,29 @@
   gomod: {
     enabled: true,
   },
+  customManagers: [
+    {
+      description: 'The Playwright image make e2e runs in',
+      customType: 'regex',
+      managerFilePatterns: [
+        '/^Makefile$/',
+      ],
+      matchStrings: [
+        'PLAYWRIGHT_IMAGE \\?= (?<depName>mcr\\.microsoft\\.com/playwright):(?<currentValue>v[0-9.]+-noble)',
+      ],
+      datasourceTemplate: 'docker',
+      versioningTemplate: 'regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-noble$',
+    },
+  ],
   packageRules: [
+    {
+      description: 'The Playwright image must match @playwright/test, or no browser launches (#969)',
+      groupName: 'Playwright',
+      matchPackageNames: [
+        '@playwright/test',
+        'mcr.microsoft.com/playwright',
+      ],
+    },
     {
       matchCategories: [
         'docker',
