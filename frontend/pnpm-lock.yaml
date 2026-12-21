@@ -196,8 +196,8 @@ importers:
         specifier: 16.5.0
         version: 16.5.0
       jsdom:
-        specifier: 27.2.0
-        version: 27.2.0
+        specifier: 27.4.0
+        version: 27.4.0
       msw:
         specifier: 2.12.4
         version: 2.12.4(@types/node@24.19.5)(typescript@5.9.3)
@@ -224,7 +224,7 @@ importers:
         version: 0.24.0(rollup@4.70.2)(vite@7.3.8(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.30.2))
       vitest:
         specifier: 4.1.12
-        version: 4.1.12(@types/node@24.19.5)(@vitest/coverage-v8@4.1.12)(jsdom@27.2.0)(msw@2.12.4(@types/node@24.19.5)(typescript@5.9.3))(vite@7.3.8(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.30.2))
+        version: 4.1.12(@types/node@24.19.5)(@vitest/coverage-v8@4.1.12)(jsdom@27.4.0)(msw@2.12.4(@types/node@24.19.5)(typescript@5.9.3))(vite@7.3.8(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.30.2))
 
 packages:
 
@@ -581,6 +581,15 @@ packages:
   '@eslint/plugin-kit@0.4.1':
     resolution: {integrity: sha512-43/qtrDUokr7LJqoF2c3+RInu/t4zfrpYdoSDfYyhg52rwLV6TnOvdG4fXm7IkSB3wErkcmJS9iEhjVtOSEjjA==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
+
+  '@exodus/bytes@1.16.0':
+    resolution: {integrity: sha512-IcpW84uEn3N7ETtNZMlxKhfl6Pec8rUNGOTBtWbK1FKhJxIFAptZyVrvVRVBimAJxJCgc3PxepxkdWWG4DVzfA==}
+    engines: {node: ^20.19.0 || ^22.12.0 || >=24.0.0}
+    peerDependencies:
+      '@noble/hashes': ^1.8.0 || ^2.0.0
+    peerDependenciesMeta:
+      '@noble/hashes':
+        optional: true
 
   '@floating-ui/core@1.8.0':
     resolution: {integrity: sha512-0CIZ5itps/8x7BG8dEIhs53BvCUH2PCoogtakwRTut+Arm58sJooJ0AuZhLw2HJYIR5cMLNPBSS728sPho2khQ==}
@@ -2704,9 +2713,9 @@ packages:
   hmac-drbg@1.0.1:
     resolution: {integrity: sha512-Tti3gMqLdZfhOQY1Mzf/AanLiqh1WTiJgEj26ZuYQ9fbkLomzGchCws4FyrSd4VkpBfiNhaE1On+lOz894jvXg==}
 
-  html-encoding-sniffer@4.0.0:
-    resolution: {integrity: sha512-Y22oTqIU4uuPgEemfz7NDJz6OeKf12Lsu+QC+s3BVpda64lTiMYCyGwg5ki4vFxkMwQdeZDl2adZoqUgdFuTgQ==}
-    engines: {node: '>=18'}
+  html-encoding-sniffer@6.0.0:
+    resolution: {integrity: sha512-CV9TW3Y3f8/wT0BRFc1/KAVQ3TUHiXmaAb6VW9vtiMFf7SLoMd1PdAc4W3KFOFETBJUb90KatHqlsZMWV+R9Gg==}
+    engines: {node: ^20.19.0 || ^22.12.0 || >=24.0.0}
 
   html-escaper@2.0.2:
     resolution: {integrity: sha512-H2iMtd0I4Mt5eYiapRdIDjp+XzelXQ0tFE4JS7YFwFevXXMmOp9myNrUvCg0D6ws8iqkRPBfKHgbwig1SmlLfg==}
@@ -2740,10 +2749,6 @@ packages:
 
   iconv-lite@0.4.24:
     resolution: {integrity: sha512-v3MXnZAcvnywkTUEZomIActle7RXXeedOR31wwl7VlyoXO4Qi9arvSenNQWne1TcRwhCL1HwLI21bEqdpj8/rA==}
-    engines: {node: '>=0.10.0'}
-
-  iconv-lite@0.6.3:
-    resolution: {integrity: sha512-4fCk79wshMdzMp2rH06qWrJE4iolqLhCUH+OiuIgU++RB0+94NlDL81atO7GX55uUKueo0txHNtvEyI6D7WdMw==}
     engines: {node: '>=0.10.0'}
 
   iconv-lite@0.7.3:
@@ -2918,8 +2923,8 @@ packages:
     resolution: {integrity: sha512-fF1WnlbTX3gxmLf3gjj8qXnXFVMA1E7UcYQeUhI+FwyvAVE5kxaGqJWBIqBVyyxItIGfo3wU3xRzBJxR6iSG1g==}
     hasBin: true
 
-  jsdom@27.2.0:
-    resolution: {integrity: sha512-454TI39PeRDW1LgpyLPyURtB4Zx1tklSr6+OFOipsxGUH1WMTvk6C65JQdrj455+DP2uJ1+veBEHTGFKWVLFoA==}
+  jsdom@27.4.0:
+    resolution: {integrity: sha512-mjzqwWRD9Y1J1KUi7W97Gja1bwOOM5Ug0EZ6UDK3xS7j7mndrkwozHtSblfomlzyB4NepioNt+B2sOSzczVgtQ==}
     engines: {node: ^20.19.0 || ^22.12.0 || >=24.0.0}
     peerDependencies:
       canvas: ^3.0.0
@@ -3853,9 +3858,6 @@ packages:
     resolution: {integrity: sha512-r3yUlyWK2Y942xGPwo7OOb0Qsb6/XtFfcyZxbCbvHjhg5BsyjbWwaWIrubnOprzT22aJQo5JgC4ChRlg6AscgA==}
     engines: {node: '>=14.0.0'}
 
-  tldts-core@7.6.6:
-    resolution: {integrity: sha512-WcgEuYSUY9eVtmGxUBFaKiTsjagUcZnyJJQMcP8db+s4jVItviIr6xScEoXHYrncORvePkWp+1r2jINTAJ/v4g==}
-
   tldts-core@7.6.9:
     resolution: {integrity: sha512-Zg/E+Ea4gdr/IyTKRb6oZIR5e5DmtHZxwaYZTd1reO0zF68TgmFBbBlVmmewzmT+qpFZ9U9jKKR/eLlThcBhjQ==}
 
@@ -4099,11 +4101,6 @@ packages:
   webidl-conversions@8.0.1:
     resolution: {integrity: sha512-BMhLD/Sw+GbJC21C/UgyaZX41nPt8bUTg+jWyDeg7e7YN4xOM05YPSIXceACnXVtqyEw/LMClUQMtMZ+PGGpqQ==}
     engines: {node: '>=20'}
-
-  whatwg-encoding@3.1.1:
-    resolution: {integrity: sha512-6qN4hJdMwfYBtE3YBTTHhoeuUrDBPZmbQaxWAqSALV/MeEnR5z1xd8UKud2RAkFoPkmB+hli1TZSnyi84xz1vQ==}
-    engines: {node: '>=18'}
-    deprecated: Use @exodus/bytes instead for a more spec-conformant and faster implementation
 
   whatwg-mimetype@4.0.0:
     resolution: {integrity: sha512-QaKxh0eNIi2mE9p2vEdzfagOKHCcj1pJ56EEHGQOVxp8r9/iszLUUV7v89x9O1p/T+NlTM5W7jW6+cz4Fq1YVg==}
@@ -4553,6 +4550,8 @@ snapshots:
     dependencies:
       '@eslint/core': 0.17.0
       levn: 0.4.1
+
+  '@exodus/bytes@1.16.0': {}
 
   '@floating-ui/core@1.8.0':
     dependencies:
@@ -5849,7 +5848,7 @@ snapshots:
       obug: 2.2.1
       std-env: 4.3.0
       tinyrainbow: 3.2.1
-      vitest: 4.1.12(@types/node@24.19.5)(@vitest/coverage-v8@4.1.12)(jsdom@27.2.0)(msw@2.12.4(@types/node@24.19.5)(typescript@5.9.3))(vite@7.3.8(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.30.2))
+      vitest: 4.1.12(@types/node@24.19.5)(@vitest/coverage-v8@4.1.12)(jsdom@27.4.0)(msw@2.12.4(@types/node@24.19.5)(typescript@5.9.3))(vite@7.3.8(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.30.2))
 
   '@vitest/expect@4.1.12':
     dependencies:
@@ -6797,9 +6796,11 @@ snapshots:
       minimalistic-assert: 1.0.1
       minimalistic-crypto-utils: 1.0.1
 
-  html-encoding-sniffer@4.0.0:
+  html-encoding-sniffer@6.0.0:
     dependencies:
-      whatwg-encoding: 3.1.1
+      '@exodus/bytes': 1.16.0
+    transitivePeerDependencies:
+      - '@noble/hashes'
 
   html-escaper@2.0.2: {}
 
@@ -6848,10 +6849,6 @@ snapshots:
       - supports-color
 
   iconv-lite@0.4.24:
-    dependencies:
-      safer-buffer: 2.1.2
-
-  iconv-lite@0.6.3:
     dependencies:
       safer-buffer: 2.1.2
 
@@ -7010,14 +7007,15 @@ snapshots:
     dependencies:
       argparse: 3.0.4
 
-  jsdom@27.2.0:
+  jsdom@27.4.0:
     dependencies:
       '@acemir/cssom': 0.9.33
       '@asamuzakjp/dom-selector': 6.8.1
+      '@exodus/bytes': 1.16.0
       cssstyle: 5.3.7
       data-urls: 6.0.1
       decimal.js: 10.6.0
-      html-encoding-sniffer: 4.0.0
+      html-encoding-sniffer: 6.0.0
       http-proxy-agent: 7.0.2
       https-proxy-agent: 7.0.6
       is-potential-custom-element-name: 1.0.1
@@ -7027,12 +7025,12 @@ snapshots:
       tough-cookie: 6.1.0
       w3c-xmlserializer: 5.0.0
       webidl-conversions: 8.0.1
-      whatwg-encoding: 3.1.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 15.1.0
       ws: 8.23.2
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
+      - '@noble/hashes'
       - bufferutil
       - supports-color
       - utf-8-validate
@@ -8047,8 +8045,6 @@ snapshots:
 
   tinyrainbow@3.2.1: {}
 
-  tldts-core@7.6.6: {}
-
   tldts-core@7.6.9: {}
 
   tldts-icann@7.6.9:
@@ -8057,7 +8053,7 @@ snapshots:
 
   tldts@7.6.6:
     dependencies:
-      tldts-core: 7.6.6
+      tldts-core: 7.6.9
 
   to-buffer@1.2.2:
     dependencies:
@@ -8190,7 +8186,7 @@ snapshots:
       jiti: 2.7.0
       lightningcss: 1.30.2
 
-  vitest@4.1.12(@types/node@24.19.5)(@vitest/coverage-v8@4.1.12)(jsdom@27.2.0)(msw@2.12.4(@types/node@24.19.5)(typescript@5.9.3))(vite@7.3.8(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.30.2)):
+  vitest@4.1.12(@types/node@24.19.5)(@vitest/coverage-v8@4.1.12)(jsdom@27.4.0)(msw@2.12.4(@types/node@24.19.5)(typescript@5.9.3))(vite@7.3.8(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.30.2)):
     dependencies:
       '@vitest/expect': 4.1.12
       '@vitest/mocker': 4.1.12(msw@2.12.4(@types/node@24.19.5)(typescript@5.9.3))(vite@7.3.8(@types/node@24.19.5)(jiti@2.7.0)(lightningcss@1.30.2))
@@ -8215,7 +8211,7 @@ snapshots:
     optionalDependencies:
       '@types/node': 24.19.5
       '@vitest/coverage-v8': 4.1.12(vitest@4.1.12)
-      jsdom: 27.2.0
+      jsdom: 27.4.0
     transitivePeerDependencies:
       - msw
 
@@ -8234,10 +8230,6 @@ snapshots:
   webdriver-bidi-protocol@1.0.2: {}
 
   webidl-conversions@8.0.1: {}
-
-  whatwg-encoding@3.1.1:
-    dependencies:
-      iconv-lite: 0.6.3
 
   whatwg-mimetype@4.0.0: {}
 
