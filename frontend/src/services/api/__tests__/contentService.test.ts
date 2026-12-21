@@ -100,43 +100,73 @@ describe('contentService', () => {
     })
   })
 
-  describe('templates', () => {
-    it('transforms template response fields', async () => {
-      const apiTemplate = {
-        id: 'tpl-1',
-        name: 'Meeting Notes',
-        description: 'Template description',
-        content: 'Template',
-        tags: ['work'],
-        icon: '📝',
-        is_public: true,
-        user_id: 'user-1',
-        created_at: '2024-01-01T00:00:00.000Z',
-        updated_at: '2024-01-02T00:00:00.000Z',
-        usage_count: 3,
-      }
+  describe('note response shapes', () => {
+    const apiNote = {
+      id: 'note-1',
+      title_encrypted: 'title-ct',
+      content_encrypted: 'content-ct',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-02T00:00:00Z',
+      encryption_version: 1,
+    }
 
+    it('reads GET /notes/:id, which is not wrapped', async () => {
       const { contentService, requestSpy } = await setupContentService()
-      requestSpy.mockResolvedValue({ templates: [apiTemplate] })
+      requestSpy.mockResolvedValue(apiNote)
 
-      const templates = await contentService.getTemplates()
+      const note = await contentService.getNote('note-1')
 
-      expect(requestSpy).toHaveBeenCalledWith('/templates')
-      expect(templates).toEqual([
-        {
-          id: 'tpl-1',
-          name: 'Meeting Notes',
-          description: 'Template description',
-          content: 'Template',
-          tags: ['work'],
-          icon: '📝',
-          isPublic: true,
-          userId: 'user-1',
-          createdAt: '2024-01-01T00:00:00.000Z',
-          updatedAt: '2024-01-02T00:00:00.000Z',
-          usageCount: 3,
-        },
-      ])
+      expect(requestSpy).toHaveBeenCalledWith('/notes/note-1')
+      expect(note).toMatchObject({ id: 'note-1', title: 'title-ct', content: 'content-ct' })
+    })
+
+    it('unwraps { note } from PUT /notes/:id and sends only the note fields', async () => {
+      const { contentService, requestSpy } = await setupContentService()
+      requestSpy.mockResolvedValue({ note: apiNote })
+
+      const note = await contentService.updateNote('note-1', {
+        title: 'title-ct',
+        content: 'content-ct',
+        folderId: 'folder-1',
+        tags: ['work'],
+        encryptionVersion: 1,
+      })
+
+      expect(requestSpy).toHaveBeenCalledWith('/notes/note-1', {
+        method: 'PUT',
+        body: JSON.stringify({
+          title_encrypted: 'title-ct',
+          content_encrypted: 'content-ct',
+          encryption_version: 1,
+        }),
+      })
+      expect(note).toMatchObject({ id: 'note-1', updatedAt: '2026-01-02T00:00:00Z' })
+    })
+
+    it('treats a list response without notes as empty', async () => {
+      const { contentService, requestSpy } = await setupContentService()
+      requestSpy.mockResolvedValue({ notes: null })
+      expect(await contentService.getNotes()).toEqual([])
+    })
+  })
+
+  describe('template defaults', () => {
+    it('fills in fields the server leaves out', async () => {
+      const { contentService, requestSpy } = await setupContentService()
+      // omitempty drops empty tags; a starter template has no owner
+      requestSpy.mockResolvedValue({ id: 'tpl-1', name: 'Starter', created_at: 'not a date' })
+
+      const template = await contentService.getTemplate('tpl-1')
+
+      expect(template).toMatchObject({
+        tags: [],
+        icon: null,
+        isPublic: false,
+        userId: null,
+        updatedAt: undefined,
+        usageCount: 0,
+      })
+      expect(Number.isNaN(Date.parse(template.createdAt))).toBe(false)
     })
   })
 

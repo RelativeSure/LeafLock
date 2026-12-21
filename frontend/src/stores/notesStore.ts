@@ -510,10 +510,10 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       await contentService.deleteFolder(id)
 
       // Move notes in this folder to root
+      const toRoot = (note: Note) => (note.folderId === id ? { ...note, folderId: null } : note)
       set((state) => ({
-        notes: state.notes.map((note) =>
-          note.folderId === id ? { ...note, folderId: null } : note
-        ),
+        notes: state.notes.map(toRoot),
+        selectedNote: state.selectedNote && toRoot(state.selectedNote),
         folders: state.folders.filter((folder) => folder.id !== id),
         selectedFolder: state.selectedFolder === id ? null : state.selectedFolder,
       }))
@@ -559,11 +559,13 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       const tag = tags.find((t) => t.id === id)
       if (tag) {
         // Remove tag from all notes
+        const untag = (note: Note) =>
+          note.tags.includes(tag.name)
+            ? { ...note, tags: note.tags.filter((t) => t !== tag.name) }
+            : note
         set((state) => ({
-          notes: state.notes.map((note) => ({
-            ...note,
-            tags: note.tags.filter((t) => t !== tag.name),
-          })),
+          notes: state.notes.map(untag),
+          selectedNote: state.selectedNote && untag(state.selectedNote),
           tags: state.tags.filter((t) => t.id !== id),
           selectedTag: state.selectedTag === tag.name ? null : state.selectedTag,
         }))
