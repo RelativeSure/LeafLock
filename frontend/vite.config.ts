@@ -2,7 +2,6 @@ import path from 'path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
-import { nodePolyfills } from 'vite-plugin-node-polyfills'
 
 const normalizeHost = (host: string): string => {
   if (host.includes(':') && !host.startsWith('[')) {
@@ -56,31 +55,14 @@ export default defineConfig({
         compact: false,
       },
     }),
-    nodePolyfills({
-      globals: {
-        Buffer: true,
-        global: true,
-        process: true,
-      },
-      include: ['buffer', 'crypto', 'events', 'process', 'stream', 'vm'],
-    }),
   ],
   resolve: {
     alias: {
       '@': path.resolve(path.dirname(fileURLToPath(import.meta.url)), './src'),
-      crypto: 'crypto-browserify',
     },
   },
   optimizeDeps: {
-    include: [
-      'buffer',
-      'crypto-browserify',
-      'process',
-      'react',
-      'react-dom',
-      '@tanstack/react-router',
-      'zustand',
-    ],
+    include: ['react', 'react-dom', '@tanstack/react-router', 'zustand'],
     // Force optimization of frequently used dependencies
     force: process.env.NODE_ENV === 'development',
   },
