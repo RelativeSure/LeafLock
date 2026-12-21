@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -229,18 +230,24 @@ func (suite *SecurityTestSuite) TestPasswordSecurity() {
 		_, _ = rand.Read(salt) // Test setup
 		validHash := HashPassword("ValidPassword123!", salt)
 
-		// Measure time for valid password
-		start := time.Now()
-		result1 := VerifyPassword("ValidPassword123!", validHash)
-		duration1 := time.Since(start)
+		assert.True(suite.T(), VerifyPassword("ValidPassword123!", validHash))
+		assert.False(suite.T(), VerifyPassword("InvalidPassword", validHash))
 
-		// Measure time for invalid password
-		start = time.Now()
-		result2 := VerifyPassword("InvalidPassword", validHash)
-		duration2 := time.Since(start)
-
-		assert.True(suite.T(), result1)
-		assert.False(suite.T(), result2)
+		// One timing on a shared CI runner can be slowed by anything else
+		// running there. The fastest of several runs is the least disturbed.
+		fastest := func(password string) time.Duration {
+			best := time.Duration(math.MaxInt64)
+			for range 5 {
+				start := time.Now()
+				VerifyPassword(password, validHash)
+				if d := time.Since(start); d < best {
+					best = d
+				}
+			}
+			return best
+		}
+		duration1 := fastest("ValidPassword123!")
+		duration2 := fastest("InvalidPassword")
 
 		// Time difference should be minimal (within 50% of each other)
 		ratio := float64(duration1) / float64(duration2)
