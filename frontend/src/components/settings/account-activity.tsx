@@ -31,24 +31,34 @@ export function AccountActivity() {
   const [loading, setLoading] = React.useState(true)
   const [failed, setFailed] = React.useState(false)
 
-  const load = React.useCallback(async (offset: number) => {
+  // Sets state only once the request answers, so the first load can run in an effect
+  const fetchPage = React.useCallback(
+    (offset: number) =>
+      authService.getAccountActivity(offset, PAGE_SIZE).then(
+        (page) => {
+          setEntries((prev) => (offset === 0 ? page.logs : [...prev, ...page.logs]))
+          setHasMore(page.has_more)
+          setFailed(false)
+          setLoading(false)
+        },
+        (error) => {
+          logger.error('Failed to load account activity:', error)
+          setFailed(true)
+          setLoading(false)
+        }
+      ),
+    []
+  )
+
+  const load = (offset: number) => {
     setLoading(true)
     setFailed(false)
-    try {
-      const page = await authService.getAccountActivity(offset, PAGE_SIZE)
-      setEntries((prev) => (offset === 0 ? page.logs : [...prev, ...page.logs]))
-      setHasMore(page.has_more)
-    } catch (error) {
-      logger.error('Failed to load account activity:', error)
-      setFailed(true)
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+    return fetchPage(offset)
+  }
 
   React.useEffect(() => {
-    void load(0)
-  }, [load])
+    void fetchPage(0)
+  }, [fetchPage])
 
   return (
     <Card>

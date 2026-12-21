@@ -2,23 +2,17 @@ import * as React from 'react'
 
 const MOBILE_BREAKPOINT = 768
 
-/**
- * True while the viewport is narrower than 768px. It is false on the first
- * render and updates after mount, so a phone layout can flash the desktop
- * one for a frame.
- */
+const query = `(max-width: ${MOBILE_BREAKPOINT - 1}px)`
+
+const subscribe = (onChange: () => void) => {
+  const mql = window.matchMedia(query)
+  mql.addEventListener('change', onChange)
+  return () => mql.removeEventListener('change', onChange)
+}
+
+const isNarrow = () => window.innerWidth < MOBILE_BREAKPOINT
+
+/** True while the viewport is narrower than 768px, from the first render on. */
 export function useIsMobile() {
-  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(undefined)
-
-  React.useEffect(() => {
-    const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`)
-    const onChange = () => {
-      setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    }
-    mql.addEventListener('change', onChange)
-    setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    return () => mql.removeEventListener('change', onChange)
-  }, [])
-
-  return !!isMobile
+  return React.useSyncExternalStore(subscribe, isNarrow, () => false)
 }

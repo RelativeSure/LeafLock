@@ -6,7 +6,11 @@ on:
   push:
     branches: [main, master, develop]
     paths:
-      - 'frontend/**/*.{js,jsx,ts,tsx}'
+      # One pattern per extension: path filters don't expand {js,ts}
+      - 'frontend/**/*.js'
+      - 'frontend/**/*.jsx'
+      - 'frontend/**/*.ts'
+      - 'frontend/**/*.tsx'
       - 'frontend/package.json'
       - 'frontend/pnpm-lock.yaml'
       - 'frontend/eslint.config.js'
@@ -14,7 +18,11 @@ on:
       - '.github/workflows/ci-frontend-quality.yml'
   pull_request:
     paths:
-      - 'frontend/**/*.{js,jsx,ts,tsx}'
+      # One pattern per extension: path filters don't expand {js,ts}
+      - 'frontend/**/*.js'
+      - 'frontend/**/*.jsx'
+      - 'frontend/**/*.ts'
+      - 'frontend/**/*.tsx'
       - 'frontend/package.json'
       - 'frontend/pnpm-lock.yaml'
       - 'frontend/eslint.config.js'
