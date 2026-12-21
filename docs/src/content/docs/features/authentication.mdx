@@ -15,9 +15,11 @@ Authentication lives in `backend/auth/` and is wired up in `backend/routes.go`.
 | Sessions | Opaque 256-bit random token; session stored encrypted in Redis under `session:v2:<base64url of SHA-256(token)>`, TTL 24h | `auth/session.go` |
 | MFA login step | Pending login stored under `mfa_session:<hash>`, TTL 5 min | `auth/session.go` |
 | TOTP | 6 digits, 30 s period, SHA-1, issuer `LeafLock`; secret stored encrypted in `users.mfa_secret_encrypted` | `auth/mfa.go` |
-| Backup codes | 10 codes, `XXXX-XXXX-XXXX`, Argon2id-hashed with a per-user salt, single use | `auth/mfa.go` |
+| Backup codes | 10 codes, `XXXX-XXXX-XXXX`, Argon2id-hashed with a per-user salt, single use; accepted with or without dashes, in any case | `auth/mfa.go` |
 | Account lockout | 5 failed logins lock the account for 15 min (`users.failed_attempts`, `users.locked_until`) | `auth/service.go` |
 | Password reset | Reset tokens expire after 15 min | `auth/password.go` |
+
+Users turn MFA on in **Settings > Security** (`frontend/src/components/settings/two-factor-auth.tsx`): scan the QR code or type the key, confirm a code, save the backup codes. The same card makes new backup codes and turns MFA off.
 
 ## Request Authentication
 
@@ -45,9 +47,9 @@ All paths are under `/api/v1`. Rate-limit tiers are listed in [Rate Limits](/api
 | POST | `/auth/logout` | session | Deletes the Redis session |
 | GET | `/auth/mfa/status` | session | `{mfa_enabled, backup_codes_remaining}` |
 | POST | `/auth/mfa/setup` | session | Returns `{secret, qr_code_url}` |
-| POST | `/auth/mfa/enable` | session | `{secret, code}`; returns the 10 backup codes |
-| POST | `/auth/mfa/disable` | session | `{code}` |
-| POST | `/auth/mfa/backup-codes/regenerate` | session | `{password}` |
+| POST | `/auth/mfa/enable` | session | `{secret, code}`; returns the 10 backup codes. 409 `MFA_ALREADY_ENABLED` when MFA is on: turn it off first |
+| POST | `/auth/mfa/disable` | session | `{code}`, a TOTP or backup code |
+| POST | `/auth/mfa/backup-codes/regenerate` | session | `{password}`; returns 10 new codes and voids the old ones. 401 for a wrong password |
 | POST | `/auth/password/reset-request` | none | `{email}`; same response whether or not the email exists |
 | GET | `/auth/password/reset-verify?token=` | none | `{valid}` |
 | POST | `/auth/password/reset-confirm` | none | `{token, new_password}` |

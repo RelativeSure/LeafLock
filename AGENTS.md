@@ -138,4 +138,4 @@ Run checks for what you touched, and report real output:
 
 ## Known gaps
 
-Open issues worth knowing before you build on these areas: #810 (no MFA setup UI), #823-#826 (test coverage gaps).
+Open issues worth knowing before you build on these areas: #837 (sharing can't work under the current encryption; decide whether to redesign or remove it).
