@@ -24,23 +24,25 @@ function buildNotePayload(note: Partial<Note>) {
 }
 
 /** A template as the API sends it; some older payloads used camelCase names. */
+/** A template as handlers/templates.go sends it. */
 interface ApiTemplate {
   id: string
   name?: string
   description?: string
   content?: string
-  tags?: string[]
+  tags?: string[] | null
   icon?: string | null
   is_public?: boolean
-  isPublic?: boolean
   user_id?: string | null
-  userId?: string | null
   created_at?: string
-  createdAt?: string
   updated_at?: string
-  updatedAt?: string
   usage_count?: number
-  usageCount?: number
+}
+
+/** Converts a timestamp from the API to UTC ISO 8601; a missing or unreadable one becomes now. */
+const toIsoString = (value: string | undefined): string => {
+  const parsed = value ? new Date(value) : new Date(NaN)
+  return Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString()
 }
 
 class ContentService extends ApiClient {
@@ -54,42 +56,27 @@ class ContentService extends ApiClient {
     return notes.map(normalizeNoteResponse)
   }
 
+  /** `GET /notes/:id` answers with the note itself, not wrapped. */
   async getNote(id: string): Promise<Note> {
-    const response = await this.request<ApiNote | { note: ApiNote }>(`/notes/${id}`)
-    if (response && typeof response === 'object' && 'note' in response) {
-      return normalizeNoteResponse(response.note)
-    }
-    return normalizeNoteResponse(response)
+    return normalizeNoteResponse(await this.request<ApiNote>(`/notes/${id}`))
   }
 
+  /** `POST /notes` answers `{ note }`. */
   async createNote(note: Partial<Note>): Promise<Note> {
-    const noteData = buildNotePayload(note)
-
-    const response = await this.request<ApiNote | { note: ApiNote }>('/notes', {
+    const response = await this.request<{ note: ApiNote }>('/notes', {
       method: 'POST',
-      body: JSON.stringify(noteData),
+      body: JSON.stringify(buildNotePayload(note)),
     })
-
-    if (response && typeof response === 'object' && 'note' in response) {
-      return normalizeNoteResponse(response.note)
-    }
-
-    return normalizeNoteResponse(response)
+    return normalizeNoteResponse(response.note)
   }
 
+  /** `PUT /notes/:id` answers `{ note }`. */
   async updateNote(id: string, note: Partial<Note>): Promise<Note> {
-    const noteData = buildNotePayload(note)
-
-    const response = await this.request<ApiNote | { note: ApiNote }>(`/notes/${id}`, {
+    const response = await this.request<{ note: ApiNote }>(`/notes/${id}`, {
       method: 'PUT',
-      body: JSON.stringify(noteData),
+      body: JSON.stringify(buildNotePayload(note)),
     })
-
-    if (response && typeof response === 'object' && 'note' in response) {
-      return normalizeNoteResponse(response.note)
-    }
-
-    return normalizeNoteResponse(response)
+    return normalizeNoteResponse(response.note)
   }
 
   async deleteNote(id: string): Promise<void> {
@@ -202,52 +189,19 @@ class ContentService extends ApiClient {
       throw new Error('Invalid template payload received from API')
     }
 
-    const tags = Array.isArray(data.tags) ? data.tags : []
-    const createdAtRaw = data.created_at ?? data.createdAt
-    const updatedAtRaw = data.updated_at ?? data.updatedAt
-    const userIdRaw = data.user_id ?? data.userId ?? null
-    const usageCountRaw = data.usage_count ?? data.usageCount
-
     return {
       id: data.id,
       name: data.name ?? '',
       description: data.description ?? '',
       content: data.content ?? undefined,
-      tags,
+      tags: data.tags ?? [],
       icon: data.icon ?? null,
-      isPublic: data.is_public ?? data.isPublic ?? false,
-      userId: userIdRaw ?? null,
-      createdAt: this.normalizeIsoString(createdAtRaw),
-      updatedAt: updatedAtRaw ? this.normalizeIsoString(updatedAtRaw) : undefined,
-      usageCount: typeof usageCountRaw === 'number' ? usageCountRaw : 0,
+      isPublic: data.is_public ?? false,
+      userId: data.user_id ?? null,
+      createdAt: toIsoString(data.created_at),
+      updatedAt: data.updated_at ? toIsoString(data.updated_at) : undefined,
+      usageCount: data.usage_count ?? 0,
     }
-  }
-
-  private normalizeIsoString(value: unknown): string {
-    if (!value) {
-      return new Date().toISOString()
-    }
-
-    if (typeof value === 'string') {
-      const parsed = new Date(value)
-      if (!Number.isNaN(parsed.getTime())) {
-        return parsed.toISOString()
-      }
-      return value
-    }
-
-    if (value instanceof Date) {
-      return value.toISOString()
-    }
-
-    if (typeof value === 'number') {
-      const parsed = new Date(value)
-      if (!Number.isNaN(parsed.getTime())) {
-        return parsed.toISOString()
-      }
-    }
-
-    return new Date().toISOString()
   }
 
   // Version methods. The server keeps the state before a save as a version,

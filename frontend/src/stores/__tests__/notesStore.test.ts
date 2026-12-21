@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
 import { useNotesStore, isDraftNoteId } from '../notesStore'
 import { useUnlockStore } from '../unlockStore'
+import { useSettingsStore } from '../settingsStore'
 import { contentService, organizationService, socialService } from '@/services/api'
 import * as encryptionUtils from '@/lib/encryption-utils'
 import type { Note, Folder, Tag } from '../../types'
@@ -1316,6 +1317,124 @@ describe('notesStore', () => {
         '1 of 3 notes were not deleted'
       )
       expect(useNotesStore.getState().notes).toHaveLength(3)
+    })
+  })
+
+  describe('initializeDefaultNote', () => {
+    const at = (id: string, updatedAt: string, extra: Partial<Note> = {}): Note => ({
+      ...mockNote,
+      id,
+      updatedAt,
+      ...extra,
+    })
+    const notes = [
+      at('old', '2026-01-01T00:00:00Z'),
+      at('newest', '2026-03-01T00:00:00Z'),
+      at('trashed', '2026-04-01T00:00:00Z', { isTrashed: true }),
+    ]
+    const start = async (behavior: 'last-seen' | 'new-note') => {
+      useSettingsStore.setState({
+        settings: { ...useSettingsStore.getState().settings, defaultNoteBehavior: behavior },
+      })
+      useNotesStore.setState({ notes })
+      await useNotesStore.getState().initializeDefaultNote()
+      return useNotesStore.getState().selectedNote
+    }
+
+    beforeEach(() => {
+      localStorage.setItem('user', JSON.stringify(mockUser))
+    })
+
+    it('opens the last note viewed', async () => {
+      localStorage.setItem('lastSeenNoteId', 'old')
+      expect((await start('last-seen'))?.id).toBe('old')
+    })
+
+    it('opens the newest note when the last one viewed is gone or trashed', async () => {
+      localStorage.setItem('lastSeenNoteId', 'trashed')
+      expect((await start('last-seen'))?.id).toBe('newest')
+      expect(localStorage.getItem('lastSeenNoteId')).toBe('newest')
+    })
+
+    it('opens an unsaved draft when set to a new note', async () => {
+      const selected = await start('new-note')
+      expect(selected && isDraftNoteId(selected.id)).toBe(true)
+      expect(contentService.createNote).not.toHaveBeenCalled()
+    })
+
+    it('keeps a note that is already open', async () => {
+      useNotesStore.setState({ selectedNote: notes[0] })
+      expect((await start('new-note'))?.id).toBe('old')
+    })
+
+    it('does nothing when signed out', async () => {
+      localStorage.removeItem('user')
+      expect(await start('last-seen')).toBeNull()
+    })
+  })
+
+  describe('togglePin', () => {
+    it('pins through the pin endpoint and keeps the order', async () => {
+      vi.mocked(socialService.togglePin).mockResolvedValue(undefined as never)
+      useNotesStore.setState({ notes: [mockNote] })
+
+      await useNotesStore.getState().togglePin('note-1', true, 2)
+
+      expect(socialService.togglePin).toHaveBeenCalledWith('note-1', true, 2)
+      expect(useNotesStore.getState().notes[0]).toMatchObject({ pinned: true, pinnedOrder: 2 })
+    })
+
+    it('leaves the note alone when the request fails', async () => {
+      vi.mocked(socialService.togglePin).mockRejectedValue(new Error('offline'))
+      useNotesStore.setState({ notes: [mockNote] })
+
+      await expect(useNotesStore.getState().togglePin('note-1', true)).rejects.toThrow('offline')
+      expect(useNotesStore.getState().notes[0].pinned).toBe(false)
+    })
+  })
+
+  describe('deleting a folder or tag', () => {
+    it("moves the folder's notes, open note included, to the root", async () => {
+      vi.mocked(contentService.deleteFolder).mockResolvedValue(undefined)
+      const inFolder = { ...mockNote, folderId: 'folder-1' }
+      useNotesStore.setState({
+        notes: [inFolder, { ...mockNote, id: 'elsewhere', folderId: 'folder-2' }],
+        folders: [mockFolder],
+        selectedNote: inFolder,
+        selectedFolder: 'folder-1',
+      })
+
+      await useNotesStore.getState().deleteFolder('folder-1')
+
+      const state = useNotesStore.getState()
+      expect(state.notes.map((n) => n.folderId)).toEqual([null, 'folder-2'])
+      expect(state.selectedNote?.folderId).toBeNull()
+      expect(state.folders).toEqual([])
+      expect(state.selectedFolder).toBeNull()
+    })
+
+    it('removes a deleted tag from the open note too', async () => {
+      vi.mocked(organizationService.deleteTag).mockResolvedValue(undefined)
+      const tagged = { ...mockNote, tags: ['test-tag', 'keep'] }
+      useNotesStore.setState({ notes: [tagged], tags: [mockTag], selectedNote: tagged })
+
+      await useNotesStore.getState().deleteTag('tag-1')
+
+      expect(useNotesStore.getState().notes[0].tags).toEqual(['keep'])
+      expect(useNotesStore.getState().selectedNote?.tags).toEqual(['keep'])
+    })
+
+    it('adds a created tag to the store', async () => {
+      localStorage.setItem('user', JSON.stringify(mockUser))
+      vi.mocked(organizationService.createTag).mockResolvedValue(mockTag)
+
+      await useNotesStore.getState().createTag({ name: 'test-tag' })
+
+      expect(organizationService.createTag).toHaveBeenCalledWith({
+        name: 'test-tag',
+        userId: '123',
+      })
+      expect(useNotesStore.getState().tags).toEqual([mockTag])
     })
   })
 })
