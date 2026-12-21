@@ -52,6 +52,7 @@ export function authErrorMessage(error: unknown, fallback = 'Something went wron
       return 'Account locked after too many failed attempts. Try again in 15 minutes.'
     }
     if (error.code === 'INVALID_MFA_CODE') return 'Invalid verification code.'
+    if (error.code === 'MFA_ALREADY_ENABLED') return 'Two-factor sign-in is already on.'
     if (error.code === 'EXPIRED_TOKEN') return 'Your sign-in session expired. Please log in again.'
     if (error.status === 401) return 'Invalid email or password.'
     return error.message || fallback

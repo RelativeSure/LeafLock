@@ -141,6 +141,8 @@ const (
 	ErrCodeAccountLocked        = "ACCOUNT_LOCKED"
 	ErrCodeMFARequired          = "MFA_REQUIRED"
 	ErrCodeInvalidMFACode       = "INVALID_MFA_CODE"
+	ErrCodeMFAAlreadyEnabled    = "MFA_ALREADY_ENABLED"
+	ErrCodeMFANotEnabled        = "MFA_NOT_ENABLED"
 	ErrCodeInvalidToken         = "INVALID_TOKEN"
 	ErrCodeExpiredToken         = "EXPIRED_TOKEN"
 	ErrCodeUserNotFound         = "USER_NOT_FOUND"

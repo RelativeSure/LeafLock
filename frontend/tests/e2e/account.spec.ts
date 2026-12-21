@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import { registerAndSignIn } from './helpers'
 
 const securityTab = '/settings?tab=security'
 
@@ -21,21 +22,6 @@ test('Backup downloads the account data as JSON', async ({ page }) => {
 test.describe('deleting the account', () => {
   // Its own account, so the shared one survives
   test.use({ storageState: { cookies: [], origins: [] } })
-
-  async function registerAndSignIn(page: Page, email: string, password: string) {
-    await page.goto('/register')
-    await page.fill('#register-email', email)
-    await page.fill('#register-password', password)
-    await page.fill('#register-confirm-password', password)
-    await page.click('button[type=submit]')
-    await page.waitForURL(/\/login|\/$/)
-    if (page.url().includes('/login')) {
-      await page.fill('#login-email', email)
-      await page.fill('#login-password', password)
-      await page.click('button[type=submit]')
-    }
-    await expect(page.getByPlaceholder('Add Title')).toBeVisible({ timeout: 10_000 })
-  }
 
   test('refuses a wrong password without signing out, then deletes for good', async ({ page }) => {
     const email = `e2e-delete-${Date.now()}@example.com`

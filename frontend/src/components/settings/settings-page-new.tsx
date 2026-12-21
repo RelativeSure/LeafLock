@@ -33,6 +33,7 @@ import { useEncryption } from '@/lib/encryption-context'
 import { authService } from '@/services/api'
 import { AccountActivity } from './account-activity'
 import { DeleteAccount } from './delete-account'
+import { TwoFactorAuth } from './two-factor-auth'
 
 interface SettingsSearchParams {
   tab?: string
@@ -345,6 +346,8 @@ export function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      <TwoFactorAuth />
 
       <AccountActivity />
 

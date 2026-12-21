@@ -114,3 +114,19 @@ export async function openNote(page: Page, title: string) {
   await page.getByText(title, { exact: true }).first().click()
   await expect(page.getByPlaceholder('Add Title')).toHaveValue(title)
 }
+
+/** Registers a new account and signs it in, for tests that need their own. */
+export async function registerAndSignIn(page: Page, email: string, password: string) {
+  await page.goto('/register')
+  await page.fill('#register-email', email)
+  await page.fill('#register-password', password)
+  await page.fill('#register-confirm-password', password)
+  await page.click('button[type=submit]')
+  await page.waitForURL(/\/login|\/$/)
+  if (page.url().includes('/login')) {
+    await page.fill('#login-email', email)
+    await page.fill('#login-password', password)
+    await page.click('button[type=submit]')
+  }
+  await expect(page.getByPlaceholder('Add Title')).toBeVisible({ timeout: 10_000 })
+}
