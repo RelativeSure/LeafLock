@@ -26,6 +26,7 @@ vi.mock('@/lib/encryption-context', () => ({ useEncryption: () => ({ isUnlocked:
 vi.mock('@/components/ui/user-avatar', () => ({ UserAvatar: () => null }))
 vi.mock('../account-activity', () => ({ AccountActivity: () => null }))
 vi.mock('../delete-account', () => ({ DeleteAccount: () => null }))
+vi.mock('../two-factor-auth', () => ({ TwoFactorAuth: () => null }))
 
 const emailSwitch = () => screen.getByRole('switch', { name: 'Email Notifications' })
 

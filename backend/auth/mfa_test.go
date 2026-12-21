@@ -2,6 +2,7 @@ package auth
 
 import (
 	"crypto/rand"
+	"strings"
 	"testing"
 	"time"
 
@@ -250,3 +251,23 @@ func TestTOTPSecret_URLGeneration(t *testing.T) {
 }
 
 // TestBackupCodeHashSecurity removed as it tests unexported methods
+
+// GenerateBackupCodes hashed "XXXX-XXXX-XXXX" while VerifyBackupCode hashed
+// "XXXXXXXXXXXX", so no backup code ever worked, at login or to disable MFA.
+func TestBackupCodeKeyMatchesTheStoredHash(t *testing.T) {
+	mm := NewMFAManager(nil, nil)
+	salt := make([]byte, 32)
+	codes, hashes, err := mm.GenerateBackupCodes(salt)
+	require.NoError(t, err)
+
+	code := codes[0]
+	for _, typed := range []string{code, strings.ReplaceAll(code, "-", ""), strings.ToLower(code), " " + code + " "} {
+		key, ok := mm.backupCodeKey(typed)
+		require.True(t, ok, typed)
+		require.Equal(t, hashes[0], mm.hashBackupCode(key, salt), typed)
+	}
+	for _, typed := range []string{"", "ABCD", code + "X", code[:13]} {
+		_, ok := mm.backupCodeKey(typed)
+		require.False(t, ok, typed)
+	}
+}

@@ -337,6 +337,8 @@ func (h *Handler) BeginMFASetup(c *fiber.Ctx) error {
 // @Param request body map[string]string true "TOTP code and secret"
 // @Success 200 {object} MFASetupResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse "MFA is already enabled"
+// @Failure 500 {object} ErrorResponse
 // @Router /auth/mfa/enable [post]
 func (h *Handler) EnableMFA(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
@@ -354,10 +356,7 @@ func (h *Handler) EnableMFA(c *fiber.Ctx) error {
 
 	backupCodes, err := h.service.mfa.EnableMFA(c.Context(), userID, req.Secret, req.Code)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(ErrorResponse{
-			Error: err.Error(),
-			Code:  ErrCodeInvalidMFACode,
-		})
+		return mfaError(c, "EnableMFA", err)
 	}
 
 	return c.JSON(MFASetupResponse{
@@ -375,6 +374,7 @@ func (h *Handler) EnableMFA(c *fiber.Ctx) error {
 // @Param request body MFAVerifyRequest true "TOTP code or backup code"
 // @Success 200 {object} map[string]string
 // @Failure 400 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
 // @Router /auth/mfa/disable [post]
 func (h *Handler) DisableMFA(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
@@ -388,10 +388,7 @@ func (h *Handler) DisableMFA(c *fiber.Ctx) error {
 	}
 
 	if err := h.service.mfa.DisableMFA(c.Context(), userID, req.Code); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(ErrorResponse{
-			Error: err.Error(),
-			Code:  ErrCodeInvalidMFACode,
-		})
+		return mfaError(c, "DisableMFA", err)
 	}
 
 	return c.JSON(fiber.Map{
@@ -409,7 +406,8 @@ func (h *Handler) DisableMFA(c *fiber.Ctx) error {
 // @Param request body map[string]string true "Password for verification"
 // @Success 200 {object} MFASetupResponse
 // @Failure 400 {object} ErrorResponse
-// @Failure 401 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse "Wrong password"
+// @Failure 500 {object} ErrorResponse
 // @Router /auth/mfa/backup-codes/regenerate [post]
 func (h *Handler) RegenerateBackupCodes(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
@@ -426,15 +424,32 @@ func (h *Handler) RegenerateBackupCodes(c *fiber.Ctx) error {
 
 	backupCodes, err := h.service.mfa.RegenerateBackupCodes(c.Context(), userID, req.Password)
 	if err != nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(ErrorResponse{
-			Error: err.Error(),
-			Code:  ErrCodeInvalidCredentials,
-		})
+		return mfaError(c, "RegenerateBackupCodes", err)
 	}
 
 	return c.JSON(MFASetupResponse{
 		BackupCodes: backupCodes,
 	})
+}
+
+// mfaError answers an MFA management error. Expected failures get their own
+// status and code; anything else is logged and answered with a generic 500.
+func mfaError(c *fiber.Ctx, op string, err error) error {
+	status, code := fiber.StatusInternalServerError, ErrCodeInternalError
+	switch {
+	case errors.Is(err, ErrInvalidMFACode):
+		status, code = fiber.StatusBadRequest, ErrCodeInvalidMFACode
+	case errors.Is(err, ErrInvalidPassword):
+		status, code = fiber.StatusUnauthorized, ErrCodeInvalidCredentials
+	case errors.Is(err, ErrMFAAlreadyEnabled):
+		status, code = fiber.StatusConflict, ErrCodeMFAAlreadyEnabled
+	case errors.Is(err, ErrMFANotEnabled):
+		status, code = fiber.StatusBadRequest, ErrCodeMFANotEnabled
+	default:
+		utils.LogRequestError(c, op+": failed", err)
+		return c.Status(status).JSON(ErrorResponse{Error: "MFA request failed", Code: code})
+	}
+	return c.Status(status).JSON(ErrorResponse{Error: err.Error(), Code: code})
 }
 
 // RequestPasswordReset always returns the same message. For a known email it

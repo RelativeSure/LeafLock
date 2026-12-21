@@ -15,6 +15,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pquerna/otp/totp"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
@@ -37,6 +38,7 @@ type apiFixture struct {
 type apiUser struct {
 	id    uuid.UUID
 	token string
+	creds string // login body
 }
 
 func newAPIFixture(t *testing.T) apiFixture {
@@ -59,6 +61,8 @@ func newAPIFixture(t *testing.T) apiFixture {
 		AllowedOrigins: []string{"*"},
 		AuthSecret:     strings.Repeat("r", 32),
 		Environment:    "development",
+		// The MFA test makes more auth-tier requests than the normal limit allows
+		RateLimitMode: appconfig.RateLimitModeRelaxed,
 	}
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
 	setupRoutes(app, pool, rdb, cfg, time.Now(), appserver.NewReadyState(nil, cfg, rdb))
@@ -115,7 +119,7 @@ func (f apiFixture) user(t *testing.T, isAdmin bool) apiUser {
 	}
 	require.Equal(t, 200, f.do(t, "POST", "/auth/login", "", creds, &login))
 	require.NotEmpty(t, login.Token)
-	return apiUser{id: id, token: login.Token}
+	return apiUser{id: id, token: login.Token, creds: creds}
 }
 
 func (f apiFixture) notification(t *testing.T, userID uuid.UUID, title string) uuid.UUID {
@@ -311,4 +315,102 @@ func TestAuditLogsAPI(t *testing.T) {
 	require.Equal(t, 50, p.Limit, "an invalid limit falls back to 50")
 	require.Equal(t, 0, p.Offset)
 	require.Len(t, actions(p), 5)
+}
+
+func TestMFAAPI(t *testing.T) {
+	f := newAPIFixture(t)
+	u := f.user(t, false)
+
+	status := func() (bool, int) {
+		var s struct {
+			Enabled   bool `json:"mfa_enabled"`
+			Remaining int  `json:"backup_codes_remaining"`
+		}
+		require.Equal(t, 200, f.do(t, "GET", "/auth/mfa/status", u.token, "", &s))
+		return s.Enabled, s.Remaining
+	}
+	code := func(secret string) string {
+		c, err := totp.GenerateCode(secret, time.Now())
+		require.NoError(t, err)
+		return c
+	}
+	var errBody struct {
+		Code string `json:"code"`
+	}
+
+	enabled, _ := status()
+	require.False(t, enabled)
+
+	var setup struct {
+		Secret    string `json:"secret"`
+		QRCodeURL string `json:"qr_code_url"`
+	}
+	require.Equal(t, 200, f.do(t, "POST", "/auth/mfa/setup", u.token, "", &setup))
+	require.True(t, strings.HasPrefix(setup.QRCodeURL, "otpauth://totp/"))
+	enable := func(secret, c string, out any) int {
+		return f.do(t, "POST", "/auth/mfa/enable", u.token, fmt.Sprintf(`{"secret":%q,"code":%q}`, secret, c), out)
+	}
+
+	require.Equal(t, 400, enable(setup.Secret, "000000", &errBody), "a wrong code")
+	require.Equal(t, "INVALID_MFA_CODE", errBody.Code)
+
+	var codes struct {
+		BackupCodes []string `json:"backup_codes"`
+	}
+	require.Equal(t, 200, enable(setup.Secret, code(setup.Secret), &codes))
+	require.Len(t, codes.BackupCodes, 10)
+	enabled, remaining := status()
+	require.True(t, enabled)
+	require.Equal(t, 10, remaining)
+
+	t.Run("a second enrolment can't replace the secret", func(t *testing.T) {
+		var other struct {
+			Secret string `json:"secret"`
+		}
+		require.Equal(t, 200, f.do(t, "POST", "/auth/mfa/setup", u.token, "", &other))
+		require.Equal(t, 409, enable(other.Secret, code(other.Secret), &errBody))
+		require.Equal(t, "MFA_ALREADY_ENABLED", errBody.Code)
+		// The second secret was not stored: its codes are not accepted
+		require.Equal(t, 400, f.do(t, "POST", "/auth/mfa/disable", u.token, `{"code":"`+code(other.Secret)+`"}`, nil))
+	})
+
+	t.Run("new backup codes need the password", func(t *testing.T) {
+		require.Equal(t, 401, f.do(t, "POST", "/auth/mfa/backup-codes/regenerate", u.token, `{"password":"wrong"}`, &errBody))
+		require.Equal(t, "INVALID_CREDENTIALS", errBody.Code)
+		require.Equal(t, 200, f.do(t, "POST", "/auth/mfa/backup-codes/regenerate", u.token,
+			`{"password":"Api-Test-Passw0rd!"}`, &codes))
+		require.Len(t, codes.BackupCodes, 10)
+	})
+
+	t.Run("sign in with a backup code", func(t *testing.T) {
+		var step1 struct {
+			MFARequired  bool   `json:"mfa_required"`
+			SessionToken string `json:"session_token"`
+		}
+		require.Equal(t, 200, f.do(t, "POST", "/auth/login", "", u.creds, &step1))
+		require.True(t, step1.MFARequired)
+
+		// Typed without dashes and in lower case
+		typed := strings.ToLower(strings.ReplaceAll(codes.BackupCodes[1], "-", ""))
+		verify := fmt.Sprintf(`{"session_token":%q,"code":%q}`, step1.SessionToken, typed)
+		var step2 struct {
+			Token string `json:"token"`
+		}
+		require.Equal(t, 200, f.do(t, "POST", "/auth/mfa/verify", "", verify, &step2))
+		require.NotEmpty(t, step2.Token)
+
+		require.Equal(t, 200, f.do(t, "POST", "/auth/login", "", u.creds, &step1))
+		verify = fmt.Sprintf(`{"session_token":%q,"code":%q}`, step1.SessionToken, typed)
+		require.NotEqual(t, 200, f.do(t, "POST", "/auth/mfa/verify", "", verify, nil), "a backup code works once")
+	})
+
+	t.Run("disable with a backup code", func(t *testing.T) {
+		require.Equal(t, 400, f.do(t, "POST", "/auth/mfa/disable", u.token, `{"code":"nope"}`, &errBody))
+		require.Equal(t, "INVALID_MFA_CODE", errBody.Code)
+		require.Equal(t, 200, f.do(t, "POST", "/auth/mfa/disable", u.token, `{"code":"`+codes.BackupCodes[0]+`"}`, nil))
+		enabled, _ := status()
+		require.False(t, enabled)
+		require.Equal(t, 400, f.do(t, "POST", "/auth/mfa/disable", u.token, `{"code":"123456"}`, &errBody))
+		require.Equal(t, "MFA_NOT_ENABLED", errBody.Code)
+	})
 }

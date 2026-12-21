@@ -64,8 +64,7 @@ func TestVerifyBackupCodeSuccess(t *testing.T) {
 	require.NoError(t, err)
 
 	code := mgr.formatBackupCode("ABCDEFGHIJKL")
-	normalized := mgr.normalizeBackupCode(code)
-	hash := mgr.hashBackupCode(normalized, testSalt)
+	hash := mgr.hashBackupCode(code, testSalt) // stored as GenerateBackupCodes stores it
 
 	mdb := &mfaMockDB{
 		queryRowFuncs: []func(dest ...interface{}) error{
@@ -123,8 +122,7 @@ func TestVerifyBackupCodeAlreadyUsed(t *testing.T) {
 	require.NoError(t, err)
 
 	code := mgr.formatBackupCode("MNOPQRSTUVWZ")
-	normalized := mgr.normalizeBackupCode(code)
-	hash := mgr.hashBackupCode(normalized, testSalt)
+	hash := mgr.hashBackupCode(code, testSalt) // stored as GenerateBackupCodes stores it
 
 	mdb := &mfaMockDB{
 		queryRowFuncs: []func(dest ...interface{}) error{
@@ -168,8 +166,7 @@ func TestDisableMFAWithBackupCode(t *testing.T) {
 	}
 
 	code := mgr.formatBackupCode("ZYXWVUTSRQPO")
-	normalized := mgr.normalizeBackupCode(code)
-	hash := mgr.hashBackupCode(normalized, testSalt)
+	hash := mgr.hashBackupCode(code, testSalt) // stored as GenerateBackupCodes stores it
 
 	mdb := &mfaMockDB{
 		queryRowFuncs: []func(dest ...interface{}) error{

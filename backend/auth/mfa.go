@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base32"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -86,10 +87,13 @@ func (mm *MFAManager) GenerateBackupCodes(userSalt []byte) ([]string, [][]byte, 
 	return codes, hashes, nil
 }
 
-// VerifyBackupCode verifies a backup code and marks it as used
+// VerifyBackupCode verifies a backup code and marks it as used. The code may
+// be typed with or without dashes, in any case.
 func (mm *MFAManager) VerifyBackupCode(ctx context.Context, userID uuid.UUID, code string) (bool, error) {
-	// Normalize code
-	normalized := mm.normalizeBackupCode(code)
+	canonical, ok := mm.backupCodeKey(code)
+	if !ok {
+		return false, nil
+	}
 
 	// Get user's backup codes and salt
 	query := `
@@ -113,7 +117,7 @@ func (mm *MFAManager) VerifyBackupCode(ctx context.Context, userID uuid.UUID, co
 	}
 
 	// Check each backup code
-	codeHash := mm.hashBackupCode(normalized, userSalt)
+	codeHash := mm.hashBackupCode(canonical, userSalt)
 	matchedIndex := -1
 
 	for i, storedHash := range backupCodes {
@@ -155,11 +159,20 @@ func (mm *MFAManager) VerifyBackupCode(ctx context.Context, userID uuid.UUID, co
 	return true, nil
 }
 
-// EnableMFA enables MFA for a user
+// Errors the MFA handlers turn into client errors; anything else is a 500.
+var (
+	ErrInvalidMFACode    = errors.New("invalid verification code")
+	ErrMFAAlreadyEnabled = errors.New("MFA is already enabled")
+	ErrMFANotEnabled     = errors.New("MFA is not enabled")
+	ErrInvalidPassword   = errors.New("invalid password")
+)
+
+// EnableMFA turns MFA on. It refuses when MFA is already on: replacing the
+// secret would let anyone holding a session lock the owner out.
 func (mm *MFAManager) EnableMFA(ctx context.Context, userID uuid.UUID, secret string, code string) ([]string, error) {
 	// Verify the TOTP code first
 	if !mm.VerifyTOTP(secret, code) {
-		return nil, fmt.Errorf("invalid verification code")
+		return nil, ErrInvalidMFACode
 	}
 
 	// Encrypt TOTP secret
@@ -189,12 +202,15 @@ func (mm *MFAManager) EnableMFA(ctx context.Context, userID uuid.UUID, secret st
 		    mfa_backup_codes_used = ARRAY[]::bytea[],
 		    mfa_backup_code_salt = $3,
 		    updated_at = NOW()
-		WHERE id = $4
+		WHERE id = $4 AND mfa_enabled = false
 	`
 
-	_, err = mm.db.Exec(ctx, query, encryptedSecret, hashedCodes, userSalt, userID)
+	tag, err := mm.db.Exec(ctx, query, encryptedSecret, hashedCodes, userSalt, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to enable MFA: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, ErrMFAAlreadyEnabled
 	}
 
 	return plainCodes, nil
@@ -212,7 +228,7 @@ func (mm *MFAManager) DisableMFA(ctx context.Context, userID uuid.UUID, code str
 
 	err := mm.db.QueryRow(ctx, query, userID).Scan(&encryptedSecret)
 	if err != nil {
-		return fmt.Errorf("MFA not enabled for user")
+		return ErrMFANotEnabled
 	}
 
 	// Decrypt secret
@@ -226,7 +242,7 @@ func (mm *MFAManager) DisableMFA(ctx context.Context, userID uuid.UUID, code str
 		// Try as backup code
 		valid, err := mm.VerifyBackupCode(ctx, userID, code)
 		if err != nil || !valid {
-			return fmt.Errorf("invalid verification code")
+			return ErrInvalidMFACode
 		}
 	}
 
@@ -262,13 +278,13 @@ func (mm *MFAManager) RegenerateBackupCodes(ctx context.Context, userID uuid.UUI
 
 	err := mm.db.QueryRow(ctx, query, userID).Scan(&passwordHash, &salt)
 	if err != nil {
-		return nil, fmt.Errorf("MFA not enabled for user")
+		return nil, ErrMFANotEnabled
 	}
 
 	// Verify password
 	pm := NewPasswordManager(mm.db)
 	if !pm.VerifyPassword(password, passwordHash, salt) {
-		return nil, fmt.Errorf("invalid password")
+		return nil, ErrInvalidPassword
 	}
 
 	// Generate new per-user salt for backup codes (32 bytes for security)
@@ -372,6 +388,17 @@ func (mm *MFAManager) formatBackupCode(code string) string {
 		code = code + strings.Repeat("0", 12-len(code))
 	}
 	return fmt.Sprintf("%s-%s-%s", code[0:4], code[4:8], code[8:12])
+}
+
+// backupCodeKey turns a typed backup code into the form GenerateBackupCodes
+// hashed: XXXX-XXXX-XXXX. formatBackupCode pads or cuts to 12 characters, so
+// input of any other length is refused here.
+func (mm *MFAManager) backupCodeKey(typed string) (string, bool) {
+	normalized := mm.normalizeBackupCode(typed)
+	if len(normalized) != 12 {
+		return "", false
+	}
+	return mm.formatBackupCode(normalized), true
 }
 
 func (mm *MFAManager) normalizeBackupCode(code string) string {

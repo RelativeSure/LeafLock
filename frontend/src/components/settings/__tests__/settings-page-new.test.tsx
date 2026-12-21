@@ -36,6 +36,7 @@ vi.mock('@/stores/settingsStore', () => ({
 vi.mock('@/stores/notesStore', () => ({ useNotesStore: () => notesStore }))
 vi.mock('@/stores/templatesStore', () => ({ useTemplatesStore: () => templatesStore }))
 vi.mock('@/lib/encryption-context', () => ({ useEncryption: () => ({ isUnlocked: true }) }))
+vi.mock('../two-factor-auth', () => ({ TwoFactorAuth: () => null }))
 vi.mock('@/components/ui/user-avatar', () => ({ UserAvatar: () => <span>avatar</span> }))
 const { authServiceMock } = vi.hoisted(() => ({ authServiceMock: { exportAccountData: vi.fn() } }))
 vi.mock('@/services/api', () => ({ authService: authServiceMock }))
