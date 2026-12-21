@@ -38,7 +38,7 @@ rm:
 
 # Runs in the Playwright image on the frontend container's network, so nothing is installed locally.
 # Reports land in frontend/test-results and frontend/playwright-report. The whole run is capped at 15 minutes.
-PLAYWRIGHT_IMAGE ?= mcr.microsoft.com/playwright:v1.57.0-noble
+PLAYWRIGHT_IMAGE ?= mcr.microsoft.com/playwright:v1.66.1-noble
 e2e:
 	docker run --rm --network container:leaflock-frontend -e CI \
 		-v "$(CURDIR)/frontend:/src:ro" \

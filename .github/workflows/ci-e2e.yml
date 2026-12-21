@@ -9,6 +9,7 @@ on:
       - 'frontend/**'
       - 'backend/**'
       - 'docker-compose.yml'
+      - 'Makefile'
       - '.github/workflows/ci-e2e.yml'
   push:
     branches: [main, master]
@@ -16,6 +17,7 @@ on:
       - 'frontend/**'
       - 'backend/**'
       - 'docker-compose.yml'
+      - 'Makefile'
       - '.github/workflows/ci-e2e.yml'
   workflow_dispatch:
 
