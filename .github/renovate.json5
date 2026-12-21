@@ -32,6 +32,15 @@
       ],
     },
     {
+      description: 'CI must test with the Go version the images are built with: update setup-go and both golang images together',
+      groupName: 'Go',
+      matchDepNames: [
+        'go',
+        'golang',
+        'docker.io/golang',
+      ],
+    },
+    {
       matchCategories: [
         'docker',
       ],
