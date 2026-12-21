@@ -3,7 +3,9 @@
   prConcurrentLimit: 5,
   prHourlyLimit: 10,
   rebaseWhen: 'behind-base-branch',
-  dependencyDashboard: true,
+  dependencyDashboard: {
+    enabled: true,
+  },
   pinDigests: false,
   gomod: {
     enabled: true,
