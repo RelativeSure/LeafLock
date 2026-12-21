@@ -4,6 +4,15 @@ export const ENCRYPTION_VERSION = 1
 export const ENCRYPTION_KEY_STORAGE_KEY = 'encryptionKey'
 export const ENCRYPTION_SALT_STORAGE_KEY = 'encryptionSalt'
 
+// Key derivation settings. Never change them: other values derive a different
+// key from the same password, and every existing note stops decrypting. They
+// are the values libsodium 0.7.15 used for crypto_pwhash_OPSLIMIT_INTERACTIVE,
+// crypto_pwhash_MEMLIMIT_INTERACTIVE and crypto_pwhash_ALG_DEFAULT, written out
+// so that a libsodium upgrade can't change them (#987).
+const PWHASH_OPSLIMIT = 2
+const PWHASH_MEMLIMIT = 64 * 1024 * 1024
+const PWHASH_ALG_ARGON2ID13 = 2
+
 let sodiumReadyPromise: Promise<typeof sodium> | null = null
 
 async function getSodium(): Promise<typeof sodium> {
@@ -108,9 +117,9 @@ export async function deriveKey(password: string, saltInput: string): Promise<st
     s.crypto_aead_xchacha20poly1305_ietf_KEYBYTES,
     password,
     salt,
-    s.crypto_pwhash_OPSLIMIT_INTERACTIVE,
-    s.crypto_pwhash_MEMLIMIT_INTERACTIVE,
-    s.crypto_pwhash_ALG_DEFAULT
+    PWHASH_OPSLIMIT,
+    PWHASH_MEMLIMIT,
+    PWHASH_ALG_ARGON2ID13
   )
   return s.to_base64(keyBytes, s.base64_variants.ORIGINAL)
 }

@@ -2,7 +2,12 @@
 import sodium from 'libsodium-wrappers-sumo'
 import { beforeAll, describe, expect, it } from 'vitest'
 
-import { DecryptionError, decryptTextWithKey, encryptTextWithKey } from '../encryption-utils'
+import {
+  DecryptionError,
+  decryptTextWithKey,
+  deriveKey,
+  encryptTextWithKey,
+} from '../encryption-utils'
 
 // Real libsodium, no mocks: decryption must fail closed (#887)
 describe('note encryption with real libsodium', () => {
@@ -47,5 +52,23 @@ describe('note encryption with real libsodium', () => {
     await expect(decryptTextWithKey('plain text, not ciphertext', key)).rejects.toBeInstanceOf(
       DecryptionError
     )
+  })
+})
+
+// Values made once with libsodium 0.7.15. If an upgrade, or a change to
+// deriveKey, makes these fail, users can no longer open their existing notes.
+describe('notes encrypted with libsodium 0.7.15', () => {
+  const password = 'correct horse battery staple'
+  const salt = 'AAECAwQFBgcICQoLDA0ODw==' // bytes 00 01 02 ... 0f
+  const derived = 'wFzkxN1+DkXuYBHMWdBoreR98bAfwM+c1GeL32ilt7A='
+  const payload =
+    'uQppwzKPA7xXZzDrOhQ+bzr3n8fH67HqSrcSsMPejomLHmsxSNcDInG9HSJ47A2irupEv6krxTAQnhtlpcjasg=='
+
+  it('derives the same key from the same password and salt', async () => {
+    await expect(deriveKey(password, salt)).resolves.toBe(derived)
+  })
+
+  it('still decrypts a note', async () => {
+    await expect(decryptTextWithKey(payload, derived)).resolves.toBe('<p>hello from 0.7.15</p>')
   })
 })
