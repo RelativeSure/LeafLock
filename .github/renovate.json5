@@ -42,6 +42,14 @@
       ],
     },
     {
+      description: 'The libsodium packages must have the same version',
+      groupName: 'libsodium',
+      matchPackageNames: [
+        'libsodium-sumo',
+        'libsodium-wrappers-sumo',
+      ],
+    },
+    {
       description: 'CI must test with the Go version the images are built with: update setup-go and both golang images together',
       groupName: 'Go',
       matchDepNames: [
