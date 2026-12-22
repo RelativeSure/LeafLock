@@ -210,7 +210,7 @@ export class ApiClient {
 
   private async toError(response: Response, endpoint: string): Promise<ApiError> {
     const raw = await response.text()
-    let body: ErrorBody | null = null
+    let body: ErrorBody | null
     try {
       body = JSON.parse(raw) as ErrorBody
     } catch {
