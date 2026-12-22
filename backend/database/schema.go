@@ -221,6 +221,18 @@ CREATE TABLE IF NOT EXISTS contact_keys (
 );
 CREATE INDEX IF NOT EXISTS idx_contact_keys_contact ON contact_keys(contact_id);
 
+-- Who lost access to a note by resetting their password, and the permission they
+-- had, until the owner shares it again or dismisses it (#1001). Gives no access.
+CREATE TABLE IF NOT EXISTS lost_access (
+    note_id UUID NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    permission TEXT NOT NULL CHECK (permission IN ('read', 'write')),
+    PRIMARY KEY (note_id, user_id)
+);
+-- Set once the email to the owner was sent, or skipped because they turned emails off
+ALTER TABLE lost_access ADD COLUMN IF NOT EXISTS owner_notified BOOLEAN NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS idx_lost_access_user ON lost_access(user_id);
+
 -- search_index held an HMAC keyword index that nothing ever built; search
 -- runs in the browser on decrypted notes (#861)
 DROP TABLE IF EXISTS search_index;
@@ -693,6 +705,14 @@ INSERT INTO email_templates (name, subject, body_html, body_text, variables) VAL
  '<p>Hi {{user_name}},</p><p>You requested a password reset. Click the link below to reset your password:</p><p><a href="{{reset_url}}">Reset Password</a></p><p>This link expires in 1 hour.</p>',
  'Hi {{user_name}},\n\nYou requested a password reset. Click the link below:\n\n{{reset_url}}\n\nThis link expires in 1 hour.',
  '["user_name", "reset_url"]'::jsonb)
+ON CONFLICT (name) DO NOTHING;
+
+-- E'' strings, so that \n is a line break
+INSERT INTO email_templates (name, subject, body_html, body_text, variables) VALUES
+('access_lost', 'Someone can no longer open your shared notes - LeafLock',
+ '<p>Hi {{owner_name}},</p><p>{{person}} reset their LeafLock password. Their new key can''t open the notes you share with them ({{count}}).</p><p>To share them again, open a marked note in <a href="{{app_url}}">LeafLock</a> and choose See who. First ask {{person}}, outside LeafLock, whether they reset their password.</p>',
+ E'Hi {{owner_name}},\n\n{{person}} reset their LeafLock password. Their new key can''t open the notes you share with them ({{count}}).\n\nTo share them again, open a marked note in LeafLock and choose See who: {{app_url}}\n\nFirst ask {{person}}, outside LeafLock, whether they reset their password.',
+ '["owner_name", "person", "count", "app_url"]'::jsonb)
 ON CONFLICT (name) DO NOTHING;
 
 -- Email notification preferences. Settings' email switch writes email_on_note_shared;

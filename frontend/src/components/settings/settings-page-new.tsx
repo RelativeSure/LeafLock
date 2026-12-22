@@ -376,7 +376,7 @@ export function SettingsPage() {
               <div className="space-y-0.5">
                 <Label htmlFor="email-notifications">Email Notifications</Label>
                 <p className="text-sm text-muted-foreground">
-                  Email me when someone shares a note with me.
+                  Email me when someone shares a note with me, or loses access to a note I share.
                 </p>
               </div>
               <Switch

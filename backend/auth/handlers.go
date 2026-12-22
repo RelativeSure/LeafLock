@@ -24,7 +24,12 @@ type Handler struct {
 	service      *Service
 	emailService EmailService
 	config       *Config
+	// Called in the background after a password reset
+	afterPasswordReset func()
 }
+
+// AfterPasswordReset sets a function to run in the background after each password reset.
+func (h *Handler) AfterPasswordReset(fn func()) { h.afterPasswordReset = fn }
 
 // NewHandler creates a new auth handler
 func NewHandler(service *Service, emailService EmailService, config *Config) *Handler {
@@ -590,6 +595,10 @@ func (h *Handler) ConfirmPasswordReset(c *fiber.Ctx) error {
 			Error: err.Error(),
 			Code:  ErrCodeInvalidToken,
 		})
+	}
+
+	if h.afterPasswordReset != nil {
+		go h.afterPasswordReset()
 	}
 
 	return c.JSON(fiber.Map{

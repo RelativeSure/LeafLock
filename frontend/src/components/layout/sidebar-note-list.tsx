@@ -39,6 +39,7 @@ import {
   X,
   ListChecks,
   Users,
+  UserX,
 } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { BulkActionsBar } from './bulk-actions-bar'
@@ -345,6 +346,12 @@ export function SidebarNoteList() {
                             <Users
                               className="h-3 w-3 text-muted-foreground shrink-0"
                               aria-label="Shared with others"
+                            />
+                          )}
+                          {note.hasLostAccess && (
+                            <UserX
+                              className="h-3 w-3 text-muted-foreground shrink-0"
+                              aria-label="Someone lost access"
                             />
                           )}
                           {note.encrypted && (

@@ -14,6 +14,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useNotesStore } from '@/stores/notesStore'
 import { useSwipeDrawer } from '@/hooks/use-swipe-drawer'
 import { useNoteIndexSync } from '@/hooks/use-note-index'
+import { useLostAccessRefresh } from '@/hooks/use-lost-access-refresh'
 import { AppSidebar } from './app-sidebar'
 
 // Wider than shadcn's 16rem default so note titles fit in the list
@@ -33,6 +34,7 @@ function AppLayoutContent() {
 
   useSwipeDrawer(isMobile, openMobile, setOpenMobile)
   useNoteIndexSync()
+  useLostAccessRefresh()
 
   return (
     <>

@@ -20,6 +20,14 @@ export interface Collaborator {
   contactKeyEncrypted: string | null
 }
 
+/** Someone who lost access to a note by resetting their password. */
+export interface LostAccess {
+  userId: string
+  email: string
+  /** What they could do before. */
+  permission: SharePermission
+}
+
 interface RawCollaborator {
   user_id: string
   user_email: string
@@ -62,16 +70,40 @@ class SocialService extends ApiClient {
   }
 
   async getCollaborators(noteId: string): Promise<Collaborator[]> {
-    const response = await this.request<{ collaborators?: RawCollaborator[] }>(
-      `/notes/${noteId}/collaborators`
-    )
-    return (response?.collaborators ?? []).map((raw) => ({
+    return (await this.getSharing(noteId)).collaborators
+  }
+
+  /** Who has access to a note, and who lost it. */
+  async getSharing(
+    noteId: string
+  ): Promise<{ collaborators: Collaborator[]; lostAccess: LostAccess[] }> {
+    const response = await this.request<{
+      collaborators?: RawCollaborator[]
+      lost_access?: Pick<RawCollaborator, 'user_id' | 'user_email' | 'permission'>[]
+    }>(`/notes/${noteId}/collaborators`)
+    const collaborators = (response?.collaborators ?? []).map((raw) => ({
       userId: raw.user_id,
       email: raw.user_email,
       permission: raw.permission,
       publicKey: raw.public_key,
       contactKeyEncrypted: raw.contact_key_encrypted ?? null,
     }))
+    const lostAccess = (response?.lost_access ?? []).map((raw) => ({
+      userId: raw.user_id,
+      email: raw.user_email,
+      permission: raw.permission,
+    }))
+    return { collaborators, lostAccess }
+  }
+
+  /** The user's notes that someone lost access to. */
+  async getLostAccessNoteIds(): Promise<string[]> {
+    const response = await this.request<{ note_ids?: string[] }>('/notes/lost-access')
+    return response?.note_ids ?? []
+  }
+
+  async dismissLostAccess(noteId: string, userId: string): Promise<void> {
+    await this.request(`/notes/${noteId}/lost-access/${userId}`, { method: 'DELETE' })
   }
 
   async updateCollaborator(

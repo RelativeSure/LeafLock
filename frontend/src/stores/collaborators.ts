@@ -1,4 +1,9 @@
-import { socialService, type Collaborator, type SharePermission } from '@/services/api'
+import {
+  socialService,
+  type Collaborator,
+  type LostAccess,
+  type SharePermission,
+} from '@/services/api'
 import { encryptContactKey, encryptNoteKeyFor } from '@/lib/encryption-utils'
 import { useAuthStore } from '@/stores/authStore'
 import { confirmNewKeys, findNewKeys, getRememberedKey } from '@/stores/contactKeys'
@@ -12,13 +17,19 @@ export interface PersonWithAccess extends Collaborator {
   rememberedKey: string | null
 }
 
-/** Who has access to one of the user's notes. */
-export async function getPeople(noteId: string): Promise<PersonWithAccess[]> {
+/** Who has access to one of the user's notes, and who lost it. */
+export async function getPeople(
+  noteId: string
+): Promise<{ people: PersonWithAccess[]; lostAccess: LostAccess[] }> {
   await ensureUnlocked()
-  const people = await socialService.getCollaborators(noteId)
-  return Promise.all(
-    people.map(async (person) => ({ ...person, rememberedKey: await getRememberedKey(person) }))
+  const { collaborators, lostAccess } = await socialService.getSharing(noteId)
+  const people = await Promise.all(
+    collaborators.map(async (person) => ({
+      ...person,
+      rememberedKey: await getRememberedKey(person),
+    }))
   )
+  return { people, lostAccess }
 }
 
 /** Gives the account with this email address access to one of the user's notes. */
@@ -50,7 +61,6 @@ export async function shareNoteWith(
       contact_key_encrypted: await encryptContactKey(email, publicKey),
     })
   })
-  useNotesStore.getState().setNoteShared(noteId, true)
 }
 
 /** Takes away someone's access and gives the note a new key (removeAccess). */

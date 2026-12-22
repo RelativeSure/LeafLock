@@ -37,7 +37,7 @@ Code: `frontend/src/lib/encryption-utils.ts`.
 2. Every note and version comes with its `key_encrypted`. The browser opens that with the account key, and the title and content with the note key.
 3. Unlocking opens the account key again, so a wrong password is reported as "Incorrect password".
 
-A password reset removes the account key, the key pair and the remembered public keys, because the new password can't open them. The next login makes new ones, and notes written before the reset stay unreadable.
+A password reset removes the account key, the key pair and the remembered public keys, because the new password can't open them. The next login makes new ones, and notes written before the reset stay unreadable. The user also loses access to notes others share with them. Each owner gets an email (if SMTP is on and they haven't turned emails off), sees a bar above the note, and the share dialog lists who lost access, with **Share again** and **Dismiss** (`lost_access`).
 
 ### Sharing with another account
 

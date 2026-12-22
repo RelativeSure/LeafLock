@@ -44,6 +44,8 @@ export interface Note {
   ownerEmail?: string
   /** Someone besides the owner has access to the note. */
   isShared?: boolean
+  /** Someone lost access to it by resetting their password. Only on the user's own notes. */
+  hasLostAccess?: boolean
   folderId: string | null
   tags: string[]
   encrypted: boolean
@@ -139,6 +141,7 @@ export interface ApiNote {
   permission?: 'owner' | 'read' | 'write'
   owner_email?: string
   is_shared?: boolean
+  has_lost_access?: boolean
   folder_id?: string | null
   folderId?: string | null
   tags?: string[]
@@ -252,6 +255,7 @@ export function normalizeNoteResponse(raw: unknown): Note {
     permission: note.permission,
     ownerEmail: note.owner_email,
     isShared: note.is_shared,
+    hasLostAccess: note.has_lost_access,
     folderId: note.folder_id ?? note.folderId ?? DEFAULT_NOTE_FIELDS.folderId,
     tags,
     encrypted: true,

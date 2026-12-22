@@ -41,6 +41,8 @@ export interface Note {
   ownerEmail?: string
   /** Someone besides the owner has access to the note. */
   isShared?: boolean
+  /** Someone lost access to it by resetting their password. Only on the user's own notes. */
+  hasLostAccess?: boolean
   folderId: string | null
   tags: string[]
   encrypted: boolean

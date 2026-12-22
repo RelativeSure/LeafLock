@@ -1798,6 +1798,44 @@ paths:
       summary: Move a note to a folder
       tags:
       - Folders
+  /notes/{id}/lost-access/{userId}:
+    delete:
+      description: For the owner, when a user lost access by resetting their password
+        and shouldn't get it back
+      parameters:
+      - description: Note ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: User ID
+        in: path
+        name: userId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Invalid note or user ID
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Note not found
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Dismiss that someone lost access to a note
+      tags:
+      - Collaboration
   /notes/{id}/permanent:
     delete:
       description: Permanently delete a note from trash (cannot be recovered)
@@ -2601,6 +2639,21 @@ paths:
       summary: Add and remove tags on notes
       tags:
       - Tags
+  /notes/lost-access:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: note_ids
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List the user's notes that someone lost access to
+      tags:
+      - Collaboration
   /notes/trash:
     get:
       description: Get all deleted notes for the authenticated user

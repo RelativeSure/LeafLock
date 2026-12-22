@@ -7,12 +7,12 @@ import (
 	"html/template"
 	"log"
 	"net/smtp"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/jordan-wright/email"
 	"leaflock/config"
+	"leaflock/templates"
 )
 
 // EmailService handles email sending operations
@@ -115,12 +115,7 @@ func (s *EmailService) SendTemplateEmail(to string, templateName string, data Em
 		data.Year = time.Now().Year()
 	}
 
-	// Load and parse template
-	// Templates follow the convention: templates/emails/{name}.html
-	// This allows easy organization and discovery of email templates.
-	// Read on every send; templates are small and emails are rare.
-	htmlPath := filepath.Join("templates", "emails", templateName+".html")
-	htmlTmpl, err := template.ParseFiles(htmlPath)
+	htmlTmpl, err := template.ParseFS(templates.Emails, "emails/"+templateName+".html")
 	if err != nil {
 		return fmt.Errorf("failed to load email template %s: %w", templateName, err)
 	}

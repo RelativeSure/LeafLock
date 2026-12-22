@@ -61,6 +61,13 @@ func TestPasswordResetDropsKeysAndSharedNotes(t *testing.T) {
 	require.Equal(t, 1, ownKeys)
 	require.Equal(t, 1, sharedKeys, "the owner keeps theirs")
 
+	var lostNote uuid.UUID
+	var permission string
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT note_id, permission FROM lost_access WHERE user_id = $1`, user).Scan(&lostNote, &permission))
+	require.Equal(t, sharedNote, lostNote)
+	require.Equal(t, "write", permission)
+
 	// The owner still remembers the old key, so their browser notices the new one
 	var rememberedBy uuid.UUID
 	require.NoError(t, pool.QueryRow(ctx,

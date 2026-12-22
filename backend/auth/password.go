@@ -265,9 +265,12 @@ func (pm *PasswordManager) CompletePasswordReset(ctx context.Context, token, new
 	}
 
 	// Notes shared with this user were encrypted for the old key pair. Drop them,
-	// so the owners can share them again. The remembered public keys of others were
+	// and tell the owners, who can share them again. The remembered public keys of others were
 	// encrypted with the old account key.
 	for _, query := range []string{
+		`INSERT INTO lost_access (note_id, user_id, permission)
+		 SELECT note_id, user_id, permission FROM collaborations WHERE user_id = $1
+		 ON CONFLICT (note_id, user_id) DO UPDATE SET permission = EXCLUDED.permission`,
 		`DELETE FROM collaborations WHERE user_id = $1`,
 		`DELETE FROM note_keys WHERE user_id = $1 AND sender_public_key IS NOT NULL`,
 		`DELETE FROM contact_keys WHERE user_id = $1`,

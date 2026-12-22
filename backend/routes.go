@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
+	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -138,6 +140,11 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	authService := auth.NewService(db, rdb, config.AuthSecret)
 	authConfig := auth.LoadConfig()
 	authHandler := auth.NewHandler(authService, emailService, authConfig)
+	authHandler.AfterPasswordReset(func() {
+		if err := notificationService.SendAccessLostEmails(context.Background()); err != nil {
+			log.Printf("Failed to email owners about lost access: %v", err)
+		}
+	})
 
 	// Initialize other handlers
 	accountHandler := handlers.NewAccountHandler(db, rdb, handlerCrypto, config)
@@ -202,6 +209,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	protected.Post("/notes/bulk/folder", rateLimits.StandardCRUDLimiter, foldersHandler.BulkMoveNotesToFolder)
 	protected.Post("/notes/bulk/tags", rateLimits.StandardCRUDLimiter, tagsHandler.BulkUpdateNoteTags)
 	protected.Post("/notes", rateLimits.StandardCRUDLimiter, notesHandler.CreateNote)
+	protected.Get("/notes/lost-access", rateLimits.LightweightLimiter, collabHandler.GetLostAccess) // before /notes/:id
 	protected.Get("/notes/:id", rateLimits.StandardCRUDLimiter, notesHandler.GetNote)
 	protected.Put("/notes/:id", rateLimits.StandardCRUDLimiter, notesHandler.UpdateNote)
 	protected.Delete("/notes/:id", rateLimits.StandardCRUDLimiter, notesHandler.DeleteNote)
@@ -241,6 +249,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	protected.Post("/notes/:id/share/recipient", rateLimits.CollaborationLimiter, collabHandler.FindRecipient)
 	protected.Put("/notes/:id/collaborators/:userId", rateLimits.CollaborationLimiter, collabHandler.UpdateCollaborator)
 	protected.Post("/notes/:id/collaborators/:userId/remove", rateLimits.CollaborationLimiter, collabHandler.RemoveCollaborator)
+	protected.Delete("/notes/:id/lost-access/:userId", rateLimits.CollaborationLimiter, collabHandler.DismissLostAccess)
 	protected.Get("/collaborations", rateLimits.CollaborationLimiter, collabHandler.GetSharedNotes)
 
 	// Share link routes (protected) - Tier 2: Aggressive limiting for share link creation

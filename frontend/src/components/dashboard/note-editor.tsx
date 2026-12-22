@@ -26,6 +26,7 @@ import { SharedNoteBar } from './shared-note-bar'
 import { NoteActionsMenu } from './note-actions-menu'
 import { NoteOwnerTools } from './note-owner-tools'
 import { NoteConflictAlert } from './note-conflict-alert'
+import { LostAccessBar } from './lost-access-bar'
 import { EncryptionUnlockDialog } from './encryption-unlock-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 // Temporarily disable version history dialog to isolate post-login crash
@@ -583,6 +584,10 @@ export function NoteEditor() {
   return (
     <div className="flex-1 flex flex-col h-full bg-background">
       {sharedWithMe && <SharedNoteBar key={selectedNote.id} note={selectedNote} />}
+      <LostAccessBar
+        note={selectedNote}
+        onReview={() => void settleSaves().then(() => setIsSharePeopleOpen(true))}
+      />
       {/* Toolbar - Responsive */}
       <div className="border-b border-border p-2 sm:p-4 flex items-center justify-between gap-2 sm:gap-4 flex-shrink-0 overflow-x-auto">
         <div className="flex items-center gap-2 flex-1 flex-wrap">
