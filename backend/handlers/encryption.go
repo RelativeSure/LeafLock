@@ -1,3 +1,3 @@
 package handlers
 
-const defaultEncryptionVersion = 1
+const defaultEncryptionVersion = 2

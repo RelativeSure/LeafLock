@@ -53,7 +53,7 @@ type sessionManager interface {
 	GetSession(ctx context.Context, token string) (*Session, error)
 }
 
-const defaultEncryptionVersion = 1
+const defaultEncryptionVersion = 2
 
 // NewService creates the auth service. MFA secrets and sessions are encrypted
 // with keys derived from systemSecret (AUTH_SECRET).
@@ -90,20 +90,6 @@ func (s *Service) Register(ctx context.Context, email, password string) (*AuthRe
 	// Hash password
 	passwordHash := s.password.HashPassword(password, salt)
 
-	// Generate master key (32 bytes)
-	masterKey := make([]byte, 32)
-	if _, err := rand.Read(masterKey); err != nil {
-		return nil, fmt.Errorf("failed to generate master key: %w", err)
-	}
-
-	// Derive key from password for encrypting master key
-	derivedKey := s.password.DeriveKeyBytes(password, salt) // Get raw key bytes
-	tempCrypto := appcrypto.NewCryptoService(derivedKey)
-	masterKeyEncrypted, err := tempCrypto.EncryptBytes(masterKey)
-	if err != nil {
-		return nil, fmt.Errorf("failed to encrypt master key: %w", err)
-	}
-
 	// Create email hashes
 	emailBytes := []byte(strings.ToLower(strings.TrimSpace(email)))
 	emailHash := sha256.Sum256(emailBytes)
@@ -128,15 +114,15 @@ func (s *Service) Register(ctx context.Context, email, password string) (*AuthRe
 	insertUserQuery := `
 		INSERT INTO users (
 			id, email_hash, email_plaintext, email_search_hash,
-			password_hash, salt, master_key_encrypted,
+			password_hash, salt,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+		) VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
 		RETURNING id
 	`
 
 	err = tx.QueryRow(ctx, insertUserQuery,
 		userID, emailHash[:], email, searchHash[:],
-		passwordHash, salt, masterKeyEncrypted,
+		passwordHash, salt,
 	).Scan(&userID)
 	if err != nil {
 		if strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "unique") {
@@ -162,30 +148,12 @@ func (s *Service) Register(ctx context.Context, email, password string) (*AuthRe
 
 	// Create default workspace
 	workspaceID := uuid.Must(uuid.NewV7())
-	workspaceKey := make([]byte, 32)
-	if _, err := rand.Read(workspaceKey); err != nil {
-		return nil, fmt.Errorf("failed to generate workspace key: %w", err)
-	}
-
-	// Encrypt workspace key with master key
-	workspaceCrypto := appcrypto.NewCryptoService(masterKey)
-	workspaceKeyEncrypted, err := workspaceCrypto.EncryptBytes(workspaceKey)
-	if err != nil {
-		return nil, fmt.Errorf("failed to encrypt workspace key: %w", err)
-	}
-
-	// Encrypt workspace name
-	workspaceName := []byte("My Workspace")
-	workspaceNameEncrypted, err := workspaceCrypto.EncryptBytes(workspaceName)
-	if err != nil {
-		return nil, fmt.Errorf("failed to encrypt workspace name: %w", err)
-	}
 
 	insertWorkspaceQuery := `
-		INSERT INTO workspaces (id, name_encrypted, owner_id, encryption_key_encrypted)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO workspaces (id, owner_id)
+		VALUES ($1, $2)
 	`
-	_, err = tx.Exec(ctx, insertWorkspaceQuery, workspaceID, workspaceNameEncrypted, userID, workspaceKeyEncrypted)
+	_, err = tx.Exec(ctx, insertWorkspaceQuery, workspaceID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create workspace: %w", err)
 	}

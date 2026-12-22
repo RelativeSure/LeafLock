@@ -14,7 +14,10 @@ vi.mock('@/stores/notesStore')
 vi.mock('@/hooks/use-toast')
 vi.mock('@/lib/encryption-context', () => ({
   useEncryption: () => ({
-    decryptText: (text: string) => Promise.resolve(text),
+    decryptNote: async (n: { title: string; content: string }) => ({
+      title: n.title,
+      content: n.content,
+    }),
     isUnlocked: true,
   }),
 }))

@@ -65,8 +65,11 @@ Metrics: with `ENABLE_METRICS=true`, Prometheus metrics are at `/metrics` on a s
 - WebSocket: `/ws?note_id=<uuid>&token=<session token>`, validated during the HTTP upgrade.
 
 **Encryption**
-- Notes are encrypted in the browser with a key derived from the user's password and the `encryption_salt` returned by `/auth/login` (`frontend/src/lib/encryption-utils.ts`). The server must never receive plaintext note content.
-- The derived key lives only in `sessionStorage` (cleared when the tab closes, on logout and on a 401); never write it to `localStorage`, IndexedDB or logs, and never log the salt.
+- Keys (`frontend/src/lib/encryption-utils.ts`, #837): the password and the `encryption_salt` from `/auth/login` give the password key, which encrypts the account key (`users.account_key_encrypted`), which encrypts one random key per note (`note_keys`). The browser makes all of them. The server must never receive plaintext note content or an unencrypted key.
+- Only a login creates the account key (`authService.loadAccountKey`), because the server has just checked the password. Unlocking must never create one: a mistyped password would encrypt it for good. `PUT /account/keys` refuses to replace a key.
+- Every ciphertext has a label (associated data, `LABEL` in `encryption-utils.ts`), so a title can't be served as content. Changing a label makes existing data unreadable.
+- The stores take plaintext and encrypt it (`createNote`, `updateNote`); read a note or a version with `decryptNote` from `useEncryption()`, or `decryptNoteWithStoredKey` outside React.
+- The account key lives only in `sessionStorage` (cleared when the tab closes, on logout and on a 401); never write it to `localStorage`, IndexedDB or logs, and never log the salt.
 - Never fall back to plaintext. Without a key, encryption helpers throw `EncryptionLockedError`; a payload that fails to decrypt throws `DecryptionError` (#887) and must never be displayed as text. Code that creates encrypted data calls `ensureUnlocked()` (`stores/unlockStore.ts`) first: it opens the single `UnlockPrompt` mounted in `protected-layout.tsx` and rejects with `EncryptionLockedError` if the user cancels. Treat that rejection as a quiet cancel, not an error.
 - `AUTH_SECRET` keys sessions, MFA secrets and server-side encryption of share links and templates. It's required (≥32 chars) when `APP_ENV=production`. Changing it logs everyone out and makes those unreadable.
 
@@ -75,7 +78,8 @@ Metrics: with `ENABLE_METRICS=true`, Prometheus metrics are at `/metrics` on a s
 - Any schema change **must** bump `MigrationSchemaVersion` in `backend/database/database.go` (format `YYYY.MM.DD.NNN`). Existing deployments skip migrations when the version is unchanged.
 - Row IDs come from PostgreSQL's built-in `uuidv7()` (PostgreSQL 18+, checked at startup); Go code that makes a row ID uses `uuid.Must(uuid.NewV7())`. A v7 ID reveals its creation time, so never use a row ID as a secret or capability.
 - Notes belong to users through `workspaces.owner_id` (there is no `notes.user_id`). The user's email column is `email_plaintext`.
-- Note history (`handlers/note_versions.go`): a save keeps the state it replaces as a version only when the newest version is over 5 minutes old (`versionSnapshotInterval`); a restore always keeps it. Versions are pruned to `notes.retention_policy` (10, 20 or 50). `content_hash` is SHA-256 of the ciphertext: it runs on every save, so never use a slow hash there.
+- Note history (`handlers/note_versions.go`): a save keeps the state it replaces as a version only when the newest version is over 5 minutes old (`versionSnapshotInterval`); a restore always keeps it, and takes the version's text encrypted again by the browser with the note's current key. Versions are pruned to `notes.retention_policy` (10, 20 or 50). `content_hash` is SHA-256 of the ciphertext: it runs on every save, so never use a slow hash there.
+- `key_epoch` on `notes` and `note_versions` says which `note_keys` row encrypted them. Join on it and return `key_encrypted` with every note or version you return. Nothing raises the epoch yet (#837).
 
 **Rate limiting and client IP** (`backend/middleware/rate_limit.go`, `backend/utils/network.go`)
 - Redis fixed-window limiters per tier, keyed `rl:<tier>:<ip>` by `tierKey()`. Every tier needs its own prefix, otherwise tiers share one counter.
@@ -138,4 +142,4 @@ Run checks for what you touched, and report real output:
 
 ## Known gaps
 
-Open issues worth knowing before you build on these areas: #837 (sharing can't work under the current encryption; decide whether to redesign or remove it).
+Open issues worth knowing before you build on these areas: #837 (sharing can't work yet: notes have their own keys, but share links and collaborators don't get them. The design is in the issue).

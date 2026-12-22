@@ -4,7 +4,7 @@ import { exportNotes, exportToHTML } from '../export-utils'
 
 // Tests store plaintext as the "ciphertext"; decryption returns it as is
 vi.mock('../encryption-utils', () => ({
-  decryptTextWithStoredKey: vi.fn(async (text: string) => text),
+  decryptNoteWithStoredKey: vi.fn(async ({ title, content }: Note) => ({ title, content })),
 }))
 
 const note = (id: string, title: string, content: string): Note =>

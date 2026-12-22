@@ -17,6 +17,7 @@ function buildNotePayload(note: Partial<Note>) {
   return {
     title_encrypted: note.title || '',
     content_encrypted: note.content || '',
+    ...(note.keyEncrypted ? { key_encrypted: note.keyEncrypted } : {}),
     encryption_version: note.encryptionVersion,
     ...(note.pinned !== undefined ? { is_pinned: note.pinned } : {}),
     ...(note.pinnedOrder !== undefined ? { pinned_order: note.pinnedOrder } : {}),
@@ -232,11 +233,24 @@ class ContentService extends ApiClient {
     return normalizeNoteVersion(response, noteId)
   }
 
-  /** Restores the note to `versionNumber`. The server answers `{ message }`, not the note. */
-  async restoreNoteVersion(noteId: string, versionNumber: number): Promise<string> {
+  /**
+   * Restores the note to `versionNumber`. Takes the version's title and content
+   * encrypted with the note's current key. The server answers `{ message }`.
+   */
+  async restoreNoteVersion(
+    noteId: string,
+    versionNumber: number,
+    encrypted: { title: string; content: string }
+  ): Promise<string> {
     const response = await this.request<{ message?: string }>(
       `/notes/${noteId}/versions/${versionNumber}`,
-      { method: 'POST' }
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          title_encrypted: encrypted.title,
+          content_encrypted: encrypted.content,
+        }),
+      }
     )
     return response?.message ?? ''
   }

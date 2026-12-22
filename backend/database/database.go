@@ -18,7 +18,7 @@ import (
 )
 
 // MigrationSchemaVersion tracks the current schema version
-const MigrationSchemaVersion = "2026.12.18.002" // drop the unused pgcrypto and pg_trgm extensions
+const MigrationSchemaVersion = "2026.12.22.001" // account key and per-note keys (#837)
 
 // minServerVersionNum is PostgreSQL 18, the first release with uuidv7(),
 // which the schema uses for every row ID (#862).

@@ -88,8 +88,8 @@ func (f sessionFixture) user(t *testing.T, isAdmin bool) (uuid.UUID, string) {
 	email := fmt.Sprintf("session-%s@example.com", uuid.NewString())
 	var id uuid.UUID
 	require.NoError(t, f.pool.QueryRow(ctx, `
-		INSERT INTO users (email_plaintext, email_hash, password_hash, salt, master_key_encrypted, is_admin)
-		VALUES ($1, sha256(convert_to($1, 'UTF8')), 'x', 'salt', 'key', $2) RETURNING id`,
+		INSERT INTO users (email_plaintext, email_hash, password_hash, salt, is_admin)
+		VALUES ($1, sha256(convert_to($1, 'UTF8')), 'x', 'salt', $2) RETURNING id`,
 		email, isAdmin).Scan(&id))
 	t.Cleanup(func() { _, _ = f.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id) })
 	_, token, err := f.session.CreateSession(ctx, id, "127.0.0.1", "test", true)

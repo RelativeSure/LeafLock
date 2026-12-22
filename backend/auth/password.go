@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"time"
 
-	appcrypto "leaflock/crypto"
 	"leaflock/database"
 	"leaflock/utils"
 
@@ -243,29 +242,6 @@ func (pm *PasswordManager) CompletePasswordReset(ctx context.Context, token, new
 	// Hash new password
 	passwordHash := pm.HashPassword(newPassword, salt)
 
-	// Generate new master key (user will need to re-encrypt their data)
-	masterKey := make([]byte, 32)
-	if _, err := rand.Read(masterKey); err != nil {
-		return fmt.Errorf("failed to generate master key: %w", err)
-	}
-
-	// Derive key from new password
-	derivedKey := argon2.IDKey(
-		[]byte(newPassword),
-		salt,
-		Argon2Time,
-		Argon2Memory,
-		Argon2Threads,
-		Argon2KeyLength,
-	)
-
-	// Encrypt master key with derived key
-	tempCrypto := appcrypto.NewCryptoService(derivedKey)
-	masterKeyEncrypted, err := tempCrypto.EncryptBytes(masterKey)
-	if err != nil {
-		return fmt.Errorf("failed to encrypt master key: %w", err)
-	}
-
 	// Begin transaction
 	tx, err := pm.db.Begin(ctx)
 	if err != nil {
@@ -275,13 +251,14 @@ func (pm *PasswordManager) CompletePasswordReset(ctx context.Context, token, new
 		_ = tx.Rollback(ctx)
 	}()
 
-	// Update user password
+	// The new password can't decrypt the account key, so drop it: the browser
+	// makes a new one at the next login. Existing notes stay unreadable.
 	updateQuery := `
 		UPDATE users
-		SET password_hash = $1, salt = $2, master_key_encrypted = $3, updated_at = NOW()
-		WHERE id = $4
+		SET password_hash = $1, salt = $2, account_key_encrypted = NULL, updated_at = NOW()
+		WHERE id = $3
 	`
-	_, err = tx.Exec(ctx, updateQuery, passwordHash, salt, masterKeyEncrypted, userID)
+	_, err = tx.Exec(ctx, updateQuery, passwordHash, salt, userID)
 	if err != nil {
 		return fmt.Errorf("failed to update password: %w", err)
 	}

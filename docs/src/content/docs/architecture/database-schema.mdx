@@ -22,13 +22,16 @@ Run `psql -d leaflock -f schema.sql` with the exported `DatabaseSchema` string t
 
 <CardGrid columns={2}>
   <Card title="users" icon="user">
-    Stores hashed identifiers, encrypted email, Argon2id password hash, MFA secrets, and RSA key pairs. Enforces login throttling (`failed_attempts`, `locked_until`) and storage quotas.
+    Stores the email address and its hashes, the Argon2id password hash, the encrypted account key and MFA secrets. Enforces login throttling (`failed_attempts`, `locked_until`) and storage quotas.
   </Card>
   <Card title="workspaces" icon="layout">
-    Each workspace holds an encrypted AES key per owner. Notes inherit workspace membership for key rotation.
+    One per user, created at registration. Notes belong to a user through `workspaces.owner_id`.
   </Card>
   <Card title="notes & note_versions" icon="document">
-    Notes keep encrypted title/content + integrity hash. Version table tracks every edit for rollback.
+    Notes keep encrypted title/content + integrity hash. `note_versions` keeps earlier states, at most one per 5 minutes of editing.
+  </Card>
+  <Card title="note_keys" icon="seti:lock">
+    Each note's own key, encrypted with the account key of a user who can read it. `key_epoch` on notes and versions says which key encrypted the row.
   </Card>
   <Card title="share_links" icon="link">
     Share links: a SHA-256 of each token (never the token), permission, optional Argon2id password, usage counter and expiry.
@@ -50,7 +53,7 @@ CREATE TABLE users (
     email_search_hash BYTEA UNIQUE,
     password_hash TEXT NOT NULL,          -- Argon2id
     salt BYTEA NOT NULL,
-    master_key_encrypted BYTEA NOT NULL,
+    account_key_encrypted BYTEA,          -- from the browser; NULL until the first login
     mfa_secret_encrypted BYTEA,           -- server key (AUTH_SECRET)
     mfa_enabled BOOLEAN DEFAULT false,
     failed_attempts INT DEFAULT 0,
@@ -73,7 +76,8 @@ CREATE INDEX idx_users_email_search_hash
 ## Encrypted Relationships
 
 - `notes.folder_id`, `notes.template_id`, and `notes.parent_id` are nullable but preserve referential integrity with `ON DELETE SET NULL`.
-- `collaborations` stores note keys encrypted with collaborator public keys; this table is the source of truth for WebSocket authorization.
+- `note_keys` holds the note keys; a row goes when its note or user is deleted.
+- `collaborations` decides who may join a note's WebSocket. Its `key_encrypted` is unused: sharing with collaborators doesn't work yet ([#837](https://github.com/RelativeSure/LeafLock/issues/837)).
 
 <Code
   code={`CREATE TABLE collaborations (

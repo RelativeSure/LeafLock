@@ -1,6 +1,7 @@
 import sodium from 'libsodium-wrappers-sumo'
 
-export const ENCRYPTION_VERSION = 1
+// 2: each note has its own key (#837). 1 used the password-derived key directly.
+export const ENCRYPTION_VERSION = 2
 export const ENCRYPTION_KEY_STORAGE_KEY = 'encryptionKey'
 export const ENCRYPTION_SALT_STORAGE_KEY = 'encryptionSalt'
 
@@ -124,12 +125,26 @@ export async function deriveKey(password: string, saltInput: string): Promise<st
   return s.to_base64(keyBytes, s.base64_variants.ORIGINAL)
 }
 
-export async function encryptTextWithKey(plaintext: string, keyBase64: string): Promise<string> {
-  const s = await getSodium()
+// Labels passed to the cipher as associated data. Decryption fails when the
+// label differs, so the server can't return one kind of value as another, for
+// example a title as content (#837).
+const LABEL = {
+  accountKey: 'leaflock:v2:account-key',
+  noteKey: 'leaflock:v2:note-key',
+  title: 'leaflock:v2:title',
+  content: 'leaflock:v2:content',
+} as const
+
+/** Returns base64(nonce || ciphertext). */
+function seal(
+  s: typeof sodium,
+  message: Uint8Array,
+  keyBase64: string,
+  label: string | null
+): string {
   const key = s.from_base64(keyBase64, s.base64_variants.ORIGINAL)
   const nonce = s.randombytes_buf(s.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES)
-  const message = s.from_string(plaintext)
-  const ciphertext = s.crypto_aead_xchacha20poly1305_ietf_encrypt(message, null, null, nonce, key)
+  const ciphertext = s.crypto_aead_xchacha20poly1305_ietf_encrypt(message, label, null, nonce, key)
 
   const combined = new Uint8Array(nonce.length + ciphertext.length)
   combined.set(nonce)
@@ -139,16 +154,17 @@ export async function encryptTextWithKey(plaintext: string, keyBase64: string): 
 }
 
 /**
- * Decrypt base64(nonce || ciphertext) with the note key. Throws
- * DecryptionError when the payload isn't valid ciphertext for this key (wrong
- * key, tampered or truncated data). It never returns the payload as plaintext
- * (#887): the AEAD tag is what proves the text came from someone with the key.
+ * Reverses seal(). Throws DecryptionError when the payload isn't valid
+ * ciphertext for this key and label (wrong key, tampered or truncated data).
+ * It never returns the payload as plaintext (#887): the AEAD tag is what proves
+ * the text came from someone with the key.
  */
-export async function decryptTextWithKey(
+function open(
+  s: typeof sodium,
   payloadBase64: string,
-  keyBase64: string
-): Promise<string> {
-  const s = await getSodium()
+  keyBase64: string,
+  label: string | null
+): Uint8Array {
   const key = s.from_base64(keyBase64, s.base64_variants.ORIGINAL)
   let payload: Uint8Array
   try {
@@ -160,22 +176,97 @@ export async function decryptTextWithKey(
   if (payload.length < nonceLength + s.crypto_aead_xchacha20poly1305_ietf_ABYTES) {
     throw new DecryptionError('The stored data is too short to be ciphertext')
   }
-  let message: Uint8Array
   try {
-    message = s.crypto_aead_xchacha20poly1305_ietf_decrypt(
+    return s.crypto_aead_xchacha20poly1305_ietf_decrypt(
       null,
       payload.slice(nonceLength),
-      null,
+      label,
       payload.slice(0, nonceLength),
       key
     )
   } catch {
     throw new DecryptionError()
   }
-  return s.to_string(message)
 }
 
-// The derived key lives in sessionStorage: it survives a reload but is gone
+export async function encryptTextWithKey(
+  plaintext: string,
+  keyBase64: string,
+  label: string | null = null
+): Promise<string> {
+  const s = await getSodium()
+  return seal(s, s.from_string(plaintext), keyBase64, label)
+}
+
+/** Decrypts what encryptTextWithKey made with the same key and label, or throws DecryptionError. */
+export async function decryptTextWithKey(
+  payloadBase64: string,
+  keyBase64: string,
+  label: string | null = null
+): Promise<string> {
+  const s = await getSodium()
+  return s.to_string(open(s, payloadBase64, keyBase64, label))
+}
+
+/** A new random key, and the same key encrypted with `wrappingKey`. */
+async function createKey(
+  wrappingKey: string,
+  label: string
+): Promise<{ key: string; encrypted: string }> {
+  const s = await getSodium()
+  const bytes = s.randombytes_buf(s.crypto_aead_xchacha20poly1305_ietf_KEYBYTES)
+  return {
+    key: s.to_base64(bytes, s.base64_variants.ORIGINAL),
+    encrypted: seal(s, bytes, wrappingKey, label),
+  }
+}
+
+async function openKey(encrypted: string, wrappingKey: string, label: string): Promise<string> {
+  const s = await getSodium()
+  return s.to_base64(open(s, encrypted, wrappingKey, label), s.base64_variants.ORIGINAL)
+}
+
+/** Makes the account key, which encrypts the user's note keys. Done once, at the first login. */
+export async function createAccountKey(
+  passwordKey: string
+): Promise<{ accountKey: string; accountKeyEncrypted: string }> {
+  const { key, encrypted } = await createKey(passwordKey, LABEL.accountKey)
+  return { accountKey: key, accountKeyEncrypted: encrypted }
+}
+
+/** Decrypts the account key with the password-derived key. A wrong password throws DecryptionError. */
+export async function openAccountKey(
+  accountKeyEncrypted: string,
+  passwordKey: string
+): Promise<string> {
+  return openKey(accountKeyEncrypted, passwordKey, LABEL.accountKey)
+}
+
+/** A note or note version as stored: ciphertext, and the note key encrypted with the account key. */
+export interface EncryptedNote {
+  title: string
+  content: string
+  keyEncrypted?: string | null
+}
+
+/** Decrypts a note's title and content, or throws DecryptionError. */
+export async function decryptNoteWithKey(
+  note: EncryptedNote,
+  accountKey: string
+): Promise<{ title: string; content: string }> {
+  // An unsaved draft: nothing is encrypted yet
+  if (!note.title && !note.content) return { title: '', content: '' }
+  if (!note.keyEncrypted) {
+    throw new DecryptionError('This note has no key')
+  }
+  const noteKey = await openKey(note.keyEncrypted, accountKey, LABEL.noteKey)
+  return {
+    title: note.title ? await decryptTextWithKey(note.title, noteKey, LABEL.title) : '',
+    content: note.content ? await decryptTextWithKey(note.content, noteKey, LABEL.content) : '',
+  }
+}
+
+// The account key lives in sessionStorage: it survives a reload but is gone
 // when the tab closes, so it never sits on disk between sessions. Each tab
 // unlocks on its own. Older builds kept it in localStorage; that copy is
 // removed on first use.
@@ -297,10 +388,6 @@ export async function setStoredSalt(saltInput: string) {
   window.localStorage.setItem(ENCRYPTION_SALT_STORAGE_KEY, toStore)
 }
 
-/**
- * Thrown when content would have to leave the browser without an encryption
- * key. Callers should ask the user to unlock instead of saving.
- */
 /** The data can't be decrypted with this key: wrong key, or tampered or corrupt data. */
 export class DecryptionError extends Error {
   constructor(message = 'This data could not be decrypted with your key') {
@@ -309,6 +396,10 @@ export class DecryptionError extends Error {
   }
 }
 
+/**
+ * Thrown when a note has to be encrypted or decrypted while no key is loaded.
+ * Callers should ask the user to unlock.
+ */
 export class EncryptionLockedError extends Error {
   constructor(message = 'Unlock encryption before saving notes') {
     super(message)
@@ -316,20 +407,49 @@ export class EncryptionLockedError extends Error {
   }
 }
 
-export async function encryptTextWithStoredKey(plaintext: string): Promise<string> {
+function requireStoredKey(): string {
   const key = getStoredKey()
   if (!key) {
     throw new EncryptionLockedError()
   }
-  return encryptTextWithKey(plaintext, key)
+  return key
 }
 
-export async function decryptTextWithStoredKey(payloadBase64: string): Promise<string> {
-  const key = getStoredKey()
-  if (!key) {
-    throw new Error('Encryption key not available')
+/** Encrypts a new note with a new key of its own. */
+export async function encryptNewNote(note: {
+  title: string
+  content: string
+}): Promise<{ title: string; content: string; keyEncrypted: string }> {
+  const { key, encrypted } = await createKey(requireStoredKey(), LABEL.noteKey)
+  return {
+    title: await encryptTextWithKey(note.title, key, LABEL.title),
+    content: await encryptTextWithKey(note.content, key, LABEL.content),
+    keyEncrypted: encrypted,
   }
-  return decryptTextWithKey(payloadBase64, key)
+}
+
+/** Encrypts the given fields with an existing note's key. Fields left out stay undefined. */
+export async function encryptNoteChanges(
+  keyEncrypted: string | null | undefined,
+  changes: { title?: string; content?: string }
+): Promise<{ title?: string; content?: string }> {
+  const accountKey = requireStoredKey()
+  if (!keyEncrypted) {
+    throw new DecryptionError('This note has no key')
+  }
+  const noteKey = await openKey(keyEncrypted, accountKey, LABEL.noteKey)
+  const { title, content } = changes
+  return {
+    title: title === undefined ? undefined : await encryptTextWithKey(title, noteKey, LABEL.title),
+    content:
+      content === undefined ? undefined : await encryptTextWithKey(content, noteKey, LABEL.content),
+  }
+}
+
+export async function decryptNoteWithStoredKey(
+  note: EncryptedNote
+): Promise<{ title: string; content: string }> {
+  return decryptNoteWithKey(note, requireStoredKey())
 }
 
 export async function ensureEncryptionReady() {

@@ -32,11 +32,11 @@ func TestRunCleanupTasksDeletesOnlyNotesTrashedOver30DaysAgo(t *testing.T) {
 	email := fmt.Sprintf("cleanup-%s@example.com", uuid.NewString())
 	var userID, workspaceID uuid.UUID
 	require.NoError(t, pool.QueryRow(ctx, `
-		INSERT INTO users (email_plaintext, email_hash, password_hash, salt, master_key_encrypted)
-		VALUES ($1, sha256(convert_to($1, 'UTF8')), 'x', 'salt', 'key') RETURNING id`, email).Scan(&userID))
+		INSERT INTO users (email_plaintext, email_hash, password_hash, salt)
+		VALUES ($1, sha256(convert_to($1, 'UTF8')), 'x', 'salt') RETURNING id`, email).Scan(&userID))
 	require.NoError(t, pool.QueryRow(ctx, `
-		INSERT INTO workspaces (name_encrypted, owner_id, encryption_key_encrypted)
-		VALUES ('ws', $1, 'key') RETURNING id`, userID).Scan(&workspaceID))
+		INSERT INTO workspaces (owner_id)
+		VALUES ($1) RETURNING id`, userID).Scan(&workspaceID))
 	t.Cleanup(func() {
 		_, _ = pool.Exec(ctx, `DELETE FROM workspaces WHERE id = $1`, workspaceID)
 		_, _ = pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID)

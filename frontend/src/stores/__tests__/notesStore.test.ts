@@ -22,6 +22,7 @@ vi.mock('@/services/api', () => ({
     deleteFolder: vi.fn(),
     moveNoteToFolder: vi.fn(),
     getNoteVersions: vi.fn(),
+    getNoteVersion: vi.fn(),
     restoreNoteVersion: vi.fn(),
     deleteNoteVersion: vi.fn(),
     updateRetentionPolicy: vi.fn(),
@@ -44,13 +45,31 @@ vi.mock('@/services/api', () => ({
   isPageUnloadAbort: (error: unknown) => (error as { code?: string })?.code === 'PAGE_UNLOAD',
 }))
 
+// Stands in for the cipher: what each field encrypts to
+const { encryptText } = vi.hoisted(() => ({
+  encryptText: vi.fn<(text: string) => Promise<string>>(),
+}))
+
 vi.mock('@/lib/encryption-utils', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/encryption-utils')>()
   return {
     ENCRYPTION_VERSION: 1,
     EncryptionLockedError: actual.EncryptionLockedError,
-    encryptTextWithStoredKey: vi.fn(),
-    decryptText: vi.fn(),
+    encryptNewNote: async (note: { title: string; content: string }) => ({
+      title: await encryptText(note.title),
+      content: await encryptText(note.content),
+      keyEncrypted: 'note-key',
+    }),
+    encryptNoteChanges: vi.fn(
+      async (_key: string | null | undefined, changes: { title?: string; content?: string }) => ({
+        title: changes.title === undefined ? undefined : await encryptText(changes.title),
+        content: changes.content === undefined ? undefined : await encryptText(changes.content),
+      })
+    ),
+    decryptNoteWithStoredKey: vi.fn(async (note: { title: string; content: string }) => ({
+      title: `dec(${note.title})`,
+      content: `dec(${note.content})`,
+    })),
     getStoredKey: vi.fn(() => 'mock-encryption-key'),
   }
 })
@@ -71,6 +90,7 @@ describe('notesStore', () => {
     id: 'note-1',
     title: 'encrypted-title',
     content: 'encrypted-content',
+    keyEncrypted: 'note-key',
     userId: '123',
     encrypted: true,
     encryptionVersion: 1,
@@ -224,7 +244,7 @@ describe('notesStore', () => {
         pinned: false,
       }
 
-      vi.mocked(encryptionUtils.encryptTextWithStoredKey)
+      encryptText
         .mockResolvedValueOnce('encrypted-title')
         .mockResolvedValueOnce('encrypted-content')
 
@@ -238,11 +258,12 @@ describe('notesStore', () => {
 
       const createdNote = await useNotesStore.getState().createNote(noteInput)
 
-      expect(encryptionUtils.encryptTextWithStoredKey).toHaveBeenCalledWith('My Note')
-      expect(encryptionUtils.encryptTextWithStoredKey).toHaveBeenCalledWith('Note content')
+      expect(encryptText).toHaveBeenCalledWith('My Note')
+      expect(encryptText).toHaveBeenCalledWith('Note content')
       expect(contentService.createNote).toHaveBeenCalledWith({
         title: 'encrypted-title',
         content: 'encrypted-content',
+        keyEncrypted: 'note-key',
         pinned: false,
         encrypted: true,
         encryptionVersion: 1,
@@ -271,7 +292,7 @@ describe('notesStore', () => {
     it('waits for the unlock prompt, then saves the note encrypted', async () => {
       const unregister = useUnlockStore.getState().registerPrompt()
       vi.mocked(encryptionUtils.getStoredKey).mockReturnValueOnce(null)
-      vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockResolvedValue('ciphertext')
+      encryptText.mockResolvedValue('ciphertext')
       vi.mocked(contentService.createNote).mockResolvedValueOnce(mockNote)
 
       const pending = useNotesStore.getState().createNote({ title: 'Secret', content: 'Body' })
@@ -303,9 +324,7 @@ describe('notesStore', () => {
     })
 
     it('does not fall back to plaintext when encryption fails', async () => {
-      vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockRejectedValueOnce(
-        new Error('sodium failure')
-      )
+      encryptText.mockRejectedValueOnce(new Error('sodium failure'))
 
       await expect(
         useNotesStore.getState().createNote({ title: 'Secret', content: 'Body' })
@@ -315,7 +334,7 @@ describe('notesStore', () => {
 
     // Issue #808: the editor locks input while this flag is set.
     it('sets isCreatingNote while the request runs and clears it afterwards', async () => {
-      vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockResolvedValue('encrypted')
+      encryptText.mockResolvedValue('encrypted')
       let flagDuringRequest: boolean | undefined
       vi.mocked(contentService.createNote).mockImplementation(async () => {
         flagDuringRequest = useNotesStore.getState().isCreatingNote
@@ -329,7 +348,7 @@ describe('notesStore', () => {
     })
 
     it('clears isCreatingNote when the request fails', async () => {
-      vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockResolvedValue('encrypted')
+      encryptText.mockResolvedValue('encrypted')
       vi.mocked(contentService.createNote).mockRejectedValueOnce(new Error('network down'))
 
       await expect(useNotesStore.getState().createNote({})).rejects.toThrow('network down')
@@ -345,13 +364,11 @@ describe('notesStore', () => {
         expect(useNotesStore.getState().selectedNote).toEqual(draft)
         expect(useNotesStore.getState().notes).toEqual([])
         expect(contentService.createNote).not.toHaveBeenCalled()
-        expect(encryptionUtils.encryptTextWithStoredKey).not.toHaveBeenCalled()
+        expect(encryptText).not.toHaveBeenCalled()
       })
 
       it('saveDraftNote creates the note once and updates it on later saves', async () => {
-        vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockImplementation(
-          async (text: string) => `enc(${text})`
-        )
+        encryptText.mockImplementation(async (text: string) => `enc(${text})`)
         let finishCreate: ((note: Note) => void) | undefined
         vi.mocked(contentService.createNote).mockImplementation(
           () => new Promise<Note>((resolve) => (finishCreate = resolve))
@@ -389,7 +406,7 @@ describe('notesStore', () => {
       })
 
       it('keeps the current selection if the user left the draft while it saved', async () => {
-        vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockResolvedValue('encrypted')
+        encryptText.mockResolvedValue('encrypted')
         vi.mocked(contentService.createNote).mockResolvedValue(mockNote)
         const other = { ...mockNote, id: 'note-2' }
         const draft = useNotesStore.getState().openDraftNote()
@@ -408,7 +425,7 @@ describe('notesStore', () => {
     it('should use selected folder when creating note', async () => {
       useNotesStore.setState({ selectedFolder: 'folder-1' })
 
-      vi.mocked(encryptionUtils.encryptTextWithStoredKey)
+      encryptText
         .mockResolvedValueOnce('encrypted-title')
         .mockResolvedValueOnce('encrypted-content')
 
@@ -422,7 +439,7 @@ describe('notesStore', () => {
     it('should override folder if provided in note input', async () => {
       useNotesStore.setState({ selectedFolder: 'folder-1' })
 
-      vi.mocked(encryptionUtils.encryptTextWithStoredKey)
+      encryptText
         .mockResolvedValueOnce('encrypted-title')
         .mockResolvedValueOnce('encrypted-content')
 
@@ -446,16 +463,14 @@ describe('notesStore', () => {
     })
 
     it('should handle empty title and content', async () => {
-      vi.mocked(encryptionUtils.encryptTextWithStoredKey)
-        .mockResolvedValueOnce('encrypted-empty')
-        .mockResolvedValueOnce('encrypted-empty')
+      encryptText.mockResolvedValueOnce('encrypted-empty').mockResolvedValueOnce('encrypted-empty')
 
       vi.mocked(contentService.createNote).mockResolvedValue(mockNote)
 
       await useNotesStore.getState().createNote({})
 
-      expect(encryptionUtils.encryptTextWithStoredKey).toHaveBeenCalledWith('')
-      expect(encryptionUtils.encryptTextWithStoredKey).toHaveBeenCalledTimes(2)
+      expect(encryptText).toHaveBeenCalledWith('')
+      expect(encryptText).toHaveBeenCalledTimes(2)
     })
   })
 
@@ -473,7 +488,7 @@ describe('notesStore', () => {
     })
 
     it('encrypts updates and refreshes local state', async () => {
-      vi.mocked(encryptionUtils.encryptTextWithStoredKey)
+      encryptText
         .mockResolvedValueOnce('encrypted-new-title')
         .mockResolvedValueOnce('encrypted-new-content')
 
@@ -492,8 +507,8 @@ describe('notesStore', () => {
         pinned: true,
       })
 
-      expect(encryptionUtils.encryptTextWithStoredKey).toHaveBeenCalledWith('Decrypted Title')
-      expect(encryptionUtils.encryptTextWithStoredKey).toHaveBeenCalledWith('Decrypted Content')
+      expect(encryptText).toHaveBeenCalledWith('Decrypted Title')
+      expect(encryptText).toHaveBeenCalledWith('Decrypted Content')
       expect(contentService.updateNote).toHaveBeenCalledWith(mockNote.id, {
         title: 'encrypted-new-title',
         content: 'encrypted-new-content',
@@ -568,12 +583,31 @@ describe('notesStore', () => {
 
     it('restores a note version and updates selected note', async () => {
       const restored = { ...mockNote, title: 'restored title' }
+      vi.mocked(contentService.getNoteVersion).mockResolvedValue({
+        id: 'v-3',
+        noteId: mockNote.id,
+        title: 'old-title',
+        content: 'old-content',
+        keyEncrypted: 'old-key',
+        createdAt: '2026-01-01',
+        createdBy: '123',
+        versionNumber: 3,
+      })
+      encryptText.mockImplementation(async (text) => `enc(${text})`)
       vi.mocked(contentService.restoreNoteVersion).mockResolvedValue('Note restored')
       vi.mocked(contentService.getNote).mockResolvedValue(restored)
 
       await useNotesStore.getState().restoreNoteVersion(mockNote.id, 3)
 
-      expect(contentService.restoreNoteVersion).toHaveBeenCalledWith(mockNote.id, 3)
+      expect(contentService.restoreNoteVersion).toHaveBeenCalledWith(mockNote.id, 3, {
+        title: 'enc(dec(old-title))',
+        content: 'enc(dec(old-content))',
+      })
+      // Encrypted again with the key the note has now, not the version's
+      expect(encryptionUtils.encryptNoteChanges).toHaveBeenCalledWith('note-key', {
+        title: 'dec(old-title)',
+        content: 'dec(old-content)',
+      })
 
       expect(useNotesStore.getState().notes[0].title).toBe('restored title')
       expect(useNotesStore.getState().selectedNote?.title).toBe('restored title')
@@ -753,7 +787,7 @@ describe('notesStore', () => {
         content: 'Updated Content',
       }
 
-      vi.mocked(encryptionUtils.encryptTextWithStoredKey)
+      encryptText
         .mockResolvedValueOnce('encrypted-updated-title')
         .mockResolvedValueOnce('encrypted-updated-content')
 
@@ -762,8 +796,8 @@ describe('notesStore', () => {
 
       const result = await useNotesStore.getState().updateNote('note-1', updates)
 
-      expect(encryptionUtils.encryptTextWithStoredKey).toHaveBeenCalledWith('Updated Title')
-      expect(encryptionUtils.encryptTextWithStoredKey).toHaveBeenCalledWith('Updated Content')
+      expect(encryptText).toHaveBeenCalledWith('Updated Title')
+      expect(encryptText).toHaveBeenCalledWith('Updated Content')
       expect(contentService.updateNote).toHaveBeenCalled()
       expect(result).toEqual(updatedNote)
     })
@@ -780,19 +814,21 @@ describe('notesStore', () => {
       ).rejects.toThrow('Note not found')
     })
 
-    it('should handle updates without encryption for already encrypted content', async () => {
-      const updates = {
-        title: 'encrypted-already',
-        content: 'encrypted-already',
-        encrypted: true,
-      }
+    it('encrypts only the changed field, with the key of the note', async () => {
+      encryptText.mockResolvedValueOnce('encrypted-updated-title')
+      vi.mocked(contentService.updateNote).mockResolvedValue(mockNote)
 
-      const updatedNote = { ...mockNote, ...updates }
-      vi.mocked(contentService.updateNote).mockResolvedValue(updatedNote)
+      await useNotesStore.getState().updateNote('note-1', { title: 'Updated' })
 
-      await useNotesStore.getState().updateNote('note-1', updates)
-
-      expect(encryptionUtils.encryptTextWithStoredKey).not.toHaveBeenCalled()
+      expect(encryptionUtils.encryptNoteChanges).toHaveBeenCalledWith('note-key', {
+        title: 'Updated',
+        content: undefined,
+      })
+      expect(contentService.updateNote).toHaveBeenCalledWith('note-1', {
+        title: 'encrypted-updated-title',
+        content: 'encrypted-content',
+        encryptionVersion: 1,
+      })
     })
 
     it('pins the note in the store', async () => {
@@ -1101,7 +1137,11 @@ describe('notesStore', () => {
 
         await useNotesStore.getState().restoreNoteVersion('note-1', 1)
 
-        expect(contentService.restoreNoteVersion).toHaveBeenCalledWith('note-1', 1)
+        expect(contentService.restoreNoteVersion).toHaveBeenCalledWith(
+          'note-1',
+          1,
+          expect.objectContaining({ content: 'enc(dec(old-content))' })
+        )
         expect(contentService.getNote).toHaveBeenCalledWith('note-1')
         expect(useNotesStore.getState().notes[0].title).toBe('Restored Title')
         expect(useNotesStore.getState().selectedNote?.title).toBe('Restored Title')

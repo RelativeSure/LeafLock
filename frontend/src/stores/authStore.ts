@@ -3,7 +3,7 @@
  *
  * Holds the LeafLock session issued by `POST /auth/login` (or `/auth/mfa/verify`).
  * The token, user and expiry are persisted to localStorage under `leaflock-auth`
- * so a page reload keeps the session. The derived note-encryption key lives in
+ * so a page reload keeps the session. The account key (it opens the notes) lives in
  * sessionStorage and the salt in localStorage (`lib/encryption-utils`); both are
  * cleared together with the session.
  *
@@ -36,8 +36,8 @@ export interface PendingMfa {
   sessionToken: string
   userId: string
   email: string
-  /** Note key derived from the password during step 1, stored only after MFA succeeds. */
-  derivedKey: string | null
+  /** Derived from the password in step 1. It opens the account key once MFA succeeds; never stored. */
+  passwordKey: string | null
   encryptionSalt: string | null
 }
 

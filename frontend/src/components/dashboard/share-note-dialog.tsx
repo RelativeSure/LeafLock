@@ -1,7 +1,7 @@
 /**
  * Share a note by email, remove people from it, and list who has it open
  * (useCollaboration). Errors show the server's message. Nothing mounts this
- * dialog yet: sharing waits on per-note keys (#837).
+ * dialog yet: nothing gives a collaborator the note's key (#837).
  */
 
 'use client'

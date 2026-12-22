@@ -58,8 +58,7 @@ vi.mock('@/stores/templatesStore', () => ({
 vi.mock('@/lib/encryption-context', () => ({
   useEncryption: vi.fn(() => ({
     isUnlocked: false,
-    encryptText: vi.fn(),
-    decryptText: vi.fn(),
+    decryptNote: vi.fn(),
     setEncryptionKey: vi.fn(),
     clearEncryptionKey: vi.fn(),
   })),

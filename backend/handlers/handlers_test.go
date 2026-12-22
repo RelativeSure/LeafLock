@@ -270,8 +270,8 @@ func (suite *NotesHandlerTestSuite) TestGetNotesSuccess() {
 	// Mock notes query
 	mockRows := &MockRows{}
 	suite.mockDB.On("Query", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "SELECT id, title_encrypted")
-	}), suite.workspaceID).Return(mockRows, nil)
+		return contains(sql, "SELECT n.id, n.title_encrypted")
+	}), suite.workspaceID, suite.userID).Return(mockRows, nil)
 
 	// Return one note
 	mockRows.On("Next").Return(true).Once()
@@ -283,7 +283,7 @@ func (suite *NotesHandlerTestSuite) TestGetNotesSuccess() {
 	now := time.Now()
 
 	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID
 		}
@@ -356,7 +356,7 @@ func (suite *NotesHandlerTestSuite) TestCreateNoteSuccess() {
 	mockNoteRow := &MockRow{}
 	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
 		return contains(sql, "INSERT INTO notes")
-	}), mock.Anything, mock.Anything, mock.Anything, mock.Anything, suite.userID, mock.Anything, mock.Anything).Return(mockNoteRow)
+	}), mock.Anything, mock.Anything, mock.Anything, mock.Anything, suite.userID, mock.Anything, mock.Anything, mock.Anything).Return(mockNoteRow)
 
 	noteID := uuid.New()
 	mockNoteRow.On("Scan", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
@@ -382,6 +382,7 @@ func (suite *NotesHandlerTestSuite) TestCreateNoteSuccess() {
 	reqBody := map[string]string{
 		"title_encrypted":   titleEnc,
 		"content_encrypted": contentEnc,
+		"key_encrypted":     base64.StdEncoding.EncodeToString(testEncryptedKey),
 	}
 	body, _ := json.Marshal(reqBody)
 	req := httptest.NewRequest("POST", "/notes", bytes.NewReader(body))
@@ -399,7 +400,7 @@ func (suite *NotesHandlerTestSuite) TestCreateNoteSuccess() {
 	suite.NoError(err)
 	suite.Equal(noteID.String(), payload.Note["id"])
 	suite.Equal(titleEnc, payload.Note["title_encrypted"])
-	suite.Equal(float64(1), payload.Note["encryption_version"])
+	suite.Equal(float64(2), payload.Note["encryption_version"])
 }
 
 func (suite *NotesHandlerTestSuite) TestDeleteNoteSuccess() {
@@ -435,7 +436,7 @@ func (suite *NotesHandlerTestSuite) TestGetNoteSuccess() {
 		return contains(sql, "SELECT n.id")
 	}), noteID, suite.userID).Return(mockRow)
 
-	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID
 		}
@@ -519,7 +520,7 @@ func (suite *NotesHandlerTestSuite) TestGetTrashSuccess() {
 	mockRows := &MockRows{}
 	suite.mockDB.On("Query", mock.Anything, mock.MatchedBy(func(sql string) bool {
 		return contains(sql, "deleted_at IS NOT NULL")
-	}), suite.workspaceID).Return(mockRows, nil)
+	}), suite.workspaceID, suite.userID).Return(mockRows, nil)
 
 	mockRows.On("Next").Return(false)
 

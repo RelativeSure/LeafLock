@@ -307,7 +307,7 @@ func (suite *AccountHandlerTestSuite) TestExportData_Success() {
 
 	mockNotesRows.On("Next").Return(true).Once()
 	mockNotesRows.On("Next").Return(false).Once()
-	mockNotesRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockNotesRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID
 		}
@@ -346,19 +346,25 @@ func (suite *AccountHandlerTestSuite) TestExportData_Success() {
 	// Mock workspace query
 	mockWorkspaceRow := &MockRow{}
 	workspaceID := uuid.New()
-	workspaceNameEnc, _ := suite.cryptoSvc.Encrypt([]byte("Workspace"))
 
 	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
 		return contains(sql, "FROM workspaces WHERE")
 	}), suite.userID).Return(mockWorkspaceRow)
 
-	mockWorkspaceRow.On("Scan", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockWorkspaceRow.On("Scan", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = workspaceID
 		}
-		if name, ok := args[1].(*[]byte); ok {
-			*name = workspaceNameEnc
-		}
+	}).Return(nil)
+
+	// Mock the salt and account key
+	mockKeysRow := &MockRow{}
+	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
+		return contains(sql, "SELECT salt, account_key_encrypted")
+	}), suite.userID).Return(mockKeysRow)
+	mockKeysRow.On("Scan", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		*args[0].(*[]byte) = []byte("salt")
+		*args[1].(*[]byte) = testEncryptedKey
 	}).Return(nil)
 
 	// Mock audit log
@@ -377,7 +383,9 @@ func (suite *AccountHandlerTestSuite) TestExportData_Success() {
 	suite.NoError(err)
 	suite.Equal(suite.userID.String(), result.UserID)
 	suite.NotEmpty(result.ExportedAt)
-	suite.Equal("1.0", result.ExportVersion)
+	suite.Equal("2.0", result.ExportVersion)
+	suite.Equal("c2FsdA==", result.EncryptionSalt)
+	suite.Equal(encodeKey(testEncryptedKey), result.AccountKeyEncrypted)
 }
 
 func (suite *AccountHandlerTestSuite) TestExportData_NotesQueryError() {

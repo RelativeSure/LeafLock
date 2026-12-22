@@ -14,7 +14,7 @@ interface DecryptedNoteCacheEntry {
 export type DecryptedNoteCache = Record<string, DecryptedNoteCacheEntry>
 
 export function useDecryptedNotes(notes: Note[]) {
-  const { isUnlocked, decryptText } = useEncryption()
+  const { isUnlocked, decryptNote } = useEncryption()
   const [cache, setCache] = useState<DecryptedNoteCache>({})
   const [isDecrypting, setIsDecrypting] = useState(false)
   const cacheRef = useRef(cache)
@@ -78,8 +78,7 @@ export function useDecryptedNotes(notes: Note[]) {
         }
 
         try {
-          const title = note.title ? await decryptText(note.title) : ''
-          const content = note.content ? await decryptText(note.content) : ''
+          const { title, content } = await decryptNote(note)
           nextCache[note.id] = {
             title,
             content,
@@ -98,7 +97,7 @@ export function useDecryptedNotes(notes: Note[]) {
     }
 
     run()
-  }, [notesSignature, isUnlocked, decryptText, notes])
+  }, [notesSignature, isUnlocked, decryptNote, notes])
 
   return {
     decryptedNotes: cache,

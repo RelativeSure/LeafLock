@@ -102,7 +102,7 @@ export function VersionHistoryDialog({
     deleteNoteVersion,
     updateRetentionPolicy,
   } = useNotesStore()
-  const { decryptText } = useEncryption()
+  const { decryptNote } = useEncryption()
 
   const [versions, setVersions] = useState<NoteVersion[]>([])
   const [retention, setRetention] = useState(20)
@@ -162,10 +162,8 @@ export function VersionHistoryDialog({
     (versionNumber: number) => {
       if (plain[versionNumber]) return
       void getNoteVersion(noteId, versionNumber)
-        .then(async (v) => ({
-          title: v.title ? await decryptText(v.title) : '',
-          text: htmlToText(v.content ? await decryptText(v.content) : ''),
-        }))
+        .then(decryptNote)
+        .then(({ title, content }) => ({ title, text: htmlToText(content) }))
         .then(
           (text) => setPlain((prev) => ({ ...prev, [versionNumber]: text })),
           (error) => {
@@ -174,7 +172,7 @@ export function VersionHistoryDialog({
           }
         )
     },
-    [plain, getNoteVersion, noteId, decryptText]
+    [plain, getNoteVersion, noteId, decryptNote]
   )
 
   useEffect(() => {

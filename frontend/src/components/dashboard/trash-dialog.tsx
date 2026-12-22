@@ -44,7 +44,7 @@ interface TrashDialogProps {
 export function TrashDialog({ open, onOpenChange }: TrashDialogProps = {}) {
   const controlled = open !== undefined
   const { getTrashedNotes, restoreFromTrash, deleteNote, emptyTrash } = useNotesStore()
-  const { decryptText, isUnlocked } = useEncryption()
+  const { decryptNote, isUnlocked } = useEncryption()
   const { toast } = useToast()
   const [trashedNotes, setTrashedNotes] = useState<DecryptedNote[]>([])
 
@@ -52,7 +52,7 @@ export function TrashDialog({ open, onOpenChange }: TrashDialogProps = {}) {
   const toRows = async (notes: unknown): Promise<DecryptedNote[]> => {
     if (!Array.isArray(notes)) return []
     const trashed = notes as Note[]
-    if (!isUnlocked || !decryptText) {
+    if (!isUnlocked) {
       return trashed.map((note) => ({
         id: note.id,
         title: 'Locked',
@@ -63,9 +63,8 @@ export function TrashDialog({ open, onOpenChange }: TrashDialogProps = {}) {
     return Promise.all(
       trashed.map(async (note) => {
         try {
-          const title = note.title ? await decryptText(note.title) : 'Untitled'
-          const content = note.content ? await decryptText(note.content) : ''
-          return { id: note.id, title, content, trashedAt: note.trashedAt }
+          const { title, content } = await decryptNote(note)
+          return { id: note.id, title: title || 'Untitled', content, trashedAt: note.trashedAt }
         } catch (error) {
           logger.error('Failed to decrypt note:', error)
           return { id: note.id, title: 'Untitled', content: '', trashedAt: note.trashedAt }

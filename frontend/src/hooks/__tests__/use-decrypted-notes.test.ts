@@ -33,9 +33,7 @@ describe('useDecryptedNotes', () => {
   it('should return empty cache for empty input', async () => {
     vi.mocked(useEncryption).mockReturnValue({
       isUnlocked: true,
-      encryptionVersion: 1,
-      encryptText: vi.fn(),
-      decryptText: vi.fn(),
+      decryptNote: vi.fn(),
       setEncryptionKey: vi.fn(),
       clearEncryptionKey: vi.fn(),
     })
@@ -51,16 +49,13 @@ describe('useDecryptedNotes', () => {
   })
 
   it('should decrypt notes', async () => {
-    const mockDecryptText = vi
+    const mockDecryptNote = vi
       .fn()
-      .mockResolvedValueOnce('Decrypted Title')
-      .mockResolvedValueOnce('Decrypted Content')
+      .mockResolvedValueOnce({ title: 'Decrypted Title', content: 'Decrypted Content' })
 
     vi.mocked(useEncryption).mockReturnValue({
       isUnlocked: true,
-      encryptionVersion: 1,
-      encryptText: vi.fn(),
-      decryptText: mockDecryptText,
+      decryptNote: mockDecryptNote,
       setEncryptionKey: vi.fn(),
       clearEncryptionKey: vi.fn(),
     })
@@ -77,9 +72,7 @@ describe('useDecryptedNotes', () => {
   it('should return empty cache when not unlocked', () => {
     vi.mocked(useEncryption).mockReturnValue({
       isUnlocked: false,
-      encryptionVersion: 1,
-      encryptText: vi.fn(),
-      decryptText: vi.fn(),
+      decryptNote: vi.fn(),
       setEncryptionKey: vi.fn(),
       clearEncryptionKey: vi.fn(),
     })
@@ -96,18 +89,14 @@ describe('useDecryptedNotes', () => {
       { ...mockNote, id: 'note-2', title: 'enc-2', content: 'enc-content-2' },
     ]
 
-    const mockDecryptText = vi
+    const mockDecryptNote = vi
       .fn()
-      .mockResolvedValueOnce('Dec-1')
-      .mockResolvedValueOnce('Dec-Content-1')
-      .mockResolvedValueOnce('Dec-2')
-      .mockResolvedValueOnce('Dec-Content-2')
+      .mockResolvedValueOnce({ title: 'Dec-1', content: 'Dec-Content-1' })
+      .mockResolvedValueOnce({ title: 'Dec-2', content: 'Dec-Content-2' })
 
     vi.mocked(useEncryption).mockReturnValue({
       isUnlocked: true,
-      encryptionVersion: 1,
-      encryptText: vi.fn(),
-      decryptText: mockDecryptText,
+      decryptNote: mockDecryptNote,
       setEncryptionKey: vi.fn(),
       clearEncryptionKey: vi.fn(),
     })
@@ -122,16 +111,11 @@ describe('useDecryptedNotes', () => {
   })
 
   it('flags a note it cannot decrypt instead of showing ciphertext', async () => {
-    const mockDecryptText = vi
-      .fn()
-      .mockRejectedValueOnce(new Error('Decryption failed'))
-      .mockRejectedValueOnce(new Error('Decryption failed'))
+    const mockDecryptNote = vi.fn().mockRejectedValueOnce(new Error('Decryption failed'))
 
     vi.mocked(useEncryption).mockReturnValue({
       isUnlocked: true,
-      encryptionVersion: 1,
-      encryptText: vi.fn(),
-      decryptText: mockDecryptText,
+      decryptNote: mockDecryptNote,
       setEncryptionKey: vi.fn(),
       clearEncryptionKey: vi.fn(),
     })

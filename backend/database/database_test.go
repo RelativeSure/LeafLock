@@ -254,7 +254,7 @@ func TestSchemaContainsSecurityColumns(t *testing.T) {
 		"email_encrypted",
 		"title_encrypted",
 		"content_encrypted",
-		"master_key_encrypted",
+		"account_key_encrypted",
 	}
 
 	for _, col := range securityColumns {

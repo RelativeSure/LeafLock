@@ -32,7 +32,11 @@ vi.mock('@/lib/encryption-utils', async (importOriginal) => {
   return {
     ENCRYPTION_VERSION: 'v1',
     EncryptionLockedError: actual.EncryptionLockedError,
-    encryptTextWithStoredKey: vi.fn().mockResolvedValue('encrypted'),
+    encryptNewNote: vi.fn().mockResolvedValue({
+      title: 'encrypted',
+      content: 'encrypted',
+      keyEncrypted: 'note-key',
+    }),
     getStoredKey: vi.fn().mockReturnValue('mock-key'),
   }
 })

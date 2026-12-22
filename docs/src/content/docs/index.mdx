@@ -20,7 +20,7 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 
 **Stack**: Go 1.25 backend (Fiber), React 19 frontend (TypeScript, Vite, TanStack Router and Query, TipTap), PostgreSQL 19, Redis 8
 
-**Encryption**: notes are encrypted in the browser with XChaCha20-Poly1305. The key is derived from the user's password with libsodium's `crypto_pwhash` (Argon2id) and lives only in the tab's `sessionStorage`.
+**Encryption**: notes are encrypted in the browser with XChaCha20-Poly1305. Each note has its own random key, encrypted with the user's account key. A key derived from the password with libsodium's `crypto_pwhash` (Argon2id) opens the account key, which lives only in the tab's `sessionStorage`.
 
 **What the server sees**: note titles and content only as ciphertext. It does see email addresses, tag and folder names, and metadata such as timestamps.
 

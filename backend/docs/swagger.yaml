@@ -94,6 +94,18 @@ definitions:
     - email
     - password
     type: object
+  handlers.AccountKeysRequest:
+    properties:
+      account_key_encrypted:
+        type: string
+    required:
+    - account_key_encrypted
+    type: object
+  handlers.AccountKeysResponse:
+    properties:
+      account_key_encrypted:
+        type: string
+    type: object
   handlers.AuditLogEntry:
     properties:
       action:
@@ -136,12 +148,16 @@ definitions:
         type: integer
       is_pinned:
         type: boolean
+      key_encrypted:
+        description: the note key, encrypted with the account key
+        type: string
       pinned_order:
         type: integer
       title_encrypted:
         type: string
     required:
     - content_encrypted
+    - key_encrypted
     - title_encrypted
     type: object
   handlers.CreateNotificationRequest:
@@ -210,6 +226,11 @@ definitions:
     type: object
   handlers.ExportDataResponse:
     properties:
+      account_key_encrypted:
+        type: string
+      encryption_salt:
+        description: With the password, these two decrypt each note's key_encrypted
+        type: string
       export_version:
         type: string
       exported_at:
@@ -305,6 +326,16 @@ definitions:
         type: string
       profile_picture_type:
         type: string
+    type: object
+  handlers.RestoreNoteVersionRequest:
+    properties:
+      content_encrypted:
+        type: string
+      title_encrypted:
+        type: string
+    required:
+    - content_encrypted
+    - title_encrypted
     type: object
   handlers.ShareLinkResponse:
     properties:
@@ -574,6 +605,73 @@ paths:
       security:
       - BearerAuth: []
       summary: Export user data
+      tags:
+      - Account
+  /account/keys:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handlers.AccountKeysResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Server error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get the encrypted account key
+      tags:
+      - Account
+    put:
+      consumes:
+      - application/json
+      description: Stores the account key once; 409 if the account already has one
+      parameters:
+      - description: Account key, encrypted in the browser
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.AccountKeysRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/handlers.AccountKeysResponse'
+        "400":
+          description: Invalid request
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties: true
+            type: object
+        "409":
+          description: The account already has a key
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Server error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Set the encrypted account key
       tags:
       - Account
   /audit-logs:
@@ -1853,8 +1951,8 @@ paths:
       - Notes
   /notes/{id}/versions/{version}:
     get:
-      description: One version's encrypted title and content, for previewing it or
-        comparing it with the current note
+      description: One version's encrypted title and content and the note key that
+        encrypted them, for previewing it or comparing it with the current note
       parameters:
       - description: Note ID
         in: path
@@ -1890,7 +1988,10 @@ paths:
       tags:
       - Notes
     post:
-      description: Restore a note to a previous version from history
+      consumes:
+      - application/json
+      description: Restore a note to a previous version, sent encrypted with the note's
+        current key
       parameters:
       - description: Note ID
         in: path
@@ -1902,6 +2003,13 @@ paths:
         name: version
         required: true
         type: integer
+      - description: The version's title and content, encrypted with the current note
+          key
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.RestoreNoteVersionRequest'
       produces:
       - application/json
       responses:

@@ -606,8 +606,8 @@ func (suite *PasswordManagerTestSuite) TestCompletePasswordReset_Success() {
 	mockTx := &MockTx{}
 	suite.mockDB.On("Begin", mock.Anything).Return(mockTx, nil)
 	mockTx.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return strings.Contains(sql, "UPDATE users")
-	}), mock.Anything, mock.Anything, mock.Anything, userID).Return(int64(1), nil)
+		return strings.Contains(sql, "UPDATE users") && strings.Contains(sql, "account_key_encrypted = NULL")
+	}), mock.Anything, mock.Anything, userID).Return(int64(1), nil)
 	mockTx.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
 		return strings.Contains(sql, "UPDATE password_reset_tokens")
 	}), userID).Return(int64(1), nil)
@@ -731,7 +731,7 @@ func (suite *PasswordManagerTestSuite) TestCompletePasswordReset_TransactionFail
 
 	mockTx := &MockTx{}
 	suite.mockDB.On("Begin", mock.Anything).Return(mockTx, nil)
-	mockTx.On("Exec", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(int64(0), fmt.Errorf("database error"))
+	mockTx.On("Exec", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(int64(0), fmt.Errorf("database error"))
 	mockTx.On("Rollback", mock.Anything).Return(nil)
 
 	err = suite.pm.CompletePasswordReset(ctx, token, newPassword)
