@@ -1,8 +1,6 @@
 package services
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,25 +9,8 @@ import (
 	"leaflock/config"
 )
 
-// ensureBackendRoot makes the templates directory available to tests that execute template-based emails.
-func ensureBackendRoot(t *testing.T) {
-	t.Helper()
-
-	cwd, err := os.Getwd()
-	require.NoError(t, err)
-
-	backendRoot := filepath.Clean(filepath.Join(cwd, ".."))
-	require.NoError(t, os.Chdir(backendRoot))
-
-	t.Cleanup(func() {
-		_ = os.Chdir(cwd)
-	})
-}
-
 // TestSendWelcomeEmail_Disabled tests SendWelcomeEmail when SMTP is disabled
 func TestSendWelcomeEmail_Disabled(t *testing.T) {
-	ensureBackendRoot(t)
-
 	cfg := &config.Config{
 		SMTPEnabled: false,
 	}
@@ -41,8 +22,6 @@ func TestSendWelcomeEmail_Disabled(t *testing.T) {
 
 // TestSendPasswordResetEmail_Disabled tests SendPasswordResetEmail when SMTP is disabled
 func TestSendPasswordResetEmail_Disabled(t *testing.T) {
-	ensureBackendRoot(t)
-
 	cfg := &config.Config{
 		SMTPEnabled: false,
 	}
@@ -54,8 +33,6 @@ func TestSendPasswordResetEmail_Disabled(t *testing.T) {
 
 // TestSendPasswordChangedEmail_Disabled tests SendPasswordChangedEmail when SMTP is disabled
 func TestSendPasswordChangedEmail_Disabled(t *testing.T) {
-	ensureBackendRoot(t)
-
 	cfg := &config.Config{
 		SMTPEnabled: false,
 	}
@@ -67,8 +44,6 @@ func TestSendPasswordChangedEmail_Disabled(t *testing.T) {
 
 // TestSendTemplateEmail_Disabled tests SendTemplateEmail when SMTP is disabled
 func TestSendTemplateEmail_Disabled(t *testing.T) {
-	ensureBackendRoot(t)
-
 	cfg := &config.Config{
 		SMTPEnabled: false,
 	}
