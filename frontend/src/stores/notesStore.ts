@@ -114,7 +114,10 @@ interface NotesState {
   /** Takes a note out of the store without deleting it. */
   dropNote: (noteId: string) => void
 
-  /** Records whether the user shares this note with anyone. */
+  /** Looks up which notes someone lost access to, without loading the notes. */
+  refreshLostAccess: () => Promise<void>
+
+  /** Records whether the user shares this note, and whether someone lost access to it. */
   setNoteSharing: (noteId: string, sharing: { isShared: boolean; hasLostAccess: boolean }) => void
 
   /** Permanently deletes one note. */
@@ -823,6 +826,14 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       notes: state.notes.filter((note) => note.id !== noteId),
       selectedNote: state.selectedNote?.id === noteId ? null : state.selectedNote,
     }))
+  },
+
+  refreshLostAccess: async () => {
+    const lost = new Set(await socialService.getLostAccessNoteIds())
+    const changed = get().notes.filter(
+      (note) => !isSharedWithMe(note) && Boolean(note.hasLostAccess) !== lost.has(note.id)
+    )
+    changed.forEach(({ id }) => applyToNote(set, id, { hasLostAccess: lost.has(id) }))
   },
 
   setNoteSharing: (noteId, sharing) => {

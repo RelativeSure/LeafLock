@@ -96,6 +96,12 @@ class SocialService extends ApiClient {
     return { collaborators, lostAccess }
   }
 
+  /** The user's notes that someone lost access to. */
+  async getLostAccessNoteIds(): Promise<string[]> {
+    const response = await this.request<{ note_ids?: string[] }>('/notes/lost-access')
+    return response?.note_ids ?? []
+  }
+
   async dismissLostAccess(noteId: string, userId: string): Promise<void> {
     await this.request(`/notes/${noteId}/lost-access/${userId}`, { method: 'DELETE' })
   }

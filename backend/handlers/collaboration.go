@@ -398,6 +398,31 @@ func (h *CollaborationHandler) GetCollaborators(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"collaborators": collaborators, "lost_access": lost})
 }
 
+// GetLostAccess lists the user's notes that someone lost access to, so an open
+// tab can find out without loading every note.
+//
+// @Summary List the user's notes that someone lost access to
+// @Tags Collaboration
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} map[string]interface{} "note_ids"
+// @Router /notes/lost-access [get]
+func (h *CollaborationHandler) GetLostAccess(c *fiber.Ctx) error {
+	userID := c.Locals("user_id").(uuid.UUID)
+	ids := []uuid.UUID{}
+	err := h.db.QueryRow(context.Background(), `
+		SELECT COALESCE(array_agg(DISTINCT l.note_id), '{}')
+		FROM lost_access l
+		JOIN notes n ON n.id = l.note_id AND n.deleted_at IS NULL
+		JOIN workspaces w ON w.id = n.workspace_id
+		WHERE w.owner_id = $1`, userID).Scan(&ids)
+	if err != nil {
+		utils.LogRequestError(c, "GetLostAccess: query failed", err)
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch lost access"})
+	}
+	return c.JSON(fiber.Map{"note_ids": ids})
+}
+
 // DismissLostAccess removes someone from the note's lost_access list. They had
 // no access any more, so the note keeps its key.
 //

@@ -158,6 +158,19 @@ describe('saving a note others can change', () => {
     })
   })
 
+  it('marks notes someone lost access to, and removes the mark again', async () => {
+    const theirs = { ...note, id: 'n2', permission: 'read' as const }
+    useNotesStore.setState({ notes: [note, theirs] })
+    const lost = vi.spyOn(socialService, 'getLostAccessNoteIds')
+    lost.mockResolvedValue(['n1', 'n2'])
+    await store().refreshLostAccess()
+    expect(store().notes.map((n) => Boolean(n.hasLostAccess))).toEqual([true, false])
+    expect(store().selectedNote?.hasLostAccess).toBe(true)
+    lost.mockResolvedValue([])
+    await store().refreshLostAccess()
+    expect(inStore().hasLostAccess).toBe(false)
+  })
+
   it('takes a new key after a rotation, but not newer text with it', async () => {
     get.mockResolvedValue({ ...note, keyEncrypted: 'k2', keyEpoch: 2, version: 6 })
     await store().adoptNewKey('n1')

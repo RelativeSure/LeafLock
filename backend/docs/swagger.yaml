@@ -2639,6 +2639,21 @@ paths:
       summary: Add and remove tags on notes
       tags:
       - Tags
+  /notes/lost-access:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: note_ids
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List the user's notes that someone lost access to
+      tags:
+      - Collaboration
   /notes/trash:
     get:
       description: Get all deleted notes for the authenticated user

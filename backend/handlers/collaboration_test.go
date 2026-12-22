@@ -56,6 +56,7 @@ func newCollabTest(t *testing.T) *collabTest {
 	s.app.Post("/notes/:id/collaborators/:userId/remove", collab.RemoveCollaborator)
 	s.app.Delete("/notes/:id/lost-access/:userId", collab.DismissLostAccess)
 	s.app.Get("/notes", notes.GetNotes)
+	s.app.Get("/notes/lost-access", collab.GetLostAccess)
 	s.app.Get("/notes/:id", notes.GetNote)
 	s.app.Put("/notes/:id", notes.UpdateNote)
 	s.app.Delete("/notes/:id", notes.DeleteNote)
@@ -383,6 +384,17 @@ func TestOwnerSeesWhoLostAccess(t *testing.T) {
 		require.Empty(t, body["collaborators"])
 		return body["lost_access"].([]any)
 	}
+	listed := func(as uuid.UUID) (ids []uuid.UUID) {
+		s.as = as
+		resp, err := s.app.Test(httptest.NewRequest("GET", "/notes/lost-access", nil), -1)
+		require.NoError(t, err)
+		require.Equal(t, 200, resp.StatusCode)
+		var out struct {
+			NoteIDs []uuid.UUID `json:"note_ids"`
+		}
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+		return out.NoteIDs
+	}
 	flagged := func() any {
 		s.as = s.owner
 		resp, err := s.app.Test(httptest.NewRequest("GET", "/notes", nil), -1)
@@ -394,8 +406,11 @@ func TestOwnerSeesWhoLostAccess(t *testing.T) {
 	}
 	require.Empty(t, lost())
 	require.Equal(t, false, flagged())
+	require.Empty(t, listed(s.owner))
 
 	lose()
+	require.Equal(t, []uuid.UUID{s.noteID}, listed(s.owner))
+	require.Empty(t, listed(s.friend), "only for the owner")
 	require.Equal(t, []any{map[string]any{
 		"user_id": s.friend.String(), "user_email": s.email(s.friend), "permission": "write",
 	}}, lost())

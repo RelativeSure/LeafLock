@@ -93,6 +93,7 @@ A share link opens one note, read-only, without an account. [Encryption](/archit
 | `GET /notes/:id/collaborators` | Who has access, with their permission, `public_key` and remembered `contact_key_encrypted`. `lost_access` lists who lost access by resetting their password, with the permission they had |
 | `PUT /notes/:id/collaborators/:userId` | Changes `permission` |
 | `POST /notes/:id/collaborators/:userId/remove` | Takes away access. The optional `rotation` works as for share links; it can carry a new `contact_key_encrypted` for each person who stays. A collaborator can remove themselves, without a rotation |
+| `GET /notes/lost-access` | `{note_ids}`: the user's notes that someone lost access to. The browser asks when the window gets focus |
 | `DELETE /notes/:id/lost-access/:userId` | Takes someone off the `lost_access` list. Sharing with them again does that too |
 | `GET /collaborations` | For everyone: the notes others share with the user, with `permission`, `owner_email`, `key_encrypted` and `sender_public_key` |
 

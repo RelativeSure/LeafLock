@@ -1577,6 +1577,31 @@ const docTemplate = `{
                 }
             }
         },
+        "/notes/lost-access": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Collaboration"
+                ],
+                "summary": "List the user's notes that someone lost access to",
+                "responses": {
+                    "200": {
+                        "description": "note_ids",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/notes/trash": {
             "get": {
                 "security": [
