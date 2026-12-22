@@ -138,6 +138,8 @@ const LABEL = {
   content: 'leaflock:v2:content',
   linkKey: 'leaflock:v2:link-key',
   ownerLink: 'leaflock:v2:owner-link',
+  // Followed by the person's email address
+  contactKey: 'leaflock:v2:contact-key:',
 } as const
 
 /** Returns base64(nonce || ciphertext). */
@@ -257,6 +259,22 @@ export async function createKeyPair(
     publicKey: s.to_base64(publicKey, s.base64_variants.ORIGINAL),
     privateKeyEncrypted: seal(s, privateKey, accountKey, LABEL.privateKey),
   }
+}
+
+// With the address in the label, the server can't return the key of one person
+// as that of another
+const contactLabel = (email: string) => LABEL.contactKey + email.trim().toLowerCase()
+
+/** Encrypts someone's public key with the account key, to compare with next time (#1001). */
+export async function encryptContactKey(email: string, publicKey: string): Promise<string> {
+  const s = await getSodium()
+  const key = s.from_base64(publicKey, s.base64_variants.ORIGINAL)
+  return seal(s, key, requireStoredKey(), contactLabel(email))
+}
+
+/** The public key used for this person before, or throws DecryptionError. */
+export async function openContactKey(email: string, encrypted: string): Promise<string> {
+  return openKey(encrypted, requireStoredKey(), contactLabel(email))
 }
 
 /** A short code for a public key. Two people compare it to see that the server gave them the right key. */

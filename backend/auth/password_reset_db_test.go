@@ -38,6 +38,11 @@ func TestPasswordResetDropsKeysAndSharedNotes(t *testing.T) {
 	_, err = pool.Exec(ctx, `INSERT INTO collaborations (note_id, user_id, permission) VALUES ($1, $2, 'write')`, sharedNote, user)
 	require.NoError(t, err)
 
+	_, err = pool.Exec(ctx, `
+		INSERT INTO contact_keys (user_id, contact_id, public_key_encrypted)
+		VALUES ($1, $2, 'c'), ($2, $1, 'c')`, owner, user)
+	require.NoError(t, err)
+
 	pm := NewPasswordManager(pool)
 	token, err := pm.CreateResetToken(ctx, user, "", "")
 	require.NoError(t, err)
@@ -55,4 +60,14 @@ func TestPasswordResetDropsKeysAndSharedNotes(t *testing.T) {
 	require.Zero(t, collaborations)
 	require.Equal(t, 1, ownKeys)
 	require.Equal(t, 1, sharedKeys, "the owner keeps theirs")
+
+	// The owner still remembers the old key, so their browser notices the new one
+	var rememberedBy uuid.UUID
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT user_id FROM contact_keys WHERE user_id IN ($1, $2)`, owner, user).Scan(&rememberedBy))
+	require.Equal(t, owner, rememberedBy)
+	var rows int
+	require.NoError(t, pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM contact_keys WHERE user_id IN ($1, $2)`, owner, user).Scan(&rows))
+	require.Equal(t, 1, rows)
 }

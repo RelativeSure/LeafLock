@@ -29,9 +29,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { EncryptionLockedError } from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
 import { socialService, type ShareLink } from '@/services/api'
+import { isUserCancel } from '@/stores/contactKeys'
 import { createShareLink, getShareLinkUrl, revokeShareLink } from '@/stores/shareLinks'
 
 const NEVER = 'never'
@@ -115,7 +115,7 @@ export function ShareLinkDialog({ noteId, open, onOpenChange }: ShareLinkDialogP
     try {
       await action()
     } catch (error) {
-      if (!(error instanceof EncryptionLockedError)) {
+      if (!isUserCancel(error)) {
         logger.error(`${failure}:`, error)
         toast.error(failure)
       }

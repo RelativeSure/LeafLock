@@ -210,6 +210,17 @@ CREATE INDEX IF NOT EXISTS idx_note_keys_user ON note_keys(user_id);
 ALTER TABLE notes ADD COLUMN IF NOT EXISTS key_epoch INT NOT NULL DEFAULT 1;
 ALTER TABLE note_versions ADD COLUMN IF NOT EXISTS key_epoch INT NOT NULL DEFAULT 1;
 
+-- The public key each user last encrypted a note key for, per person they share
+-- with. It is encrypted with the user's account key, so the browser notices when
+-- the server returns another one (#1001).
+CREATE TABLE IF NOT EXISTS contact_keys (
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    contact_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    public_key_encrypted BYTEA NOT NULL,
+    PRIMARY KEY (user_id, contact_id)
+);
+CREATE INDEX IF NOT EXISTS idx_contact_keys_contact ON contact_keys(contact_id);
+
 -- search_index held an HMAC keyword index that nothing ever built; search
 -- runs in the browser on decrypted notes (#861)
 DROP TABLE IF EXISTS search_index;

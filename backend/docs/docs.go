@@ -4589,6 +4589,10 @@ const docTemplate = `{
         "handlers.CollaboratorKey": {
             "type": "object",
             "properties": {
+                "contact_key_encrypted": {
+                    "description": "Set when the owner accepted another public key for this person: that key,\nencrypted with the owner's account key",
+                    "type": "string"
+                },
                 "key_encrypted": {
                     "type": "string"
                 },
@@ -4976,6 +4980,10 @@ const docTemplate = `{
         "handlers.RecipientResponse": {
             "type": "object",
             "properties": {
+                "contact_key_encrypted": {
+                    "description": "The public key the owner used for this person before, encrypted with the\nowner's account key; null the first time",
+                    "type": "string"
+                },
                 "public_key": {
                     "type": "string"
                 },
@@ -5072,6 +5080,7 @@ const docTemplate = `{
         "handlers.ShareNoteRequest": {
             "type": "object",
             "required": [
+                "contact_key_encrypted",
                 "key_encrypted",
                 "key_epoch",
                 "permission",
@@ -5080,6 +5089,10 @@ const docTemplate = `{
                 "user_email"
             ],
             "properties": {
+                "contact_key_encrypted": {
+                    "description": "recipient_public_key encrypted with the owner's account key, to compare next time",
+                    "type": "string"
+                },
                 "key_encrypted": {
                     "description": "the note key, encrypted for the recipient's public key",
                     "type": "string"

@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { DecryptionError, createShareLinkKeys, rotateNoteKey } from '@/lib/encryption-utils'
+import {
+  DecryptionError,
+  createShareLinkKeys,
+  openContactKey,
+  rotateNoteKey,
+} from '@/lib/encryption-utils'
 import { contentService, socialService, type ShareLink } from '@/services/api'
 import type { Note } from '@/services/api/types'
 import { useNotesStore } from '@/stores/notesStore'
@@ -10,6 +15,7 @@ vi.mock('@/lib/encryption-utils', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/encryption-utils')>()),
   createShareLinkKeys: vi.fn(),
   rotateNoteKey: vi.fn(),
+  openContactKey: vi.fn(),
 }))
 
 const note = { id: 'n1', keyEncrypted: 'key', keyEpoch: 4, version: 7 } as Note
@@ -31,7 +37,13 @@ describe('share links', () => {
       link('b'),
     ])
     vi.spyOn(socialService, 'getCollaborators').mockResolvedValue([
-      { userId: 'u1', email: 'a@x.io', permission: 'read', publicKey: 'pk1' },
+      {
+        userId: 'u1',
+        email: 'a@x.io',
+        permission: 'read',
+        publicKey: 'pk1',
+        contactKeyEncrypted: 'sealed:pk1',
+      },
     ])
     revoke.mockResolvedValue(undefined)
     adoptNewKey.mockResolvedValue(undefined)
@@ -42,6 +54,7 @@ describe('share links', () => {
       keyEncrypted: 'link-key',
       ownerLinkEncrypted: 'owner',
     })
+    vi.mocked(openContactKey).mockImplementation(async (_email, key) => key.replace('sealed:', ''))
     vi.mocked(rotateNoteKey).mockResolvedValue({
       title: 't2',
       content: 'c2',

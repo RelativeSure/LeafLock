@@ -10,10 +10,12 @@ import {
   decryptNoteWithKey,
   decryptNoteWithStoredKey,
   decryptSharedNote,
+  encryptContactKey,
   encryptNewNote,
   encryptNoteKeyFor,
   encryptNoteChanges,
   openAccountKey,
+  openContactKey,
   openOwnerLink,
   publicKeyCode,
   rotateNoteKey,
@@ -218,6 +220,22 @@ describe('account and note keys', () => {
         decryptNoteWithStoredKey({ ...next, keyEncrypted: key, senderPublicKey })
       ).rejects.toBeInstanceOf(DecryptionError)
     }
+  })
+
+  it('remembers a public key for one address and one account only', async () => {
+    const [owner, friend, stranger] = [await person(), await person(), await person()]
+    owner.signIn()
+    const sealed = await encryptContactKey(' Friend@Example.com', friend.publicKey)
+    // The size the server accepts: decodeKey in backend/handlers/keys.go
+    expect(atob(sealed)).toHaveLength(72)
+    await expect(openContactKey('friend@example.com', sealed)).resolves.toBe(friend.publicKey)
+    await expect(openContactKey('other@example.com', sealed)).rejects.toBeInstanceOf(
+      DecryptionError
+    )
+    stranger.signIn()
+    await expect(openContactKey('friend@example.com', sealed)).rejects.toBeInstanceOf(
+      DecryptionError
+    )
   })
 
   it('gives every public key its own code', async () => {

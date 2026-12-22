@@ -78,6 +78,7 @@ CREATE INDEX idx_users_email_search_hash
 - `notes.folder_id`, `notes.template_id`, and `notes.parent_id` are nullable but preserve referential integrity with `ON DELETE SET NULL`.
 - `note_keys` holds the note keys; a row goes when its note or user is deleted.
 - `collaborations` says who else may read (`read`) or edit (`write`) a note. Their copy of the note key is in `note_keys`, with the owner's public key in `sender_public_key`; it is NULL on the owner's own row.
+- `contact_keys` holds the public key a user last used for each person they share with, encrypted with the user's account key. The row stays when that person loses access.
 
 <Code
   code={`CREATE TABLE collaborations (

@@ -16,7 +16,10 @@ import (
 // XChaCha20-Poly1305: 24-byte nonce, key, 16-byte tag.
 const encryptedKeySize = 24 + 32 + 16
 
-const errInvalidKey = "key_encrypted is not a base64 encrypted key"
+const (
+	errInvalidKey        = "key_encrypted is not a base64 encrypted key"
+	errInvalidContactKey = "contact_key_encrypted is not a base64 encrypted key"
+)
 
 // decodeKey decodes an encrypted key and checks its size. The server can't
 // check more than that: it never has the key that decrypts it.
@@ -204,6 +207,9 @@ type KeyRotation struct {
 type CollaboratorKey struct {
 	UserID       uuid.UUID `json:"user_id"`
 	KeyEncrypted string    `json:"key_encrypted"`
+	// Set when the owner accepted another public key for this person: that key,
+	// encrypted with the owner's account key
+	ContactKeyEncrypted string `json:"contact_key_encrypted,omitempty"`
 }
 
 // RotatedShareLink is the new note key, encrypted with one link's secret.
@@ -217,11 +223,15 @@ type decodedRotation struct {
 	title, content, key []byte
 	links               map[uuid.UUID][]byte
 	collaborators       map[uuid.UUID][]byte
+	contactKeys         map[uuid.UUID][]byte
 	senderKey           []byte
 }
 
 func (r *KeyRotation) decode() (*decodedRotation, error) {
-	d := &decodedRotation{version: r.Version, links: map[uuid.UUID][]byte{}, collaborators: map[uuid.UUID][]byte{}}
+	d := &decodedRotation{
+		version: r.Version, links: map[uuid.UUID][]byte{},
+		collaborators: map[uuid.UUID][]byte{}, contactKeys: map[uuid.UUID][]byte{},
+	}
 	var err error
 	if d.title, err = base64.StdEncoding.DecodeString(r.TitleEncrypted); err != nil || len(d.title) == 0 {
 		return nil, errors.New("title_encrypted is not valid base64")
@@ -248,6 +258,12 @@ func (r *KeyRotation) decode() (*decodedRotation, error) {
 	for _, person := range r.Collaborators {
 		if d.collaborators[person.UserID], ok = decodeKey(person.KeyEncrypted); !ok {
 			return nil, errors.New(errInvalidKey)
+		}
+		if person.ContactKeyEncrypted == "" {
+			continue
+		}
+		if d.contactKeys[person.UserID], ok = decodeKey(person.ContactKeyEncrypted); !ok {
+			return nil, errors.New(errInvalidContactKey)
 		}
 	}
 	return d, nil
@@ -316,6 +332,15 @@ func rotateNoteKey(ctx context.Context, tx pgx.Tx, noteID, userID uuid.UUID, cur
 		}
 		if result.RowsAffected() == 0 {
 			return errNoteChanged
+		}
+	}
+	// Every id is a collaborator: the loop above ran for the same people
+	for id, key := range r.contactKeys {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO contact_keys (user_id, contact_id, public_key_encrypted) VALUES ($1, $2, $3)
+			ON CONFLICT (user_id, contact_id) DO UPDATE SET public_key_encrypted = EXCLUDED.public_key_encrypted`,
+			userID, id, key); err != nil {
+			return err
 		}
 	}
 	return nil

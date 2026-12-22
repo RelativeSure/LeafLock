@@ -92,13 +92,16 @@ func (s *collabTest) call(as uuid.UUID, method, path string, body any) (int, map
 	return resp.StatusCode, out
 }
 
-var friendsKey = bytes.Repeat([]byte{5}, encryptedKeySize)
+var (
+	friendsKey     = bytes.Repeat([]byte{5}, encryptedKeySize)
+	testContactKey = bytes.Repeat([]byte{7}, encryptedKeySize)
+)
 
 func (s *collabTest) shareBody(permission string, extra fiber.Map) fiber.Map {
 	body := fiber.Map{
 		"user_email": s.email(s.friend), "permission": permission, "key_epoch": 1,
 		"key_encrypted": b64(friendsKey), "recipient_public_key": b64(testPublicKey(2)),
-		"sender_public_key": b64(testPublicKey(1)),
+		"sender_public_key": b64(testPublicKey(1)), "contact_key_encrypted": b64(testContactKey),
 	}
 	for k, v := range extra {
 		body[k] = v
@@ -158,6 +161,7 @@ func TestShareNoteValidation(t *testing.T) {
 		"person's key has changed": {fiber.Map{"recipient_public_key": b64(testPublicKey(9))}, 409},
 		"no sender key":            {fiber.Map{"sender_public_key": ""}, 400},
 		"own key has changed":      {fiber.Map{"sender_public_key": b64(testPublicKey(9))}, 409},
+		"no remembered key":        {fiber.Map{"contact_key_encrypted": ""}, 400},
 		"with oneself":             {fiber.Map{"user_email": s.email(s.owner)}, 400},
 	} {
 		status, body := s.call(s.owner, "POST", "/share", s.shareBody("read", tc.extra))
@@ -310,6 +314,56 @@ func TestRemoveCollaboratorGivesTheNoteANewKey(t *testing.T) {
 	// The person can be added again, with the new key
 	status, _ = s.call(s.owner, "POST", "/share", s.shareBody("read", fiber.Map{"key_epoch": 2}))
 	require.Equal(t, 201, status)
+}
+
+// The owner's browser compares the key it used before with the one it gets now (#1001).
+func TestOwnerRemembersPublicKeys(t *testing.T) {
+	s := newCollabTest(t)
+	_, _, other := versionsTestNote(t)
+	s.setPublicKey(other, testPublicKey(3))
+	remembered := func(as uuid.UUID, email string) any {
+		status, body := s.call(as, "POST", "/share/recipient", fiber.Map{"user_email": email})
+		require.Equal(t, 200, status, body)
+		return body["contact_key_encrypted"]
+	}
+	require.Nil(t, remembered(s.owner, s.email(s.friend)), "the first time")
+
+	// A refused share remembers nothing
+	status, _ := s.call(s.owner, "POST", "/share", s.shareBody("read", fiber.Map{"key_epoch": 2}))
+	require.Equal(t, 409, status)
+	require.Nil(t, remembered(s.owner, s.email(s.friend)))
+
+	s.share("read")
+	require.Equal(t, b64(testContactKey), remembered(s.owner, s.email(s.friend)))
+	require.Nil(t, remembered(s.owner, s.email(other)))
+	status, _ = s.call(s.owner, "POST", "/share", s.shareBody("read", fiber.Map{
+		"user_email": s.email(other), "recipient_public_key": b64(testPublicKey(3)),
+	}))
+	require.Equal(t, 201, status)
+
+	// Removing the other person with a key the owner accepted for the friend
+	accepted := bytes.Repeat([]byte{8}, encryptedKeySize)
+	remove := func(contactKey string) (int, map[string]any) {
+		body := rotation(1)
+		body["rotation"].(fiber.Map)["sender_public_key"] = b64(testPublicKey(1))
+		body["rotation"].(fiber.Map)["collaborators"] = []fiber.Map{{
+			"user_id": s.friend, "key_encrypted": b64(friendsKey), "contact_key_encrypted": contactKey,
+		}}
+		return s.call(s.owner, "POST", "/collaborators/"+other.String()+"/remove", body)
+	}
+	status, _ = remove(b64([]byte("short")))
+	require.Equal(t, 400, status)
+	status, body := remove(b64(accepted))
+	require.Equal(t, 200, status, body)
+	_, body = s.call(s.owner, "GET", "/collaborators", nil)
+	people := body["collaborators"].([]any)
+	require.Len(t, people, 1)
+	require.Equal(t, b64(accepted), people[0].(map[string]any)["contact_key_encrypted"])
+
+	// It stays after the friend loses access
+	status, _ = s.call(s.owner, "POST", "/collaborators/"+s.friend.String()+"/remove", nil)
+	require.Equal(t, 200, status)
+	require.Equal(t, b64(accepted), remembered(s.owner, s.email(s.friend)))
 }
 
 func TestCollaboratorCanLeave(t *testing.T) {

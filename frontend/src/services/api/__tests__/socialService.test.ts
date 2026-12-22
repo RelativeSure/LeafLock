@@ -44,16 +44,18 @@ describe('socialService', () => {
           email: 'user1@example.com',
           permission: 'read',
           publicKey: 'pk',
+          contactKeyEncrypted: null,
         },
       ])
     })
 
     it('sends the recipient email in the body, never in the URL', async () => {
       const { socialService, requestSpy } = await setupSocialService()
-      requestSpy.mockResolvedValue({ public_key: 'pk' })
+      requestSpy.mockResolvedValue({ public_key: 'pk', contact_key_encrypted: 'ck' })
 
       await expect(socialService.findRecipient('note-1', 'user@example.com')).resolves.toEqual({
         publicKey: 'pk',
+        contactKeyEncrypted: 'ck',
       })
 
       expect(requestSpy).toHaveBeenCalledWith('/notes/note-1/share/recipient', {

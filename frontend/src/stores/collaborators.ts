@@ -1,9 +1,25 @@
-import { socialService, type SharePermission } from '@/services/api'
-import { encryptNoteKeyFor } from '@/lib/encryption-utils'
+import { socialService, type Collaborator, type SharePermission } from '@/services/api'
+import { encryptContactKey, encryptNoteKeyFor } from '@/lib/encryption-utils'
 import { useAuthStore } from '@/stores/authStore'
+import { confirmNewKeys, findNewKeys, getRememberedKey } from '@/stores/contactKeys'
 import { getOwnNote, removeAccess, retryIfChanged } from '@/stores/noteKeyRotation'
 import { useNotesStore } from '@/stores/notesStore'
 import { ensureUnlocked } from '@/stores/unlockStore'
+
+/** Someone with access, and the public key the user last encrypted a note key for. */
+export interface PersonWithAccess extends Collaborator {
+  /** Null when there is no remembered key, or it can't be decrypted. */
+  rememberedKey: string | null
+}
+
+/** Who has access to one of the user's notes. */
+export async function getPeople(noteId: string): Promise<PersonWithAccess[]> {
+  await ensureUnlocked()
+  const people = await socialService.getCollaborators(noteId)
+  return Promise.all(
+    people.map(async (person) => ({ ...person, rememberedKey: await getRememberedKey(person) }))
+  )
+}
 
 /** Gives the account with this email address access to one of the user's notes. */
 export async function shareNoteWith(
@@ -12,11 +28,17 @@ export async function shareNoteWith(
   permission: SharePermission
 ): Promise<void> {
   await ensureUnlocked()
+  let accepted: string | undefined
   await retryIfChanged(async () => {
-    const [note, { publicKey }] = await Promise.all([
+    const [note, { publicKey, contactKeyEncrypted }] = await Promise.all([
       getOwnNote(noteId),
       socialService.findRecipient(noteId, email),
     ])
+    // The first time there is nothing to compare with
+    if (contactKeyEncrypted && publicKey !== accepted) {
+      await confirmNewKeys(await findNewKeys([{ email, publicKey, contactKeyEncrypted }]))
+      accepted = publicKey
+    }
     const { keyEncrypted, senderPublicKey } = await encryptNoteKeyFor(note, publicKey)
     await socialService.shareNote(noteId, {
       user_email: email,
@@ -25,6 +47,7 @@ export async function shareNoteWith(
       recipient_public_key: publicKey,
       sender_public_key: senderPublicKey,
       key_epoch: note.keyEpoch ?? 0,
+      contact_key_encrypted: await encryptContactKey(email, publicKey),
     })
   })
   useNotesStore.getState().setNoteShared(noteId, true)
