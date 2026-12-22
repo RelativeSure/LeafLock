@@ -77,6 +77,13 @@ type CollaborationResponse struct {
 	ContactKeyEncrypted *string `json:"contact_key_encrypted"`
 }
 
+// LostAccessResponse is a person who lost access to a note by resetting their password.
+type LostAccessResponse struct {
+	UserID     string `json:"user_id"`
+	UserEmail  string `json:"user_email"`
+	Permission string `json:"permission"` // what they could do before
+}
+
 func validPermission(permission string) bool { return permission == "read" || permission == "write" }
 
 func (h *CollaborationHandler) ownsNote(ctx context.Context, noteID, userID uuid.UUID) bool {
@@ -235,6 +242,8 @@ func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
 			INSERT INTO contact_keys (user_id, contact_id, public_key_encrypted)
 			SELECT $6, $3, $9 FROM note
 			ON CONFLICT (user_id, contact_id) DO UPDATE SET public_key_encrypted = EXCLUDED.public_key_encrypted
+		), regained AS (
+			DELETE FROM lost_access WHERE user_id = $3 AND note_id IN (SELECT id FROM note)
 		)
 		INSERT INTO collaborations (note_id, user_id, permission)
 		SELECT id, $3, $7 FROM note
@@ -299,7 +308,8 @@ func (h *CollaborationHandler) sendShareNotification(ctx context.Context, req Sh
 }
 
 // GetCollaborators lists the people a note is shared with, for its owner. Their
-// public keys let the browser encrypt a new note key for them.
+// public keys let the browser encrypt a new note key for them. lost_access lists
+// those who lost access by resetting their password.
 //
 // @Summary Get note collaborators
 // @Description Get the users the owner has shared a note with
@@ -359,7 +369,68 @@ func (h *CollaborationHandler) GetCollaborators(c *fiber.Ctx) error {
 		return failed(err)
 	}
 
-	return c.JSON(fiber.Map{"collaborators": collaborators})
+	rows.Close()
+
+	lostRows, err := h.db.Query(ctx, `
+		SELECT l.user_id, u.email_plaintext, l.permission
+		FROM lost_access l
+		JOIN users u ON u.id = l.user_id
+		WHERE l.note_id = $1
+		ORDER BY u.email_plaintext`, noteID)
+	if err != nil {
+		return failed(err)
+	}
+	defer lostRows.Close()
+	lost := []LostAccessResponse{}
+	for lostRows.Next() {
+		var id uuid.UUID
+		var person LostAccessResponse
+		if err := lostRows.Scan(&id, &person.UserEmail, &person.Permission); err != nil {
+			return failed(err)
+		}
+		person.UserID = id.String()
+		lost = append(lost, person)
+	}
+	if err := lostRows.Err(); err != nil {
+		return failed(err)
+	}
+
+	return c.JSON(fiber.Map{"collaborators": collaborators, "lost_access": lost})
+}
+
+// DismissLostAccess removes someone from the note's lost_access list. They had
+// no access any more, so the note keeps its key.
+//
+// @Summary Dismiss that someone lost access to a note
+// @Description For the owner, when a user lost access by resetting their password and shouldn't get it back
+// @Tags Collaboration
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Note ID"
+// @Param userId path string true "User ID"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{} "Invalid note or user ID"
+// @Failure 404 {object} map[string]interface{} "Note not found"
+// @Router /notes/{id}/lost-access/{userId} [delete]
+func (h *CollaborationHandler) DismissLostAccess(c *fiber.Ctx) error {
+	userID := c.Locals("user_id").(uuid.UUID)
+	noteID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "Invalid note ID"})
+	}
+	personID, err := uuid.Parse(c.Params("userId"))
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "Invalid user ID"})
+	}
+	ctx := context.Background()
+	if !h.ownsNote(ctx, noteID, userID) {
+		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
+	}
+	if _, err := h.db.Exec(ctx, `DELETE FROM lost_access WHERE note_id = $1 AND user_id = $2`, noteID, personID); err != nil {
+		utils.LogRequestError(c, "DismissLostAccess: failed to delete the row", err)
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to dismiss"})
+	}
+	return c.JSON(fiber.Map{"message": "Dismissed"})
 }
 
 // UpdateCollaboratorRequest changes what a collaborator may do.

@@ -5,7 +5,7 @@ export { contentService } from './contentService'
 export { socialService } from './socialService'
 export { organizationService } from './organizationService'
 
-export type { Collaborator, SharePermission } from './socialService'
+export type { Collaborator, LostAccess, SharePermission } from './socialService'
 
 // Export types
 export type {

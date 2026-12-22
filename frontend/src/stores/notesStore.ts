@@ -115,7 +115,7 @@ interface NotesState {
   dropNote: (noteId: string) => void
 
   /** Records whether the user shares this note with anyone. */
-  setNoteShared: (noteId: string, isShared: boolean) => void
+  setNoteSharing: (noteId: string, sharing: { isShared: boolean; hasLostAccess: boolean }) => void
 
   /** Permanently deletes one note. */
   deleteNote: (id: string) => Promise<void>
@@ -825,8 +825,8 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     }))
   },
 
-  setNoteShared: (noteId: string, isShared: boolean) => {
-    applyToNote(set, noteId, { isShared })
+  setNoteSharing: (noteId, sharing) => {
+    applyToNote(set, noteId, sharing)
   },
 
   restoreNoteVersion: async (noteId: string, versionNumber: number) => {

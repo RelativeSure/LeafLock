@@ -54,6 +54,7 @@ func newCollabTest(t *testing.T) *collabTest {
 	s.app.Get("/notes/:id/collaborators", collab.GetCollaborators)
 	s.app.Put("/notes/:id/collaborators/:userId", collab.UpdateCollaborator)
 	s.app.Post("/notes/:id/collaborators/:userId/remove", collab.RemoveCollaborator)
+	s.app.Delete("/notes/:id/lost-access/:userId", collab.DismissLostAccess)
 	s.app.Get("/notes", notes.GetNotes)
 	s.app.Get("/notes/:id", notes.GetNote)
 	s.app.Put("/notes/:id", notes.UpdateNote)
@@ -364,6 +365,56 @@ func TestOwnerRemembersPublicKeys(t *testing.T) {
 	status, _ = s.call(s.owner, "POST", "/collaborators/"+s.friend.String()+"/remove", nil)
 	require.Equal(t, 200, status)
 	require.Equal(t, b64(accepted), remembered(s.owner, s.email(s.friend)))
+}
+
+// A password reset moves the person from collaborations to lost_access
+// (auth.CompletePasswordReset); the rows are made by hand here (#1001).
+func TestOwnerSeesWhoLostAccess(t *testing.T) {
+	s := newCollabTest(t)
+	path := "/lost-access/" + s.friend.String()
+	lose := func() {
+		_, err := s.pool.Exec(context.Background(),
+			`INSERT INTO lost_access (note_id, user_id, permission) VALUES ($1, $2, 'write')`, s.noteID, s.friend)
+		require.NoError(t, err)
+	}
+	lost := func() []any {
+		status, body := s.call(s.owner, "GET", "/collaborators", nil)
+		require.Equal(t, 200, status)
+		require.Empty(t, body["collaborators"])
+		return body["lost_access"].([]any)
+	}
+	flagged := func() any {
+		s.as = s.owner
+		resp, err := s.app.Test(httptest.NewRequest("GET", "/notes", nil), -1)
+		require.NoError(t, err)
+		var out struct{ Notes []map[string]any }
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+		require.Len(t, out.Notes, 1)
+		return out.Notes[0]["has_lost_access"]
+	}
+	require.Empty(t, lost())
+	require.Equal(t, false, flagged())
+
+	lose()
+	require.Equal(t, []any{map[string]any{
+		"user_id": s.friend.String(), "user_email": s.email(s.friend), "permission": "write",
+	}}, lost())
+	require.Equal(t, true, flagged())
+	status, _ := s.call(s.friend, "GET", "", nil)
+	require.Equal(t, 404, status, "the row gives no access")
+	status, _ = s.call(s.friend, "DELETE", path, nil)
+	require.Equal(t, 404, status, "only the owner dismisses it")
+
+	status, _ = s.call(s.owner, "DELETE", path, nil)
+	require.Equal(t, 200, status)
+	require.Empty(t, lost())
+
+	lose()
+	s.share("write")
+	_, body := s.call(s.owner, "GET", "/collaborators", nil)
+	require.Len(t, body["collaborators"], 1)
+	require.Empty(t, body["lost_access"])
+	require.Equal(t, false, flagged())
 }
 
 func TestCollaboratorCanLeave(t *testing.T) {

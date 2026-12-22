@@ -72,6 +72,7 @@ func TestNotesHandler_GetNotesSuccess(t *testing.T) {
 			mock.AnythingOfType("*int"),
 			mock.AnythingOfType("*int"),
 			mock.AnythingOfType("*bool"),
+			mock.AnythingOfType("*bool"),
 		).
 		Run(func(args mock.Arguments) {
 			*args[0].(*uuid.UUID) = noteID

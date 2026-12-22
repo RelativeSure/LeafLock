@@ -221,6 +221,16 @@ CREATE TABLE IF NOT EXISTS contact_keys (
 );
 CREATE INDEX IF NOT EXISTS idx_contact_keys_contact ON contact_keys(contact_id);
 
+-- Who lost access to a note by resetting their password, and the permission they
+-- had, until the owner shares it again or dismisses it (#1001). Gives no access.
+CREATE TABLE IF NOT EXISTS lost_access (
+    note_id UUID NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    permission TEXT NOT NULL CHECK (permission IN ('read', 'write')),
+    PRIMARY KEY (note_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_lost_access_user ON lost_access(user_id);
+
 -- search_index held an HMAC keyword index that nothing ever built; search
 -- runs in the browser on decrypted notes (#861)
 DROP TABLE IF EXISTS search_index;

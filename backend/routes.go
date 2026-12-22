@@ -241,6 +241,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	protected.Post("/notes/:id/share/recipient", rateLimits.CollaborationLimiter, collabHandler.FindRecipient)
 	protected.Put("/notes/:id/collaborators/:userId", rateLimits.CollaborationLimiter, collabHandler.UpdateCollaborator)
 	protected.Post("/notes/:id/collaborators/:userId/remove", rateLimits.CollaborationLimiter, collabHandler.RemoveCollaborator)
+	protected.Delete("/notes/:id/lost-access/:userId", rateLimits.CollaborationLimiter, collabHandler.DismissLostAccess)
 	protected.Get("/collaborations", rateLimits.CollaborationLimiter, collabHandler.GetSharedNotes)
 
 	// Share link routes (protected) - Tier 2: Aggressive limiting for share link creation

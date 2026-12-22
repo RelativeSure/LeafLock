@@ -91,7 +91,8 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 	rows, err := h.db.Query(ctx, `
 		SELECT n.id, n.title_encrypted, n.content_encrypted, n.created_at, n.updated_at,
 		       n.is_pinned, n.is_locked, n.locked_by, n.pinned_order, n.folder_id, k.key_encrypted, n.key_epoch, n.version,
-		       EXISTS(SELECT 1 FROM collaborations c WHERE c.note_id = n.id)
+		       EXISTS(SELECT 1 FROM collaborations c WHERE c.note_id = n.id),
+		       EXISTS(SELECT 1 FROM lost_access l WHERE l.note_id = n.id)
 		FROM notes n
 		LEFT JOIN note_keys k ON k.note_id = n.id AND k.user_id = $2 AND k.key_epoch = n.key_epoch
 		WHERE n.workspace_id = $1 AND n.deleted_at IS NULL
@@ -110,12 +111,12 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 		var id uuid.UUID
 		var titleEnc, contentEnc, keyEnc []byte
 		var createdAt, updatedAt time.Time
-		var isPinned, isLocked, isShared bool
+		var isPinned, isLocked, isShared, hasLostAccess bool
 		var lockedBy *uuid.UUID
 		var pinnedOrder, keyEpoch, version int
 		var folderID *uuid.UUID
 
-		if err := rows.Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt, &isPinned, &isLocked, &lockedBy, &pinnedOrder, &folderID, &keyEnc, &keyEpoch, &version, &isShared); err != nil {
+		if err := rows.Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt, &isPinned, &isLocked, &lockedBy, &pinnedOrder, &folderID, &keyEnc, &keyEpoch, &version, &isShared, &hasLostAccess); err != nil {
 			continue
 		}
 
@@ -127,6 +128,7 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 			"key_epoch":          keyEpoch,
 			"version":            version,
 			"is_shared":          isShared,
+			"has_lost_access":    hasLostAccess,
 			"created_at":         createdAt,
 			"updated_at":         updatedAt,
 			"encryption_version": defaultEncryptionVersion,

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ShareNoteDialog } from '../share-note-dialog'
 import { EncryptionLockedError, publicKeyCode } from '@/lib/encryption-utils'
+import { socialService } from '@/services/api'
 import { authService } from '@/services/api/authService'
 import { getPeople, removeCollaborator, shareNoteWith } from '@/stores/collaborators'
 import { NewKeyRefusedError } from '@/stores/contactKeys'
@@ -29,7 +30,7 @@ describe('ShareNoteDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(shareNoteWith).mockReset().mockResolvedValue(undefined)
-    list.mockReset().mockResolvedValue([])
+    list.mockReset().mockResolvedValue({ people: [], lostAccess: [] })
     vi.spyOn(authService, 'getPublicKey').mockResolvedValue(btoa('m'.repeat(32)))
   })
 
@@ -44,7 +45,7 @@ describe('ShareNoteDialog', () => {
 
   it('shares read-only by default and lists the person with their key code', async () => {
     await open()
-    list.mockResolvedValue([friend])
+    list.mockResolvedValue({ people: [friend], lostAccess: [] })
     share(' friend@example.com ')
     expect(await screen.findByRole('button', { name: 'Remove friend@example.com' })).toBeVisible()
     expect(shareNoteWith).toHaveBeenCalledWith('n1', 'friend@example.com', 'read')
@@ -78,15 +79,35 @@ describe('ShareNoteDialog', () => {
 
   it('shows the code of the remembered key and says when the server has another', async () => {
     const other = btoa('e'.repeat(32))
-    list.mockResolvedValue([{ ...friend, publicKey: other }])
+    list.mockResolvedValue({ people: [{ ...friend, publicKey: other }], lostAccess: [] })
     await open()
     expect(await screen.findByText(/returns a different key/)).toBeVisible()
     expect(await screen.findByText(await publicKeyCode(friend.publicKey))).toBeVisible()
     expect(screen.queryByText(await publicKeyCode(other))).not.toBeInTheDocument()
   })
 
+  it('offers to share again with someone who lost access, with the same permission', async () => {
+    const lost = { userId: 'u2', email: 'lost@example.com', permission: 'write' as const }
+    list.mockResolvedValue({ people: [], lostAccess: [lost] })
+    const dismiss = vi.spyOn(socialService, 'dismissLostAccess').mockResolvedValue(undefined)
+    vi.mocked(shareNoteWith).mockRejectedValueOnce(refused('NO_KEYS', 409))
+    await open()
+    const again = await screen.findByRole('button', { name: 'Share again with lost@example.com' })
+    fireEvent.click(again)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/sign in once/i)
+    fireEvent.click(again)
+    await waitFor(() => expect(shareNoteWith).toHaveBeenCalledTimes(2))
+    expect(shareNoteWith).toHaveBeenLastCalledWith('n1', 'lost@example.com', 'write')
+
+    await waitFor(() => expect(again).toBeEnabled())
+    list.mockResolvedValue({ people: [], lostAccess: [] })
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss lost@example.com' }))
+    await waitFor(() => expect(again).not.toBeInTheDocument())
+    expect(dismiss).toHaveBeenCalledWith('n1', 'u2')
+  })
+
   it('asks before it takes away access', async () => {
-    list.mockResolvedValue([friend])
+    list.mockResolvedValue({ people: [friend], lostAccess: [] })
     await open()
     fireEvent.click(await screen.findByRole('button', { name: 'Remove friend@example.com' }))
     expect(removeCollaborator).not.toHaveBeenCalled()

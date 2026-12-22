@@ -31,7 +31,7 @@ import {
 } from '@/components/ui/select'
 import { usePublicKey } from '@/hooks/use-public-key'
 import { logger } from '@/lib/logger'
-import { socialService, type SharePermission } from '@/services/api'
+import { socialService, type LostAccess, type SharePermission } from '@/services/api'
 import {
   getPeople,
   removeCollaborator,
@@ -119,6 +119,7 @@ interface ShareNoteDialogProps {
 /** Shares a note with other accounts, and changes or takes away their access. */
 export function ShareNoteDialog({ noteId, open, onOpenChange }: ShareNoteDialogProps) {
   const [people, setPeople] = useState<PersonWithAccess[]>([])
+  const [lostAccess, setLostAccess] = useState<LostAccess[]>([])
   const [email, setEmail] = useState('')
   const [permission, setPermission] = useState<SharePermission>('read')
   const [error, setError] = useState('')
@@ -128,9 +129,13 @@ export function ShareNoteDialog({ noteId, open, onOpenChange }: ShareNoteDialogP
 
   const load = useCallback(async () => {
     try {
-      const all = await getPeople(noteId)
-      setPeople(all)
-      useNotesStore.getState().setNoteShared(noteId, all.length > 0)
+      const sharing = await getPeople(noteId)
+      setPeople(sharing.people)
+      setLostAccess(sharing.lostAccess)
+      useNotesStore.getState().setNoteSharing(noteId, {
+        isShared: sharing.people.length > 0,
+        hasLostAccess: sharing.lostAccess.length > 0,
+      })
     } catch (err) {
       if (isUserCancel(err)) return
       logger.error('Failed to load collaborators:', err)
@@ -167,13 +172,11 @@ export function ShareNoteDialog({ noteId, open, onOpenChange }: ShareNoteDialogP
     toast.error(message)
   }
 
-  const handleShare = (e: React.FormEvent) => {
-    e.preventDefault()
+  const share = (address: string, allowed: SharePermission) => {
     setError('')
-    const address = email.trim()
     void run(
       async () => {
-        await shareNoteWith(noteId, address, permission)
+        await shareNoteWith(noteId, address, allowed)
         setEmail('')
         toast.success(`Shared with ${address}`)
         await load()
@@ -190,6 +193,17 @@ export function ShareNoteDialog({ noteId, open, onOpenChange }: ShareNoteDialogP
       }
     )
   }
+
+  const handleShare = (e: React.FormEvent) => {
+    e.preventDefault()
+    share(email.trim(), permission)
+  }
+
+  const handleDismiss = (person: LostAccess) =>
+    run(async () => {
+      await socialService.dismissLostAccess(noteId, person.userId)
+      await load()
+    }, failWith('Could not dismiss this. Try again.'))
 
   const handlePermission = (person: PersonWithAccess, next: SharePermission) =>
     run(async () => {
@@ -253,6 +267,48 @@ export function ShareNoteDialog({ noteId, open, onOpenChange }: ShareNoteDialogP
               </p>
             )}
           </form>
+
+          {lostAccess.length > 0 && (
+            <div className="min-w-0 space-y-2">
+              <h3 className="text-sm font-medium">Lost access</h3>
+              <p className="text-xs text-muted-foreground">
+                They reset their password, and their new key can't open this note. Once they have
+                signed in again, you can share it with them again.
+              </p>
+              <ul className="space-y-2" aria-label="Lost access">
+                {lostAccess.map((person) => (
+                  <li
+                    key={person.userId}
+                    className="flex flex-wrap items-center gap-2 rounded-md border p-2 pl-3"
+                  >
+                    <div className="min-w-40 flex-1 text-sm">
+                      <p className="break-all">{person.email}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {person.permission === 'write' ? 'Could edit' : 'Could read'}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      aria-label={`Share again with ${person.email}`}
+                      disabled={busy}
+                      onClick={() => share(person.email, person.permission)}
+                    >
+                      Share again
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      aria-label={`Dismiss ${person.email}`}
+                      disabled={busy}
+                      onClick={() => void handleDismiss(person)}
+                    >
+                      Dismiss
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {people.length > 0 && (
             <div className="min-w-0 space-y-2">
