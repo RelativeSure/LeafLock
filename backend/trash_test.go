@@ -73,7 +73,7 @@ func (suite *TrashHandlerTestSuite) TestGetTrashSuccess() {
 	mockRows := &MockRows{}
 	suite.mockDB.On("Query", mock.Anything, mock.MatchedBy(func(sql string) bool {
 		return contains(sql, "deleted_at IS NOT NULL")
-	}), workspaceID).Return(mockRows, nil)
+	}), workspaceID, suite.userID).Return(mockRows, nil)
 
 	// Create test encrypted data
 	encTitle1, _ := suite.crypto.Encrypt([]byte("Deleted Note 1"))
@@ -89,7 +89,7 @@ func (suite *TrashHandlerTestSuite) TestGetTrashSuccess() {
 	mockRows.On("Next").Return(false).Once()
 
 	// Mock first note scan
-	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		*args[0].(*uuid.UUID) = noteID1
 		*args[1].(*[]byte) = encTitle1
 		*args[2].(*[]byte) = encContent1
@@ -98,7 +98,7 @@ func (suite *TrashHandlerTestSuite) TestGetTrashSuccess() {
 	}).Return(nil).Once()
 
 	// Mock second note scan
-	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		*args[0].(*uuid.UUID) = noteID2
 		*args[1].(*[]byte) = encTitle2
 		*args[2].(*[]byte) = encContent2

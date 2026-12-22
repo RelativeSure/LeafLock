@@ -119,8 +119,8 @@ func TestHandleWebSocketAccessAgainstDatabase(t *testing.T) {
 	owner, reader, writer, stranger := newUser(t, pool), newUser(t, pool), newUser(t, pool), newUser(t, pool)
 	var workspace, note, trashed uuid.UUID
 	require.NoError(t, pool.QueryRow(ctx, `
-		INSERT INTO workspaces (name_encrypted, owner_id, encryption_key_encrypted)
-		VALUES ('ws', $1, 'key') RETURNING id`, owner).Scan(&workspace))
+		INSERT INTO workspaces (owner_id)
+		VALUES ($1) RETURNING id`, owner).Scan(&workspace))
 	for _, dest := range []*uuid.UUID{&note, &trashed} {
 		require.NoError(t, pool.QueryRow(ctx, `
 			INSERT INTO notes (workspace_id, title_encrypted, content_encrypted, content_hash, created_by)
@@ -151,8 +151,8 @@ func newUser(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
 	email := fmt.Sprintf("ws-%s@example.com", uuid.NewString())
 	var id uuid.UUID
 	require.NoError(t, pool.QueryRow(ctx, `
-		INSERT INTO users (email_plaintext, email_hash, password_hash, salt, master_key_encrypted)
-		VALUES ($1, sha256(convert_to($1, 'UTF8')), 'x', 'salt', 'key') RETURNING id`, email).Scan(&id))
+		INSERT INTO users (email_plaintext, email_hash, password_hash, salt)
+		VALUES ($1, sha256(convert_to($1, 'UTF8')), 'x', 'salt') RETURNING id`, email).Scan(&id))
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id) })
 	return id
 }

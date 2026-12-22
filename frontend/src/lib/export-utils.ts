@@ -1,5 +1,5 @@
 import { Note } from '@/services/api'
-import { decryptTextWithStoredKey } from './encryption-utils'
+import { decryptNoteWithStoredKey } from './encryption-utils'
 
 /**
  * Export utilities for notes
@@ -118,8 +118,7 @@ export async function exportToMarkdown(
   note: Note,
   options: ExportOptions = { format: 'markdown' }
 ): Promise<string> {
-  const title = await decryptTextWithStoredKey(note.title)
-  const content = await decryptTextWithStoredKey(note.content)
+  const { title, content } = await decryptNoteWithStoredKey(note)
 
   let markdown = ''
 
@@ -223,8 +222,7 @@ async function noteHtmlBody(
   note: Note,
   options: ExportOptions
 ): Promise<{ title: string; body: string }> {
-  const title = await decryptTextWithStoredKey(note.title)
-  const content = await decryptTextWithStoredKey(note.content)
+  const { title, content } = await decryptNoteWithStoredKey(note)
 
   let body = ''
   if (options.includeMetadata) {
@@ -262,8 +260,7 @@ export async function exportToText(
   note: Note,
   options: ExportOptions = { format: 'txt' }
 ): Promise<string> {
-  const title = await decryptTextWithStoredKey(note.title)
-  const content = await decryptTextWithStoredKey(note.content)
+  const { title, content } = await decryptNoteWithStoredKey(note)
 
   let text = ''
 
@@ -312,7 +309,7 @@ export function downloadExport(content: string, filename: string, mimeType: stri
  * Export note with specified format
  */
 export async function exportNote(note: Note, options: ExportOptions): Promise<void> {
-  const title = await decryptTextWithStoredKey(note.title)
+  const { title } = await decryptNoteWithStoredKey(note)
   const sanitizedTitle = title.replace(/[^a-z0-9]/gi, '_').toLowerCase()
   const filename = options.filename || `${sanitizedTitle}_${Date.now()}`
 

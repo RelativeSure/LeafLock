@@ -96,7 +96,7 @@ export function NoteEditor() {
   } = useNotesStore()
   // A draft exists only in memory until its first autosave (#807).
   const isDraft = isDraftNoteId(selectedNote?.id)
-  const { isUnlocked, encryptText, decryptText, encryptionVersion } = useEncryption()
+  const { isUnlocked, decryptNote } = useEncryption()
 
   const [title, setTitle] = useState('')
   const [displayContent, setDisplayContent] = useState('')
@@ -285,37 +285,18 @@ export function NoteEditor() {
         const decryptData = async () => {
           try {
             isSyncingRef.current.syncing = true
-            // Decrypt title
-            const decryptedTitle = selectedNote.title ? await decryptText(selectedNote.title) : ''
-            if (decryptedTitle !== title) {
-              setTitle(decryptedTitle)
-            }
-
-            // Decrypt content if it exists
-            if (selectedNote.content) {
-              const decryptedContent = await decryptText(selectedNote.content)
-              if (decryptedContent !== displayContent) {
-                setDisplayContent(decryptedContent)
-              }
-            } else {
-              if (displayContent !== '') setDisplayContent('')
-            }
+            const decrypted = await decryptNote(selectedNote)
+            if (decrypted.title !== title) setTitle(decrypted.title)
+            if (decrypted.content !== displayContent) setDisplayContent(decrypted.content)
 
             // Update decrypted baseline and clear user-edited flag
-            decryptedBaselineRef.current = {
-              title: selectedNote.title ? await decryptText(selectedNote.title) : '',
-              content: selectedNote.content ? await decryptText(selectedNote.content) : '',
-            }
+            decryptedBaselineRef.current = decrypted
             userEditedRef.current = false
 
             // Initialize last saved snapshot to the freshly decrypted state to avoid immediate autosave
-            const trimmedTitle = (decryptedTitle || '').trim()
-            const trimmedContent = (
-              selectedNote.content ? await decryptText(selectedNote.content) : displayContent || ''
-            ).trim()
             const tagsKey = (selectedNote.tags || []).slice().sort().join('|')
-            lastSavedRef.current.title = trimmedTitle
-            lastSavedRef.current.content = trimmedContent
+            lastSavedRef.current.title = decrypted.title.trim()
+            lastSavedRef.current.content = decrypted.content.trim()
             lastSavedRef.current.tagsKey = tagsKey
 
             setIsDecrypting(false)
@@ -412,15 +393,11 @@ export function NoteEditor() {
         })
         savedId = saved.id
       } else {
-        // Always encrypt title and content before saving
-        const encryptedTitle = await encryptText(finalTitle)
-        const encryptedContent = await encryptText(snap.content)
+        // updateNote encrypts the title and content
         await updateNote(snap.noteId, {
-          title: encryptedTitle,
-          content: encryptedContent,
+          title: finalTitle,
+          content: snap.content,
           tags: snap.tags,
-          encrypted: true,
-          encryptionVersion,
         })
       }
       if (!flush) {
@@ -621,9 +598,8 @@ export function NoteEditor() {
             {saveStatus === 'saved' && 'Saved'}
             {saveStatus === 'error' && 'Save failed'}
           </span>
-          {/* No Share button: notes are encrypted with the owner's key, so
-              collaborators could not read them. Sharing returns with per-note
-              keys (#837). */}
+          {/* No Share button: only the owner has the note's key, so
+              collaborators could not read it (#837). */}
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

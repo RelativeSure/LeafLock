@@ -3,17 +3,23 @@ import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import { EncryptionProvider, useEncryption } from '../encryption-context'
 import * as encryptionUtils from '../encryption-utils'
+import { authService } from '@/services/api/authService'
 
 // Mock encryption utilities
 vi.mock('../encryption-utils', () => ({
   deriveKey: vi.fn(),
-  encryptTextWithKey: vi.fn(),
-  decryptTextWithKey: vi.fn(),
+  DecryptionError: class DecryptionError extends Error {},
+  decryptNoteWithKey: vi.fn(),
   ensureEncryptionReady: vi.fn(),
   getStoredKey: vi.fn(),
   setStoredKey: vi.fn(),
   getStoredSalt: vi.fn(),
-  ENCRYPTION_VERSION: 1,
+}))
+
+vi.mock('@/services/api/authService', () => ({
+  authService: { unlockAccountKey: vi.fn() },
+  authErrorMessage: (error: unknown, fallback: string) =>
+    error instanceof Error ? error.message : fallback,
 }))
 
 describe('EncryptionContext', () => {
@@ -115,7 +121,6 @@ describe('EncryptionContext', () => {
         const context = useEncryption()
         return (
           <div>
-            <div>Version: {context.encryptionVersion}</div>
             <div>Unlocked: {context.isUnlocked ? 'yes' : 'no'}</div>
           </div>
         )
@@ -128,99 +133,36 @@ describe('EncryptionContext', () => {
       )
 
       await waitFor(() => {
-        expect(screen.getByText(/Version: 1/)).toBeInTheDocument()
         expect(screen.getByText(/Unlocked: yes/)).toBeInTheDocument()
       })
     })
   })
 
-  describe('encryptText', () => {
-    it('should encrypt text when key is set', async () => {
+  const encryptedNote = { title: 'enc-title', content: 'enc-content', keyEncrypted: 'enc-key' }
+
+  describe('decryptNote', () => {
+    it('decrypts a note with the stored key', async () => {
       vi.mocked(encryptionUtils.ensureEncryptionReady).mockResolvedValue()
       vi.mocked(encryptionUtils.getStoredKey).mockReturnValue('test-key-base64')
-      vi.mocked(encryptionUtils.encryptTextWithKey).mockResolvedValue('encrypted-text')
-
-      function TestComponent() {
-        const { encryptText, isUnlocked } = useEncryption()
-        const [result, setResult] = React.useState<string>('')
-
-        React.useEffect(() => {
-          // Only try to encrypt when unlocked
-          if (isUnlocked) {
-            encryptText('plain text')
-              .then(setResult)
-              .catch(() => {
-                /* ignore */
-              })
-          }
-        }, [encryptText, isUnlocked])
-
-        return <div>{result || 'waiting'}</div>
-      }
-
-      render(
-        <EncryptionProvider>
-          <TestComponent />
-        </EncryptionProvider>
-      )
-
-      await waitFor(() => {
-        expect(screen.getByText('encrypted-text')).toBeInTheDocument()
+      vi.mocked(encryptionUtils.decryptNoteWithKey).mockResolvedValue({
+        title: 'decrypted-title',
+        content: 'decrypted-text',
       })
 
-      expect(encryptionUtils.encryptTextWithKey).toHaveBeenCalledWith(
-        'plain text',
-        'test-key-base64'
-      )
-    })
-
-    it('should throw error when encrypting without key', async () => {
-      vi.mocked(encryptionUtils.ensureEncryptionReady).mockResolvedValue()
-      vi.mocked(encryptionUtils.getStoredKey).mockReturnValue(null)
-
       function TestComponent() {
-        const { encryptText } = useEncryption()
-        const [error, setError] = React.useState<string>('')
-
-        React.useEffect(() => {
-          encryptText('plain text').catch((e) => setError(e.message))
-        }, [encryptText])
-
-        return <div>{error}</div>
-      }
-
-      render(
-        <EncryptionProvider>
-          <TestComponent />
-        </EncryptionProvider>
-      )
-
-      await waitFor(() => {
-        expect(screen.getByText('Encryption key not set')).toBeInTheDocument()
-      })
-    })
-  })
-
-  describe('decryptText', () => {
-    it('should decrypt text when key is set', async () => {
-      vi.mocked(encryptionUtils.ensureEncryptionReady).mockResolvedValue()
-      vi.mocked(encryptionUtils.getStoredKey).mockReturnValue('test-key-base64')
-      vi.mocked(encryptionUtils.decryptTextWithKey).mockResolvedValue('decrypted-text')
-
-      function TestComponent() {
-        const { decryptText, isUnlocked } = useEncryption()
+        const { decryptNote, isUnlocked } = useEncryption()
         const [result, setResult] = React.useState<string>('')
 
         React.useEffect(() => {
           // Only try to decrypt when unlocked
           if (isUnlocked) {
-            decryptText('encrypted-payload')
-              .then(setResult)
+            decryptNote(encryptedNote)
+              .then((note) => setResult(note.content))
               .catch(() => {
                 /* ignore */
               })
           }
-        }, [decryptText, isUnlocked])
+        }, [decryptNote, isUnlocked])
 
         return <div>{result || 'waiting'}</div>
       }
@@ -235,8 +177,8 @@ describe('EncryptionContext', () => {
         expect(screen.getByText('decrypted-text')).toBeInTheDocument()
       })
 
-      expect(encryptionUtils.decryptTextWithKey).toHaveBeenCalledWith(
-        'encrypted-payload',
+      expect(encryptionUtils.decryptNoteWithKey).toHaveBeenCalledWith(
+        encryptedNote,
         'test-key-base64'
       )
     })
@@ -246,12 +188,12 @@ describe('EncryptionContext', () => {
       vi.mocked(encryptionUtils.getStoredKey).mockReturnValue(null)
 
       function TestComponent() {
-        const { decryptText } = useEncryption()
+        const { decryptNote } = useEncryption()
         const [error, setError] = React.useState<string>('')
 
         React.useEffect(() => {
-          decryptText('encrypted-payload').catch((e) => setError(e.message))
-        }, [decryptText])
+          decryptNote(encryptedNote).catch((e) => setError(e.message))
+        }, [decryptNote])
 
         return <div>{error}</div>
       }
@@ -269,11 +211,12 @@ describe('EncryptionContext', () => {
   })
 
   describe('setEncryptionKey', () => {
-    it('should derive and store encryption key', async () => {
+    it('stores the account key, not the key derived from the password', async () => {
       vi.mocked(encryptionUtils.ensureEncryptionReady).mockResolvedValue()
       vi.mocked(encryptionUtils.getStoredKey).mockReturnValue(null)
       vi.mocked(encryptionUtils.getStoredSalt).mockReturnValue('stored-salt')
-      vi.mocked(encryptionUtils.deriveKey).mockResolvedValue('derived-key-base64')
+      vi.mocked(encryptionUtils.deriveKey).mockResolvedValue('password-key')
+      vi.mocked(authService.unlockAccountKey).mockResolvedValue('account-key')
       vi.mocked(encryptionUtils.setStoredKey).mockImplementation(vi.fn())
 
       function TestComponent() {
@@ -309,8 +252,41 @@ describe('EncryptionContext', () => {
 
       await waitFor(() => {
         expect(encryptionUtils.deriveKey).toHaveBeenCalledWith('password123', 'stored-salt')
-        expect(encryptionUtils.setStoredKey).toHaveBeenCalledWith('derived-key-base64')
+        expect(authService.unlockAccountKey).toHaveBeenCalledWith('password-key')
+        expect(encryptionUtils.setStoredKey).toHaveBeenCalledWith('account-key')
       })
+    })
+
+    it('stays locked and reports a wrong password', async () => {
+      vi.mocked(encryptionUtils.ensureEncryptionReady).mockResolvedValue()
+      vi.mocked(encryptionUtils.getStoredKey).mockReturnValue(null)
+      vi.mocked(encryptionUtils.getStoredSalt).mockReturnValue('stored-salt')
+      vi.mocked(encryptionUtils.deriveKey).mockResolvedValue('wrong-key')
+      vi.mocked(authService.unlockAccountKey).mockRejectedValue(
+        new encryptionUtils.DecryptionError()
+      )
+
+      function TestComponent() {
+        const { setEncryptionKey, isUnlocked } = useEncryption()
+        const [error, setError] = React.useState('')
+        React.useEffect(() => {
+          setEncryptionKey('typo').catch((e: Error) => setError(e.message))
+        }, [setEncryptionKey])
+        return (
+          <div>
+            {error}, unlocked: {String(isUnlocked)}
+          </div>
+        )
+      }
+
+      render(
+        <EncryptionProvider>
+          <TestComponent />
+        </EncryptionProvider>
+      )
+
+      expect(await screen.findByText('Incorrect password, unlocked: false')).toBeInTheDocument()
+      expect(encryptionUtils.setStoredKey).not.toHaveBeenCalled()
     })
   })
 

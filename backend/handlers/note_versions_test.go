@@ -47,12 +47,12 @@ func versionsTestNote(t *testing.T) (*pgxpool.Pool, uuid.UUID, uuid.UUID) {
 	email := fmt.Sprintf("versions-%s@example.com", uuid.NewString())
 	var userID, workspaceID, noteID uuid.UUID
 	require.NoError(t, pool.QueryRow(ctx, `
-		INSERT INTO users (email_plaintext, email_hash, password_hash, salt, master_key_encrypted)
-		VALUES ($1, sha256(convert_to($1, 'UTF8')), 'x', 'salt', 'key') RETURNING id`, email).Scan(&userID))
+		INSERT INTO users (email_plaintext, email_hash, password_hash, salt)
+		VALUES ($1, sha256(convert_to($1, 'UTF8')), 'x', 'salt') RETURNING id`, email).Scan(&userID))
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID) })
 	require.NoError(t, pool.QueryRow(ctx, `
-		INSERT INTO workspaces (name_encrypted, owner_id, encryption_key_encrypted)
-		VALUES ('ws', $1, 'key') RETURNING id`, userID).Scan(&workspaceID))
+		INSERT INTO workspaces (owner_id)
+		VALUES ($1) RETURNING id`, userID).Scan(&workspaceID))
 	require.NoError(t, pool.QueryRow(ctx, `
 		INSERT INTO notes (workspace_id, title_encrypted, content_encrypted, content_hash, created_by)
 		VALUES ($1, 't', 'c', 'h', $2) RETURNING id`, workspaceID, userID).Scan(&noteID))

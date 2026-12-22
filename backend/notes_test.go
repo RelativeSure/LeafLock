@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -63,7 +64,9 @@ func (suite *NotesHandlerTestSuite) TestGetNotesSuccess() {
 
 	// Mock notes query
 	mockRows := &MockRows{}
-	suite.mockDB.On("Query", mock.Anything, mock.AnythingOfType("string"), workspaceID).Return(mockRows, nil)
+	suite.mockDB.On("Query", mock.Anything, mock.MatchedBy(func(sql string) bool {
+		return strings.Contains(sql, "LEFT JOIN note_keys")
+	}), workspaceID, suite.userID).Return(mockRows, nil)
 
 	// Mock two notes returned
 	mockRows.On("Next").Return(true).Once()
@@ -77,8 +80,8 @@ func (suite *NotesHandlerTestSuite) TestGetNotesSuccess() {
 	noteID2 := uuid.New()
 	now := time.Now()
 
-	// First note scan (9 args: id, title, content, createdAt, updatedAt, isPinned, isLocked, lockedBy, pinnedOrder)
-	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	// First note scan
+	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID1
 		}
@@ -107,7 +110,7 @@ func (suite *NotesHandlerTestSuite) TestGetNotesSuccess() {
 	}).Return(nil).Once()
 
 	// Second note scan
-	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID2
 		}
@@ -177,7 +180,7 @@ func (suite *NotesHandlerTestSuite) TestGetNoteSuccess() {
 	// Mock note lookup
 	mockRow := &MockRow{}
 	suite.mockDB.On("QueryRow", mock.Anything, mock.AnythingOfType("string"), noteID, suite.userID).Return(mockRow)
-	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID
 		}
@@ -222,7 +225,7 @@ func (suite *NotesHandlerTestSuite) TestGetNoteNotFound() {
 	// Mock note not found
 	mockRow := &MockRow{}
 	suite.mockDB.On("QueryRow", mock.Anything, mock.AnythingOfType("string"), noteID, suite.userID).Return(mockRow)
-	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(assert.AnError)
+	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(assert.AnError)
 
 	app.Get("/notes/:id", func(c *fiber.Ctx) error {
 		c.Locals("user_id", suite.userID)
@@ -253,7 +256,7 @@ func (suite *NotesHandlerTestSuite) TestCreateNoteSuccess() {
 
 	// Mock note creation
 	mockRow2 := &MockRow{}
-	suite.mockDB.On("QueryRow", mock.Anything, mock.AnythingOfType("string"), mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(mockRow2)
+	suite.mockDB.On("QueryRow", mock.Anything, mock.AnythingOfType("string"), mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(mockRow2)
 	mockRow2.On("Scan", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if nid, ok := args[0].(*uuid.UUID); ok {
 			*nid = noteID
@@ -269,6 +272,7 @@ func (suite *NotesHandlerTestSuite) TestCreateNoteSuccess() {
 	req := CreateNoteRequest{
 		TitleEncrypted:   "VGVzdCBUaXRsZQ==", // Base64 encoded test data
 		ContentEncrypted: "VGVzdCBDb250ZW50", // Base64 encoded test data
+		KeyEncrypted:     base64.StdEncoding.EncodeToString(make([]byte, 72)),
 	}
 
 	body, _ := json.Marshal(req)
@@ -294,7 +298,7 @@ func (suite *NotesHandlerTestSuite) TestCreateNoteSuccess() {
 	suite.Equal(noteID.String(), response.Note["id"])
 	suite.Equal("VGVzdCBUaXRsZQ==", response.Note["title_encrypted"])
 	suite.Equal("VGVzdCBDb250ZW50", response.Note["content_encrypted"])
-	suite.Equal(float64(1), response.Note["encryption_version"])
+	suite.Equal(float64(2), response.Note["encryption_version"])
 }
 
 func (suite *NotesHandlerTestSuite) TestCreateNoteInvalidData() {
@@ -566,18 +570,13 @@ func (suite *DatabaseIntegrationTestSuite) TestUserRegistrationFlow() {
 	}
 	passwordHash := HashPassword("TestPassword123!", salt)
 
-	encryptedMasterKey := make([]byte, 64)
-	if _, err := rand.Read(encryptedMasterKey); err != nil {
-		suite.T().Fatalf("Failed to generate random data: %v", err)
-	}
-
 	// Test user creation
 	var userID uuid.UUID
 	err := suite.db.QueryRow(ctx, `
-		INSERT INTO users (email_plaintext, email_hash, password_hash, salt, master_key_encrypted)
-		VALUES ($1, sha256(convert_to(lower($1), 'UTF8')), $2, $3, $4)
+		INSERT INTO users (email_plaintext, email_hash, password_hash, salt)
+		VALUES ($1, sha256(convert_to(lower($1), 'UTF8')), $2, $3)
 		RETURNING id`,
-		email, passwordHash, salt, encryptedMasterKey,
+		email, passwordHash, salt,
 	).Scan(&userID)
 
 	suite.NoError(err)
@@ -607,18 +606,12 @@ func (suite *DatabaseIntegrationTestSuite) TestWorkspaceCreation() {
 	userID := suite.createTestUser()
 
 	// Create workspace
-	encryptedName := []byte("encrypted_workspace_name")
-	encryptedKey := make([]byte, 64)
-	if _, err := rand.Read(encryptedKey); err != nil {
-		suite.T().Fatalf("Failed to generate random data: %v", err)
-	}
-
 	var workspaceID uuid.UUID
 	err := suite.db.QueryRow(ctx, `
-		INSERT INTO workspaces (name_encrypted, owner_id, encryption_key_encrypted)
-		VALUES ($1, $2, $3)
+		INSERT INTO workspaces (owner_id)
+		VALUES ($1)
 		RETURNING id`,
-		encryptedName, userID, encryptedKey,
+		userID,
 	).Scan(&workspaceID)
 
 	suite.NoError(err)
@@ -752,17 +745,12 @@ func (suite *DatabaseIntegrationTestSuite) createTestUser() uuid.UUID {
 		suite.T().Fatalf("Failed to generate random data: %v", err)
 	}
 	passwordHash := HashPassword("TestPassword123!", salt)
-	encryptedMasterKey := make([]byte, 64)
-	if _, err := rand.Read(encryptedMasterKey); err != nil {
-		suite.T().Fatalf("Failed to generate random data: %v", err)
-	}
-
 	var userID uuid.UUID
 	err := suite.db.QueryRow(ctx, `
-		INSERT INTO users (email_plaintext, email_hash, password_hash, salt, master_key_encrypted)
-		VALUES ($1, sha256(convert_to(lower($1), 'UTF8')), $2, $3, $4)
+		INSERT INTO users (email_plaintext, email_hash, password_hash, salt)
+		VALUES ($1, sha256(convert_to(lower($1), 'UTF8')), $2, $3)
 		RETURNING id`,
-		email, passwordHash, salt, encryptedMasterKey,
+		email, passwordHash, salt,
 	).Scan(&userID)
 
 	require.NoError(suite.T(), err)
@@ -772,18 +760,12 @@ func (suite *DatabaseIntegrationTestSuite) createTestUser() uuid.UUID {
 func (suite *DatabaseIntegrationTestSuite) createTestWorkspace(userID uuid.UUID) uuid.UUID {
 	ctx := context.Background()
 
-	encryptedName := []byte("encrypted_workspace_name")
-	encryptedKey := make([]byte, 64)
-	if _, err := rand.Read(encryptedKey); err != nil {
-		suite.T().Fatalf("Failed to generate random data: %v", err)
-	}
-
 	var workspaceID uuid.UUID
 	err := suite.db.QueryRow(ctx, `
-		INSERT INTO workspaces (name_encrypted, owner_id, encryption_key_encrypted)
-		VALUES ($1, $2, $3)
+		INSERT INTO workspaces (owner_id)
+		VALUES ($1)
 		RETURNING id`,
-		encryptedName, userID, encryptedKey,
+		userID,
 	).Scan(&workspaceID)
 
 	require.NoError(suite.T(), err)
@@ -823,9 +805,9 @@ func TestSQLInjectionPrevention(t *testing.T) {
 		t.Run("SQLInjection_"+email, func(t *testing.T) {
 			// This should fail safely without executing the injection
 			_, err := db.Exec(ctx, `
-				INSERT INTO users (email_plaintext, email_hash, password_hash, salt, master_key_encrypted)
-				VALUES ($1, sha256(convert_to(lower($1), 'UTF8')), $2, $3, $4)`,
-				email, "hash", []byte("salt"), []byte("key"),
+				INSERT INTO users (email_plaintext, email_hash, password_hash, salt)
+				VALUES ($1, sha256(convert_to(lower($1), 'UTF8')), $2, $3)`,
+				email, "hash", []byte("salt"),
 			)
 
 			// The query should either succeed (treating it as literal data) or fail gracefully

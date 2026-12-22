@@ -2,9 +2,8 @@
  * Login Form
  *
  * Two steps:
- * 1. Email and password -> `POST /auth/login`. The note-encryption key is
- *    derived from the password during this step, so notes unlock without a
- *    second password prompt.
+ * 1. Email and password -> `POST /auth/login`. The password also
+ *    opens the account key, so notes unlock without a second password prompt.
  * 2. When the account has MFA enabled, a TOTP or backup code ->
  *    `POST /auth/mfa/verify`.
  */

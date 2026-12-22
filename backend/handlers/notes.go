@@ -35,6 +35,7 @@ func NewNotesHandler(db database.Database, cryptoService *crypto.CryptoService) 
 type CreateNoteRequest struct {
 	TitleEncrypted    string `json:"title_encrypted" validate:"required"`
 	ContentEncrypted  string `json:"content_encrypted" validate:"required"`
+	KeyEncrypted      string `json:"key_encrypted" validate:"required"` // the note key, encrypted with the account key
 	EncryptionVersion int    `json:"encryption_version"`
 	IsPinned          bool   `json:"is_pinned"`
 	PinnedOrder       int    `json:"pinned_order"`
@@ -47,6 +48,13 @@ type UpdateNoteRequest struct {
 	EncryptionVersion int    `json:"encryption_version"`
 	IsPinned          *bool  `json:"is_pinned,omitempty"`
 	PinnedOrder       *int   `json:"pinned_order,omitempty"`
+}
+
+// RestoreNoteVersionRequest holds the restored version's title and content,
+// encrypted again in the browser with the note's current key.
+type RestoreNoteVersionRequest struct {
+	TitleEncrypted   string `json:"title_encrypted" validate:"required"`
+	ContentEncrypted string `json:"content_encrypted" validate:"required"`
 }
 
 // GetNotes godoc
@@ -73,12 +81,13 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 
 	// Get notes from workspace (pinned notes first, then by update time)
 	rows, err := h.db.Query(ctx, `
-		SELECT id, title_encrypted, content_encrypted, created_at, updated_at,
-		       is_pinned, is_locked, locked_by, pinned_order, folder_id
-		FROM notes
-		WHERE workspace_id = $1 AND deleted_at IS NULL
-		ORDER BY is_pinned DESC, pinned_order DESC, updated_at DESC`,
-		workspaceID)
+		SELECT n.id, n.title_encrypted, n.content_encrypted, n.created_at, n.updated_at,
+		       n.is_pinned, n.is_locked, n.locked_by, n.pinned_order, n.folder_id, k.key_encrypted
+		FROM notes n
+		LEFT JOIN note_keys k ON k.note_id = n.id AND k.user_id = $2 AND k.key_epoch = n.key_epoch
+		WHERE n.workspace_id = $1 AND n.deleted_at IS NULL
+		ORDER BY n.is_pinned DESC, n.pinned_order DESC, n.updated_at DESC`,
+		workspaceID, userID)
 
 	if err != nil {
 		utils.LogRequestError(c, "GetNotes: failed to fetch notes", err)
@@ -90,14 +99,14 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 	byID := map[uuid.UUID]fiber.Map{}
 	for rows.Next() {
 		var id uuid.UUID
-		var titleEnc, contentEnc []byte
+		var titleEnc, contentEnc, keyEnc []byte
 		var createdAt, updatedAt time.Time
 		var isPinned, isLocked bool
 		var lockedBy *uuid.UUID
 		var pinnedOrder int
 		var folderID *uuid.UUID
 
-		if err := rows.Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt, &isPinned, &isLocked, &lockedBy, &pinnedOrder, &folderID); err != nil {
+		if err := rows.Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt, &isPinned, &isLocked, &lockedBy, &pinnedOrder, &folderID, &keyEnc); err != nil {
 			continue
 		}
 
@@ -105,6 +114,7 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 			"id":                 id,
 			"title_encrypted":    base64.StdEncoding.EncodeToString(titleEnc),
 			"content_encrypted":  base64.StdEncoding.EncodeToString(contentEnc),
+			"key_encrypted":      encodeKey(keyEnc),
 			"created_at":         createdAt,
 			"updated_at":         updatedAt,
 			"encryption_version": defaultEncryptionVersion,
@@ -189,15 +199,16 @@ func (h *NotesHandler) GetNote(c *fiber.Ctx) error {
 
 	ctx := context.Background()
 	var id uuid.UUID
-	var titleEnc, contentEnc []byte
+	var titleEnc, contentEnc, keyEnc []byte
 	var createdAt, updatedAt time.Time
 
 	err = h.db.QueryRow(ctx, `
-		SELECT n.id, n.title_encrypted, n.content_encrypted, n.created_at, n.updated_at
+		SELECT n.id, n.title_encrypted, n.content_encrypted, n.created_at, n.updated_at, k.key_encrypted
 		FROM notes n
 		JOIN workspaces w ON n.workspace_id = w.id
+		LEFT JOIN note_keys k ON k.note_id = n.id AND k.user_id = w.owner_id AND k.key_epoch = n.key_epoch
 		WHERE n.id = $1 AND w.owner_id = $2 AND n.deleted_at IS NULL`,
-		noteID, userID).Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt)
+		noteID, userID).Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt, &keyEnc)
 
 	if err != nil {
 		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
@@ -207,6 +218,7 @@ func (h *NotesHandler) GetNote(c *fiber.Ctx) error {
 		"id":                 id,
 		"title_encrypted":    base64.StdEncoding.EncodeToString(titleEnc),
 		"content_encrypted":  base64.StdEncoding.EncodeToString(contentEnc),
+		"key_encrypted":      encodeKey(keyEnc),
 		"created_at":         createdAt,
 		"updated_at":         updatedAt,
 		"encryption_version": defaultEncryptionVersion,
@@ -215,7 +227,8 @@ func (h *NotesHandler) GetNote(c *fiber.Ctx) error {
 
 // CreateNote stores a note encrypted in the browser, in the user's first workspace.
 // title_encrypted and content_encrypted are base64 ciphertext; content_hash is
-// the SHA-256 of the content ciphertext (contentDigest).
+// the SHA-256 of the content ciphertext (contentDigest). key_encrypted is the
+// note's own key, encrypted with the user's account key.
 //
 // @Summary Create a new note
 // @Description Create a new note with encrypted title and content
@@ -256,10 +269,15 @@ func (h *NotesHandler) CreateNote(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid content encryption"})
 	}
 
+	keyEnc, ok := decodeKey(req.KeyEncrypted)
+	if !ok {
+		return c.Status(400).JSON(fiber.Map{"error": errInvalidKey})
+	}
+
 	// Create content hash for integrity
 	contentHash := contentDigest(contentEnc)
 
-	// Create note
+	// One statement, so a note is never stored without its key
 	var (
 		noteID    uuid.UUID
 		createdAt time.Time
@@ -267,10 +285,16 @@ func (h *NotesHandler) CreateNote(c *fiber.Ctx) error {
 	)
 
 	err = h.db.QueryRow(ctx, `
-        INSERT INTO notes (workspace_id, title_encrypted, content_encrypted, content_hash, created_by, is_pinned, pinned_order)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        RETURNING id, created_at, updated_at`,
-		workspaceID, titleEnc, contentEnc, contentHash, userID, req.IsPinned, req.PinnedOrder).Scan(&noteID, &createdAt, &updatedAt)
+        WITH note AS (
+            INSERT INTO notes (workspace_id, title_encrypted, content_encrypted, content_hash, created_by, is_pinned, pinned_order)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            RETURNING id, key_epoch, created_at, updated_at
+        ), note_key AS (
+            INSERT INTO note_keys (note_id, user_id, key_epoch, key_encrypted)
+            SELECT id, $5, key_epoch, $8 FROM note
+        )
+        SELECT id, created_at, updated_at FROM note`,
+		workspaceID, titleEnc, contentEnc, contentHash, userID, req.IsPinned, req.PinnedOrder, keyEnc).Scan(&noteID, &createdAt, &updatedAt)
 
 	if err != nil {
 		utils.LogRequestError(c, "CreateNote: failed to create note", err)
@@ -292,6 +316,7 @@ func (h *NotesHandler) CreateNote(c *fiber.Ctx) error {
 		"created_at":         createdAt,
 		"updated_at":         updatedAt,
 		"encryption_version": version,
+		"key_encrypted":      encodeKey(keyEnc),
 		"is_pinned":          req.IsPinned,
 		"pinned_order":       req.PinnedOrder,
 		"is_locked":          false,
@@ -515,11 +540,12 @@ func (h *NotesHandler) GetTrash(c *fiber.Ctx) error {
 
 	// Get deleted notes from workspace
 	rows, err := h.db.Query(ctx, `
-		SELECT id, title_encrypted, content_encrypted, deleted_at, updated_at
-		FROM notes
-		WHERE workspace_id = $1 AND deleted_at IS NOT NULL
-		ORDER BY deleted_at DESC`,
-		workspaceID)
+		SELECT n.id, n.title_encrypted, n.content_encrypted, n.deleted_at, n.updated_at, k.key_encrypted
+		FROM notes n
+		LEFT JOIN note_keys k ON k.note_id = n.id AND k.user_id = $2 AND k.key_epoch = n.key_epoch
+		WHERE n.workspace_id = $1 AND n.deleted_at IS NOT NULL
+		ORDER BY n.deleted_at DESC`,
+		workspaceID, userID)
 
 	if err != nil {
 		utils.LogRequestError(c, "GetTrash: failed to fetch trash", err)
@@ -530,10 +556,10 @@ func (h *NotesHandler) GetTrash(c *fiber.Ctx) error {
 	trashedNotes := []fiber.Map{}
 	for rows.Next() {
 		var id uuid.UUID
-		var titleEnc, contentEnc []byte
+		var titleEnc, contentEnc, keyEnc []byte
 		var deletedAt, updatedAt time.Time
 
-		if err := rows.Scan(&id, &titleEnc, &contentEnc, &deletedAt, &updatedAt); err != nil {
+		if err := rows.Scan(&id, &titleEnc, &contentEnc, &deletedAt, &updatedAt, &keyEnc); err != nil {
 			continue
 		}
 
@@ -541,6 +567,7 @@ func (h *NotesHandler) GetTrash(c *fiber.Ctx) error {
 			"id":                 id,
 			"title_encrypted":    base64.StdEncoding.EncodeToString(titleEnc),
 			"content_encrypted":  base64.StdEncoding.EncodeToString(contentEnc),
+			"key_encrypted":      encodeKey(keyEnc),
 			"deleted_at":         deletedAt,
 			"updated_at":         updatedAt,
 			"encryption_version": defaultEncryptionVersion,
@@ -657,14 +684,19 @@ func (h *NotesHandler) GetNoteVersions(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"versions": versions, "retention_policy": retention})
 }
 
-// RestoreNoteVersion godoc
+// RestoreNoteVersion replaces the note with a version the browser decrypted and
+// encrypted again with the note's current key. Copying the stored ciphertext
+// could bring back a key someone without access still has (#837).
+//
 // @Summary Restore note to specific version
-// @Description Restore a note to a previous version from history
+// @Description Restore a note to a previous version, sent encrypted with the note's current key
 // @Tags Notes
+// @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "Note ID"
 // @Param version path int true "Version number to restore"
+// @Param request body RestoreNoteVersionRequest true "The version's title and content, encrypted with the current note key"
 // @Success 200 {object} map[string]interface{} "Note restored to version"
 // @Failure 400 {object} map[string]interface{} "Invalid note ID or version"
 // @Failure 404 {object} map[string]interface{} "Version not found"
@@ -682,6 +714,19 @@ func (h *NotesHandler) RestoreNoteVersion(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid version number"})
 	}
 
+	var req RestoreNoteVersionRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
+	}
+	titleEnc, err := base64.StdEncoding.DecodeString(req.TitleEncrypted)
+	if err != nil || len(titleEnc) == 0 {
+		return c.Status(400).JSON(fiber.Map{"error": "Invalid title encryption"})
+	}
+	contentEnc, err := base64.StdEncoding.DecodeString(req.ContentEncrypted)
+	if err != nil || len(contentEnc) == 0 {
+		return c.Status(400).JSON(fiber.Map{"error": "Invalid content encryption"})
+	}
+
 	ctx := context.Background()
 
 	// Start transaction
@@ -694,15 +739,15 @@ func (h *NotesHandler) RestoreNoteVersion(c *fiber.Ctx) error {
 		_ = tx.Rollback(ctx) // Rollback is safe to call even if tx was committed
 	}()
 
-	// Get the version to restore
-	var titleEnc, contentEnc, contentHash []byte
+	// The version must exist and belong to the user's note
+	var versionID uuid.UUID
 	err = tx.QueryRow(ctx, `
-		SELECT nv.title_encrypted, nv.content_encrypted, nv.content_hash
+		SELECT nv.id
 		FROM note_versions nv
 		JOIN notes n ON nv.note_id = n.id
 		JOIN workspaces w ON n.workspace_id = w.id
 		WHERE n.id = $1 AND nv.version_number = $2 AND w.owner_id = $3 AND n.deleted_at IS NULL`,
-		noteID, versionNumber, userID).Scan(&titleEnc, &contentEnc, &contentHash)
+		noteID, versionNumber, userID).Scan(&versionID)
 
 	if err != nil {
 		return c.Status(404).JSON(fiber.Map{"error": "Version not found"})
@@ -734,7 +779,7 @@ func (h *NotesHandler) RestoreNoteVersion(c *fiber.Ctx) error {
 		SET title_encrypted = $1, content_encrypted = $2, content_hash = $3, version = version + 1, updated_at = NOW()
 		FROM workspaces w
 		WHERE notes.id = $4 AND notes.workspace_id = w.id AND w.owner_id = $5 AND notes.deleted_at IS NULL`,
-		titleEnc, contentEnc, contentHash, noteID, userID)
+		titleEnc, contentEnc, contentDigest(contentEnc), noteID, userID)
 
 	if err != nil {
 		utils.LogRequestError(c, "RestoreNoteVersion: failed to restore version", err)

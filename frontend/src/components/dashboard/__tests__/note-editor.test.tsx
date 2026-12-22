@@ -62,13 +62,12 @@ describe('NoteEditor', () => {
 
   const mockUpdateNote = vi.fn()
   const mockCreateNote = vi.fn()
-  const mockEncryptText = vi.fn()
-  const mockDecryptText = vi.fn()
+  const mockDecryptNote = vi.fn()
   const renderEditor = async (options: { expectDecrypt?: boolean } = {}) => {
     const { expectDecrypt = true } = options
     const utils = render(<NoteEditor />)
     if (expectDecrypt) {
-      await waitFor(() => expect(mockDecryptText).toHaveBeenCalled())
+      await waitFor(() => expect(mockDecryptNote).toHaveBeenCalled())
     } else {
       await waitFor(() => expect(true).toBe(true))
     }
@@ -88,9 +87,10 @@ describe('NoteEditor', () => {
 
     vi.mocked(useEncryption).mockReturnValue({
       isUnlocked: true,
-      encryptionVersion: 1,
-      encryptText: mockEncryptText.mockImplementation(async (value: string) => value ?? ''),
-      decryptText: mockDecryptText.mockImplementation(async (value: string) => value ?? ''),
+      decryptNote: mockDecryptNote.mockImplementation(async ({ title, content }: Note) => ({
+        title,
+        content,
+      })),
       setEncryptionKey: vi.fn(),
       clearEncryptionKey: vi.fn(),
     })
@@ -149,22 +149,12 @@ describe('NoteEditor', () => {
     await vi.advanceTimersByTimeAsync(600)
     await Promise.resolve()
 
-    expect(mockUpdateNote).toHaveBeenCalled()
-    expect(mockEncryptText).toHaveBeenCalledWith('Auto Save Test content')
-  })
-
-  it('should encrypt content before saving', async () => {
-    await renderEditor()
-    vi.useFakeTimers()
-
-    const contentArea = screen.getByTestId('rich-text-editor').querySelector('textarea')
-    fireEvent.change(contentArea!, { target: { value: 'Encrypted content' } })
-
-    await vi.advanceTimersByTimeAsync(600)
-    await Promise.resolve()
-
-    expect(mockEncryptText).toHaveBeenCalledWith('Encrypted content')
-    expect(mockUpdateNote).toHaveBeenCalled()
+    // Plaintext: the store encrypts it with the note's key
+    expect(mockUpdateNote).toHaveBeenCalledWith('note-1', {
+      title: 'Test Note',
+      content: 'Auto Save Test content',
+      tags: [],
+    })
   })
 
   it('should render empty state when no note selected', async () => {
@@ -183,9 +173,7 @@ describe('NoteEditor', () => {
   it('should prompt to unlock when note is locked', async () => {
     vi.mocked(useEncryption).mockReturnValue({
       isUnlocked: false,
-      encryptionVersion: 1,
-      encryptText: mockEncryptText,
-      decryptText: mockDecryptText,
+      decryptNote: mockDecryptNote,
       setEncryptionKey: vi.fn(),
       clearEncryptionKey: vi.fn(),
     })
@@ -239,7 +227,7 @@ describe('NoteEditor', () => {
   })
 
   it("shows the decrypt error when a note can't be decrypted", async () => {
-    mockDecryptText.mockRejectedValueOnce(new Error('Decrypt failed'))
+    mockDecryptNote.mockRejectedValueOnce(new Error('Decrypt failed'))
 
     await renderEditor()
 
@@ -318,7 +306,6 @@ describe('NoteEditor', () => {
     await vi.advanceTimersByTimeAsync(600)
     await Promise.resolve()
 
-    expect(mockEncryptText).toHaveBeenCalledWith('Renamed')
     expect(mockUpdateNote).toHaveBeenCalledWith(
       'note-1',
       expect.objectContaining({ title: 'Renamed' })
@@ -350,7 +337,7 @@ describe('NoteEditor', () => {
       expect(screen.getByRole('button', { name: /pin/i })).toBeDisabled()
     })
 
-    it('offers no Share button until notes have their own keys', async () => {
+    it('offers no Share button while collaborators cannot get the note key (#837)', async () => {
       await renderEditor({ expectDecrypt: false })
       expect(screen.queryByRole('button', { name: /share/i })).not.toBeInTheDocument()
     })
@@ -380,7 +367,7 @@ describe('NoteEditor', () => {
       fireEvent.change(screen.getByPlaceholderText('Add Title'), {
         target: { value: 'Typed more' },
       })
-      mockDecryptText.mockClear()
+      mockDecryptNote.mockClear()
       vi.mocked(useNotesStore).mockReturnValue(
         storeWith({ ...mockNote, id: 'note-new', title: 'Typed' })
       )
@@ -388,7 +375,7 @@ describe('NoteEditor', () => {
       await vi.advanceTimersByTimeAsync(0)
 
       expect(screen.getByPlaceholderText('Add Title')).toHaveValue('Typed more')
-      expect(mockDecryptText).not.toHaveBeenCalled()
+      expect(mockDecryptNote).not.toHaveBeenCalled()
     })
 
     it('discards a draft on delete without calling the API', async () => {

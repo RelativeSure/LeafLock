@@ -15,6 +15,8 @@ export interface NoteVersion {
   noteId: string
   title: string
   content: string
+  /** The key that encrypted this version, encrypted with the account key. */
+  keyEncrypted?: string | null
   createdAt: string
   createdBy: string
   changeDescription?: string
@@ -25,6 +27,8 @@ export interface Note {
   id: string
   title: string
   content: string
+  /** The note's own key, encrypted with the account key. */
+  keyEncrypted?: string | null
   folderId: string | null
   tags: string[]
   encrypted: boolean

@@ -68,6 +68,7 @@ func TestNotesHandler_GetNotesSuccess(t *testing.T) {
 			mock.AnythingOfType("**uuid.UUID"),
 			mock.AnythingOfType("*int"),
 			mock.AnythingOfType("**uuid.UUID"),
+			mock.AnythingOfType("*[]uint8"),
 		).
 		Run(func(args mock.Arguments) {
 			*args[0].(*uuid.UUID) = noteID
@@ -89,6 +90,7 @@ func TestNotesHandler_GetNotesSuccess(t *testing.T) {
 				return strings.Contains(query, "FROM notes")
 			}),
 			workspaceID,
+			userID,
 		).
 		Return(mockRows, nil).
 		Once()
@@ -226,7 +228,7 @@ func TestNotesHandler_CreateNoteSuccess(t *testing.T) {
 			mock.MatchedBy(func(query string) bool {
 				return strings.Contains(query, "INSERT INTO notes")
 			}),
-			mock.Anything, mock.Anything, mock.Anything, mock.Anything, userID, mock.Anything, mock.Anything,
+			mock.Anything, mock.Anything, mock.Anything, mock.Anything, userID, mock.Anything, mock.Anything, testEncryptedKey,
 		).
 		Return(insertRow).
 		Once()
@@ -241,6 +243,7 @@ func TestNotesHandler_CreateNoteSuccess(t *testing.T) {
 		"title_encrypted":    base64.StdEncoding.EncodeToString([]byte("title")),
 		"content_encrypted":  base64.StdEncoding.EncodeToString([]byte("content")),
 		"encryption_version": 0,
+		"key_encrypted":      base64.StdEncoding.EncodeToString(testEncryptedKey),
 	}
 	body, err := json.Marshal(payload)
 	require.NoError(t, err)
@@ -259,6 +262,7 @@ func TestNotesHandler_CreateNoteSuccess(t *testing.T) {
 	assert.Equal(t, noteID.String(), response.Note["id"])
 	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("title")), response.Note["title_encrypted"])
 	assert.Equal(t, base64.StdEncoding.EncodeToString([]byte("content")), response.Note["content_encrypted"])
+	assert.Equal(t, base64.StdEncoding.EncodeToString(testEncryptedKey), response.Note["key_encrypted"])
 	assert.EqualValues(t, defaultEncryptionVersion, response.Note["encryption_version"])
 
 	mockDB.AssertExpectations(t)
@@ -279,6 +283,7 @@ func TestNotesHandler_GetNoteNotFound(t *testing.T) {
 			mock.AnythingOfType("*[]uint8"),
 			mock.AnythingOfType("*time.Time"),
 			mock.AnythingOfType("*time.Time"),
+			mock.AnythingOfType("*[]uint8"),
 		).
 		Return(pgx.ErrNoRows)
 
@@ -487,6 +492,7 @@ func TestNotesHandler_GetTrashSuccess(t *testing.T) {
 			mock.AnythingOfType("*[]uint8"),
 			mock.AnythingOfType("*time.Time"),
 			mock.AnythingOfType("*time.Time"),
+			mock.AnythingOfType("*[]uint8"),
 		).
 		Run(func(args mock.Arguments) {
 			*args[0].(*uuid.UUID) = noteID
@@ -501,9 +507,10 @@ func TestNotesHandler_GetTrashSuccess(t *testing.T) {
 		On("Query",
 			mock.Anything,
 			mock.MatchedBy(func(query string) bool {
-				return strings.Contains(query, "WHERE workspace_id = $1 AND deleted_at IS NOT NULL")
+				return strings.Contains(query, "WHERE n.workspace_id = $1 AND n.deleted_at IS NOT NULL")
 			}),
 			workspaceID,
+			userID,
 		).
 		Return(trashRows, nil).
 		Once()
@@ -655,12 +662,7 @@ func TestNotesHandler_RestoreNoteVersionSuccess(t *testing.T) {
 	tx := new(MockTx)
 
 	versionRow := new(MockRow)
-	versionRow.On("Scan", mock.Anything, mock.Anything, mock.Anything).
-		Run(func(args mock.Arguments) {
-			*(args[0].(*[]byte)) = []byte("title-v3")
-			*(args[1].(*[]byte)) = []byte("content-v3")
-			*(args[2].(*[]byte)) = []byte("hash3")
-		}).Return(nil).Once()
+	versionRow.On("Scan", mock.AnythingOfType("*uuid.UUID")).Return(nil).Once()
 
 	currentRow := new(MockRow)
 	currentRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
@@ -685,7 +687,7 @@ func TestNotesHandler_RestoreNoteVersionSuccess(t *testing.T) {
 	).Return(int64(0), nil).Once()
 
 	tx.On("Exec", mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, noteID, userID,
+		[]byte("title-again"), []byte("content-again"), contentDigest([]byte("content-again")), noteID, userID,
 	).Return(int64(1), nil).Once()
 
 	tx.On("Commit", mock.Anything).Return(nil).Once()
@@ -700,7 +702,14 @@ func TestNotesHandler_RestoreNoteVersionSuccess(t *testing.T) {
 	})
 
 	url := "/notes/" + noteID.String() + "/versions/" + strconv.Itoa(version) + "/restore"
-	resp, err := app.Test(httptest.NewRequest("POST", url, nil))
+	// The note gets what the browser sent, not the stored version's ciphertext
+	body, _ := json.Marshal(map[string]string{
+		"title_encrypted":   base64.StdEncoding.EncodeToString([]byte("title-again")),
+		"content_encrypted": base64.StdEncoding.EncodeToString([]byte("content-again")),
+	})
+	req := httptest.NewRequest("POST", url, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
 	require.NoError(t, err)
 	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
 

@@ -270,6 +270,8 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 
 	// Account management routes - Tier 3: Heavy operations
 	protected.Delete("/account", rateLimits.ImportExportLimiter, accountHandler.DeleteAccount)
+	protected.Get("/account/keys", rateLimits.LightweightLimiter, accountHandler.GetKeys)
+	protected.Put("/account/keys", rateLimits.StandardCRUDLimiter, accountHandler.SetKeys)
 	protected.Get("/account/export", rateLimits.ImportExportLimiter, accountHandler.ExportData)
 
 	// Audit log routes - Tier 5: Lightweight (user's own logs)

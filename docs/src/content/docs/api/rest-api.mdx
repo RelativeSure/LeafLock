@@ -20,21 +20,23 @@ Content-Type: application/json
 { "email": "alice@example.com", "password": "correct horse battery staple" }
 ```
 
-The response holds `token`, `user_id`, `workspace_id`, `is_admin`, `expires_at` and `encryption_salt`. The browser derives the note key from the password and `encryption_salt`. With MFA on, the response is `{ "mfa_required": true, "session_token": "...", ... }` instead, and the client finishes with `POST /auth/mfa/verify` `{ "session_token": "...", "code": "123456" }`, which takes a TOTP or backup code.
+The response holds `token`, `user_id`, `workspace_id`, `is_admin`, `expires_at` and `encryption_salt`. The browser derives a key from the password and `encryption_salt` and opens the account key from `GET /account/keys` with it; see [Encryption](/architecture/encryption/#keys). With MFA on, the response is `{ "mfa_required": true, "session_token": "...", ... }` instead, and the client finishes with `POST /auth/mfa/verify` `{ "session_token": "...", "code": "123456" }`, which takes a TOTP or backup code.
 
 `POST /auth/register` always returns 202, whether or not the account exists. Endpoint list: [Authentication](/features/authentication/#endpoints).
 
 ## Notes
 
-The server stores and returns ciphertext only. `title_encrypted` and `content_encrypted` are encrypted in the browser.
+The server stores and returns ciphertext only. `title_encrypted` and `content_encrypted` are encrypted in the browser with the note's own key. `key_encrypted` is that key, encrypted with the account key: base64 of 72 bytes, or null for a note stored without one.
 
 | Endpoint | Notes |
 | --- | --- |
-| `GET /notes` | `{notes}`: the user's notes, still encrypted, each with `folder_id` and its tag names in `tags` |
-| `POST /notes` | `{title_encrypted, content_encrypted, encryption_version, is_pinned, pinned_order}`; returns `{note}` |
+| `GET /account/keys` | `{account_key_encrypted}`; null until the first login |
+| `PUT /account/keys` | `{account_key_encrypted}`; 201, or 409 if the account already has a key |
+| `GET /notes` | `{notes}`: the user's notes, still encrypted, each with `key_encrypted`, `folder_id` and its tag names in `tags` |
+| `POST /notes` | `{title_encrypted, content_encrypted, key_encrypted, encryption_version, is_pinned, pinned_order}`; returns `{note}` |
 | `GET /notes/:id/versions` | `{versions}`; see [note history rules](#note-history) |
-| `GET /notes/:id/versions/:version` | One version's ciphertext |
-| `POST /notes/:id/versions/:version` | Restores that version |
+| `GET /notes/:id/versions/:version` | One version's ciphertext and its `key_encrypted` |
+| `POST /notes/:id/versions/:version` | Restores that version. Body: `{title_encrypted, content_encrypted}`, the version's text encrypted again with the note's current key |
 
 ### Note history
 
@@ -68,7 +70,7 @@ Deleting a folder moves its notes to the parent folder, or out of any folder. Ta
 
 ## Sharing
 
-The share-link (`/notes/:id/share-links`, `/share-links/:id`, `GET /share/:token`) and collaborator (`/notes/:id/share`, `/notes/:id/collaborators`, `/collaborations`) endpoints exist, but the app has no UI for them. They hand out ciphertext that the recipient has no key for. #837 decides whether sharing is redesigned or removed. Share-link tokens are returned once, at creation; the server keeps only their SHA-256.
+The share-link (`/notes/:id/share-links`, `/share-links/:id`, `GET /share/:token`) and collaborator (`/notes/:id/share`, `/notes/:id/collaborators`, `/collaborations`) endpoints exist, but the app has no UI for them. They hand out ciphertext that the recipient has no key for. #837 tracks the redesign. Share-link tokens are returned once, at creation; the server keeps only their SHA-256.
 
 ## Search, import and export
 

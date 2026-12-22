@@ -46,6 +46,7 @@ describe('contentService', () => {
           id: 'note-1',
           title: 'encrypted-title',
           content: 'encrypted-content',
+          keyEncrypted: null,
           folderId: 'folder-1',
           tags: ['work'],
           encrypted: true,
@@ -436,12 +437,21 @@ describe('contentService', () => {
       const { contentService, requestSpy } = await setupContentService()
       requestSpy.mockResolvedValue({ message: 'Note restored to version 2' })
 
-      const message = await contentService.restoreNoteVersion('note-1', 2)
+      const message = await contentService.restoreNoteVersion('note-1', 2, {
+        title: 'enc-title',
+        content: 'enc-content',
+      })
 
       expect(message).toBe('Note restored to version 2')
       expect(requestSpy).toHaveBeenCalledWith(
         '/notes/note-1/versions/2',
-        expect.objectContaining({ method: 'POST' })
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            title_encrypted: 'enc-title',
+            content_encrypted: 'enc-content',
+          }),
+        })
       )
     })
 

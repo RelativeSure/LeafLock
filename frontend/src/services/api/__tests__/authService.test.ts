@@ -23,6 +23,13 @@ vi.mock('@/lib/encryption-utils', () => {
       else store.delete('key')
     }),
     getStoredKey: vi.fn(() => store.get('key') ?? null),
+    createAccountKey: vi.fn(async (passwordKey: string) => ({
+      accountKey: 'new-account-key',
+      accountKeyEncrypted: `wrapped-by-${passwordKey}`,
+    })),
+    openAccountKey: vi.fn(
+      async (encrypted: string, passwordKey: string) => `opened(${encrypted},${passwordKey})`
+    ),
     __reset: () => store.clear(),
   }
 })
@@ -42,6 +49,8 @@ const loginBody = {
   encryption_salt: 'c2FsdA==',
   encryption_version: 1,
 }
+
+const storedKey = { account_key_encrypted: 'wrapped' }
 
 describe('authService', () => {
   let fetchMock: ReturnType<typeof vi.fn>
@@ -71,9 +80,10 @@ describe('authService', () => {
   })
 
   describe('login', () => {
-    it('stores the session and the note key derived from the password and salt', async () => {
+    it('stores the session and the account key opened with the password', async () => {
       fetchMock
         .mockResolvedValueOnce(json(200, loginBody))
+        .mockResolvedValueOnce(json(200, storedKey))
         .mockResolvedValueOnce(json(200, { email: 'me@x.io', display_name: 'Me' }))
 
       const result = await authService.login('me@x.io', 'Secret-Password-1')
@@ -86,7 +96,9 @@ describe('authService', () => {
       expect(call(0).url).toMatch(/\/auth\/login$/)
       expect(deriveKey).toHaveBeenCalledWith('Secret-Password-1', 'c2FsdA==')
       expect(getStoredSalt()).toBe('c2FsdA==')
-      expect(getStoredKey()).toBe('key(Secret-Password-1,c2FsdA==)')
+      expect(call(1)).toMatchObject({ method: 'GET', auth: 'Bearer session-token' })
+      expect(call(1).url).toMatch(/\/account\/keys$/)
+      expect(getStoredKey()).toBe('opened(wrapped,key(Secret-Password-1,c2FsdA==))')
 
       const state = useAuthStore.getState()
       expect(state.token).toBe('session-token')
@@ -117,9 +129,15 @@ describe('authService', () => {
     it('completes an MFA login with the session token and stores the key', async () => {
       fetchMock
         .mockResolvedValueOnce(
-          json(200, { mfa_required: true, session_token: 'mfa-session', user_id: 'user-1' })
+          json(200, {
+            mfa_required: true,
+            session_token: 'mfa-session',
+            user_id: 'user-1',
+            encryption_salt: 'c2FsdA==',
+          })
         )
-        .mockResolvedValueOnce(json(200, { ...loginBody, encryption_salt: 'c2FsdA==' }))
+        .mockResolvedValueOnce(json(200, loginBody))
+        .mockResolvedValueOnce(json(200, storedKey))
         .mockResolvedValueOnce(json(200, {}))
 
       await authService.login('me@x.io', 'pw')
@@ -129,6 +147,60 @@ describe('authService', () => {
       expect(call(1).body).toEqual({ session_token: 'mfa-session', code: '123456' })
       expect(useAuthStore.getState().token).toBe('session-token')
       expect(useAuthStore.getState().pendingMfa).toBeNull()
+      expect(getStoredKey()).toBe('opened(wrapped,key(pw,c2FsdA==))')
+    })
+
+    it('creates the account key at the first login', async () => {
+      fetchMock
+        .mockResolvedValueOnce(json(200, loginBody))
+        .mockResolvedValueOnce(json(200, { account_key_encrypted: null }))
+        .mockResolvedValueOnce(json(201, {}))
+        .mockResolvedValueOnce(json(200, {}))
+
+      await authService.login('me@x.io', 'pw')
+
+      expect(call(2)).toMatchObject({
+        method: 'PUT',
+        auth: 'Bearer session-token',
+        body: { account_key_encrypted: 'wrapped-by-key(pw,c2FsdA==)' },
+      })
+      expect(getStoredKey()).toBe('new-account-key')
+    })
+
+    it('uses the key another device created at the same moment', async () => {
+      fetchMock
+        .mockResolvedValueOnce(json(200, loginBody))
+        .mockResolvedValueOnce(json(200, { account_key_encrypted: null }))
+        .mockResolvedValueOnce(json(409, { error: 'Account key already set' }))
+        .mockResolvedValueOnce(json(200, storedKey))
+        .mockResolvedValueOnce(json(200, {}))
+
+      await authService.login('me@x.io', 'pw')
+
+      expect(getStoredKey()).toBe('opened(wrapped,key(pw,c2FsdA==))')
+    })
+
+    it('signs in locked when the account key request fails', async () => {
+      fetchMock
+        .mockResolvedValueOnce(json(200, loginBody))
+        .mockResolvedValueOnce(json(400, { error: 'nope' }))
+        .mockResolvedValueOnce(json(200, {}))
+
+      await expect(authService.login('me@x.io', 'pw')).resolves.toEqual({
+        status: 'authenticated',
+      })
+
+      expect(useAuthStore.getState().isAuthenticated).toBe(true)
+      expect(getStoredKey()).toBeNull()
+    })
+
+    // Unlocking doesn't check the password with the server, so a key created
+    // here could be encrypted with a mistyped one
+    it('never creates an account key when unlocking', async () => {
+      fetchMock.mockResolvedValueOnce(json(200, { account_key_encrypted: null }))
+
+      await expect(authService.unlockAccountKey('password-key')).rejects.toThrow(/sign in again/i)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
     })
 
     it('rejects verifyMFA without a pending login', async () => {
@@ -151,20 +223,24 @@ describe('authService', () => {
   it('logout revokes the token on the server and clears token and key', async () => {
     fetchMock
       .mockResolvedValueOnce(json(200, loginBody))
+      .mockResolvedValueOnce(json(200, storedKey))
       .mockResolvedValueOnce(json(200, {}))
       .mockResolvedValueOnce(json(200, { message: 'Logged out successfully' }))
     await authService.login('me@x.io', 'pw')
 
     await authService.logout()
 
-    expect(call(2)).toMatchObject({ method: 'POST', auth: 'Bearer session-token' })
-    expect(call(2).url).toMatch(/\/auth\/logout$/)
+    expect(call(3)).toMatchObject({ method: 'POST', auth: 'Bearer session-token' })
+    expect(call(3).url).toMatch(/\/auth\/logout$/)
     expect(useAuthStore.getState().token).toBeNull()
     expect(getStoredKey()).toBeNull()
   })
 
   it('logout clears local state even when the server call fails', async () => {
-    fetchMock.mockResolvedValueOnce(json(200, loginBody)).mockResolvedValueOnce(json(200, {}))
+    fetchMock
+      .mockResolvedValueOnce(json(200, loginBody))
+      .mockResolvedValueOnce(json(200, storedKey))
+      .mockResolvedValueOnce(json(200, {}))
     await authService.login('me@x.io', 'pw')
     fetchMock.mockRejectedValueOnce(new TypeError('offline'))
 

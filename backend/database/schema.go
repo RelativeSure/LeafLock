@@ -40,9 +40,8 @@ CREATE TABLE IF NOT EXISTS users (
     email_search_hash BYTEA UNIQUE, -- Deterministic hash for login lookups
     password_hash TEXT NOT NULL, -- Argon2id hash
     salt BYTEA NOT NULL,
-    master_key_encrypted BYTEA NOT NULL, -- User's encrypted master key (encrypted with password-derived key)
-    public_key BYTEA, -- For sharing encrypted notes
-    private_key_encrypted BYTEA, -- Encrypted with user's derived key
+    public_key BYTEA, -- Unused until sharing with collaborators (#837)
+    private_key_encrypted BYTEA, -- Unused until sharing with collaborators (#837)
     mfa_secret_encrypted BYTEA, -- Encrypted TOTP secret
     mfa_enabled BOOLEAN DEFAULT false,
     mfa_backup_codes BYTEA[], -- Array of hashed backup codes (Argon2id)
@@ -61,6 +60,12 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN DEFAULT false;
 -- Add new encryption columns for enhanced security
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_hash BYTEA UNIQUE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_search_hash BYTEA UNIQUE;
+
+-- Account key (#837): made in the browser, encrypted with the password-derived
+-- key, and the key that encrypts the user's note keys. NULL until the first
+-- login. It replaces master_key_encrypted, which the server generated.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS account_key_encrypted BYTEA;
+ALTER TABLE users DROP COLUMN IF EXISTS master_key_encrypted;
 
 -- Add storage tracking columns for file import limits
 ALTER TABLE users ADD COLUMN IF NOT EXISTS storage_used BIGINT DEFAULT 0;
@@ -146,12 +151,13 @@ DROP TABLE IF EXISTS announcements;
 -- Workspace table
 CREATE TABLE IF NOT EXISTS workspaces (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
-    name_encrypted BYTEA NOT NULL, -- Encrypted workspace name
     owner_id UUID REFERENCES users(id) ON DELETE CASCADE,
-    encryption_key_encrypted BYTEA NOT NULL, -- Workspace key encrypted with owner's key
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+-- Both depended on the removed master key and nothing decrypted them (#837)
+ALTER TABLE workspaces DROP COLUMN IF EXISTS name_encrypted;
+ALTER TABLE workspaces DROP COLUMN IF EXISTS encryption_key_encrypted;
 
 -- Notes table with full encryption
 CREATE TABLE IF NOT EXISTS notes (
@@ -185,6 +191,22 @@ CREATE TABLE IF NOT EXISTS note_versions (
     created_at TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE(note_id, version_number)
 );
+
+-- Note keys (#837). Each note is encrypted with its own random key, made in the
+-- browser. This table holds that key encrypted once per user with access; the
+-- server can't read it. key_epoch counts a note's keys, and on notes and
+-- note_versions it says which of them encrypted the row.
+CREATE TABLE IF NOT EXISTS note_keys (
+    note_id UUID NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key_epoch INT NOT NULL DEFAULT 1,
+    key_encrypted BYTEA NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (note_id, user_id, key_epoch)
+);
+CREATE INDEX IF NOT EXISTS idx_note_keys_user ON note_keys(user_id);
+ALTER TABLE notes ADD COLUMN IF NOT EXISTS key_epoch INT NOT NULL DEFAULT 1;
+ALTER TABLE note_versions ADD COLUMN IF NOT EXISTS key_epoch INT NOT NULL DEFAULT 1;
 
 -- search_index held an HMAC keyword index that nothing ever built; search
 -- runs in the browser on decrypted notes (#861)

@@ -35,15 +35,12 @@ vi.mock('libsodium-wrappers-sumo', () => {
 
 import {
   DecryptionError,
-  EncryptionLockedError,
   deriveKey,
   encryptTextWithKey,
   decryptTextWithKey,
   getStoredKey,
   setStoredKey,
   getStoredSalt,
-  encryptTextWithStoredKey,
-  decryptTextWithStoredKey,
   ensureEncryptionReady,
   ENCRYPTION_KEY_STORAGE_KEY,
   ENCRYPTION_SALT_STORAGE_KEY,
@@ -352,81 +349,6 @@ describe('encryption-utils', () => {
 
       expect(salt).toBe('stored-salt-base64')
       expect(mockGetItem).toHaveBeenCalledWith(ENCRYPTION_SALT_STORAGE_KEY)
-    })
-  })
-
-  describe('encryptTextWithStoredKey', () => {
-    it('should encrypt using stored key', async () => {
-      const mockGetItem = vi.fn(() => 'stored-key-base64')
-      Object.defineProperty(window, 'sessionStorage', {
-        value: { getItem: mockGetItem },
-        writable: true,
-      })
-
-      // encryptTextWithKey calls:
-      // 1. from_base64(keyBase64) -> key
-      mockSodium.from_base64.mockReturnValueOnce(new Uint8Array(32))
-      // 2. randombytes_buf() -> nonce
-      mockSodium.randombytes_buf.mockReturnValueOnce(new Uint8Array(24))
-      // 3. from_string(plaintext) -> message
-      mockSodium.from_string.mockReturnValueOnce(new Uint8Array(4)) // "test" = 4 bytes
-      // 4. encrypt() -> ciphertext
-      mockSodium.crypto_aead_xchacha20poly1305_ietf_encrypt.mockReturnValueOnce(new Uint8Array(10))
-      // 5. to_base64(combined) -> result
-      mockSodium.to_base64.mockReturnValueOnce('encrypted-result')
-
-      const encrypted = await encryptTextWithStoredKey('test')
-
-      expect(encrypted).toBe('encrypted-result')
-    })
-
-    it('should throw error when no key is stored', async () => {
-      const mockGetItem = vi.fn(() => null)
-      Object.defineProperty(window, 'sessionStorage', {
-        value: { getItem: mockGetItem },
-        writable: true,
-      })
-
-      await expect(encryptTextWithStoredKey('test')).rejects.toBeInstanceOf(EncryptionLockedError)
-    })
-  })
-
-  describe('decryptTextWithStoredKey', () => {
-    it('should decrypt using stored key', async () => {
-      const mockGetItem = vi.fn(() => 'stored-key-base64')
-      Object.defineProperty(window, 'sessionStorage', {
-        value: { getItem: mockGetItem },
-        writable: true,
-      })
-
-      const payloadBytes = new Uint8Array(50) // 24 nonce + 10 ciphertext + 16 tag
-      const decryptedBytes = new Uint8Array([100, 101, 99, 114, 121, 112, 116, 101, 100]) // "decrypted"
-
-      // decryptTextWithKey calls:
-      // 1. from_base64(keyBase64) -> key
-      mockSodium.from_base64.mockReturnValueOnce(new Uint8Array(32))
-      // 2. from_base64(payloadBase64) -> payload
-      mockSodium.from_base64.mockReturnValueOnce(payloadBytes)
-      // 3. decrypt() -> decrypted bytes
-      mockSodium.crypto_aead_xchacha20poly1305_ietf_decrypt.mockReturnValueOnce(decryptedBytes)
-      // 4. to_string(bytes) -> string
-      mockSodium.to_string.mockReturnValueOnce('decrypted')
-
-      const decrypted = await decryptTextWithStoredKey('encrypted-base64')
-
-      expect(decrypted).toBe('decrypted')
-    })
-
-    it('should throw error when no key is stored', async () => {
-      const mockGetItem = vi.fn(() => null)
-      Object.defineProperty(window, 'sessionStorage', {
-        value: { getItem: mockGetItem },
-        writable: true,
-      })
-
-      await expect(decryptTextWithStoredKey('encrypted')).rejects.toThrow(
-        'Encryption key not available'
-      )
     })
   })
 

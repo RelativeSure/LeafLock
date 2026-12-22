@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"log"
 	"time"
@@ -42,14 +43,17 @@ type DeleteAccountRequest struct {
 
 // ExportDataResponse represents the exported user data
 type ExportDataResponse struct {
-	ExportVersion string                   `json:"export_version"`
-	ExportedAt    string                   `json:"exported_at"`
-	UserID        string                   `json:"user_id"`
-	Notes         []map[string]interface{} `json:"notes"`
-	Tags          []map[string]interface{} `json:"tags"`
-	Folders       []map[string]interface{} `json:"folders"`
-	Templates     []map[string]interface{} `json:"templates"`
-	Workspace     map[string]interface{}   `json:"workspace"`
+	ExportVersion string `json:"export_version"`
+	// With the password, these two decrypt each note's key_encrypted
+	EncryptionSalt      string                   `json:"encryption_salt"`
+	AccountKeyEncrypted *string                  `json:"account_key_encrypted"`
+	ExportedAt          string                   `json:"exported_at"`
+	UserID              string                   `json:"user_id"`
+	Notes               []map[string]interface{} `json:"notes"`
+	Tags                []map[string]interface{} `json:"tags"`
+	Folders             []map[string]interface{} `json:"folders"`
+	Templates           []map[string]interface{} `json:"templates"`
+	Workspace           map[string]interface{}   `json:"workspace"`
 }
 
 // DeleteAccount checks the password (a wrong one is audited as
@@ -245,9 +249,10 @@ func (h *AccountHandler) ExportData(c *fiber.Ctx) error {
 	// Fetch all notes owned by the user
 	notes := []map[string]interface{}{}
 	notesRows, err := h.db.Query(ctx, `
-		SELECT n.id, n.title_encrypted, n.content_encrypted, n.folder_id, n.created_at, n.updated_at
+		SELECT n.id, n.title_encrypted, n.content_encrypted, n.folder_id, n.created_at, n.updated_at, k.key_encrypted
 		FROM notes n
 		JOIN workspaces w ON n.workspace_id = w.id
+		LEFT JOIN note_keys k ON k.note_id = n.id AND k.user_id = w.owner_id AND k.key_epoch = n.key_epoch
 		WHERE w.owner_id = $1 AND n.deleted_at IS NULL
 		ORDER BY n.created_at DESC
 	`, userID)
@@ -259,11 +264,11 @@ func (h *AccountHandler) ExportData(c *fiber.Ctx) error {
 
 	for notesRows.Next() {
 		var id uuid.UUID
-		var titleEnc, contentEnc []byte
+		var titleEnc, contentEnc, keyEnc []byte
 		var folderID *uuid.UUID
 		var createdAt, updatedAt time.Time
 
-		if err := notesRows.Scan(&id, &titleEnc, &contentEnc, &folderID, &createdAt, &updatedAt); err != nil {
+		if err := notesRows.Scan(&id, &titleEnc, &contentEnc, &folderID, &createdAt, &updatedAt, &keyEnc); err != nil {
 			continue
 		}
 
@@ -271,6 +276,7 @@ func (h *AccountHandler) ExportData(c *fiber.Ctx) error {
 			"id":                id.String(),
 			"title_encrypted":   titleEnc,
 			"content_encrypted": contentEnc,
+			"key_encrypted":     encodeKey(keyEnc),
 			"created_at":        createdAt.Format(time.RFC3339),
 			"updated_at":        updatedAt.Format(time.RFC3339),
 		}
@@ -375,30 +381,37 @@ func (h *AccountHandler) ExportData(c *fiber.Ctx) error {
 	// Fetch workspace
 	workspace := map[string]interface{}{}
 	var workspaceID uuid.UUID
-	var workspaceNameEnc []byte
 	var workspaceCreatedAt time.Time
 	err = h.db.QueryRow(ctx, `
-		SELECT id, name_encrypted, created_at
+		SELECT id, created_at
 		FROM workspaces WHERE owner_id = $1 LIMIT 1
-	`, userID).Scan(&workspaceID, &workspaceNameEnc, &workspaceCreatedAt)
+	`, userID).Scan(&workspaceID, &workspaceCreatedAt)
 	if err == nil {
 		workspace["id"] = workspaceID.String()
-		workspace["name_encrypted"] = workspaceNameEnc
 		workspace["created_at"] = workspaceCreatedAt.Format(time.RFC3339)
+	}
+
+	var salt, accountKeyEnc []byte
+	if err := h.db.QueryRow(ctx, `SELECT salt, account_key_encrypted FROM users WHERE id = $1`, userID).
+		Scan(&salt, &accountKeyEnc); err != nil {
+		log.Printf("Failed to fetch encryption keys for export: %v", err)
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to export data"})
 	}
 
 	// Log audit event
 	h.logAudit(ctx, &userID, "account.exported", "user", userID, c)
 
 	response := ExportDataResponse{
-		ExportVersion: "1.0",
-		ExportedAt:    time.Now().Format(time.RFC3339),
-		UserID:        userID.String(),
-		Notes:         notes,
-		Tags:          tags,
-		Folders:       folders,
-		Templates:     templates,
-		Workspace:     workspace,
+		ExportVersion:       "2.0",
+		EncryptionSalt:      base64.StdEncoding.EncodeToString(salt),
+		AccountKeyEncrypted: encodeKey(accountKeyEnc),
+		ExportedAt:          time.Now().Format(time.RFC3339),
+		UserID:              userID.String(),
+		Notes:               notes,
+		Tags:                tags,
+		Folders:             folders,
+		Templates:           templates,
+		Workspace:           workspace,
 	}
 
 	return c.JSON(response)

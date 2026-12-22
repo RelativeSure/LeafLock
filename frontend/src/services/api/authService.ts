@@ -1,7 +1,15 @@
 import { ApiClient, ApiError } from './apiClient'
 import { RegisterResponse, MFAStatusResponse, MFASetupResponse } from './types'
 import { useAuthStore, type User } from '@/stores/authStore'
-import { deriveKey, setStoredKey, setStoredSalt, getStoredSalt } from '@/lib/encryption-utils'
+import {
+  createAccountKey,
+  deriveKey,
+  getStoredSalt,
+  openAccountKey,
+  setStoredKey,
+  setStoredSalt,
+} from '@/lib/encryption-utils'
+import { logger } from '@/lib/logger'
 
 /** Body of a successful `POST /auth/login` or `POST /auth/mfa/verify`. */
 export interface AuthSuccessResponse {
@@ -37,6 +45,10 @@ export interface AccountActivityPage {
   has_more: boolean
 }
 
+interface AccountKeysResponse {
+  account_key_encrypted: string | null
+}
+
 interface ProfileResponse {
   email?: string
   display_name?: string | null
@@ -69,8 +81,8 @@ function isMfaRequired(
 class AuthService extends ApiClient {
   /**
    * Log in with email and password. On success the session is stored and the
-   * note-encryption key is derived from the password and `encryption_salt`, so
-   * notes unlock without asking for the password again.
+   * account key is decrypted with a key derived from the password and
+   * `encryption_salt`, so notes unlock without asking for the password again.
    */
   async login(email: string, password: string): Promise<LoginResult> {
     const response = await this.post<AuthSuccessResponse | MfaRequiredResponse>('/auth/login', {
@@ -79,20 +91,20 @@ class AuthService extends ApiClient {
     })
 
     const salt = response.encryption_salt ?? null
-    const derivedKey = salt ? await this.deriveAndStoreSalt(password, salt) : null
+    const passwordKey = salt ? await this.deriveAndStoreSalt(password, salt) : null
 
     if (isMfaRequired(response)) {
       useAuthStore.getState().setPendingMfa({
         sessionToken: response.session_token,
         userId: response.user_id,
         email,
-        derivedKey,
+        passwordKey,
         encryptionSalt: salt,
       })
       return { status: 'mfa_required' }
     }
 
-    this.completeLogin(response, email, derivedKey)
+    await this.completeLogin(response, email, passwordKey)
     return { status: 'authenticated' }
   }
 
@@ -107,7 +119,7 @@ class AuthService extends ApiClient {
       session_token: pending.sessionToken,
       code,
     })
-    this.completeLogin(response, pending.email, pending.derivedKey)
+    await this.completeLogin(response, pending.email, pending.passwordKey)
   }
 
   cancelMFA(): void {
@@ -205,18 +217,68 @@ class AuthService extends ApiClient {
       await setStoredSalt(salt)
       return await deriveKey(password, getStoredSalt() ?? salt)
     } catch {
-      // Login still succeeds; the unlock dialog can derive the key later.
+      // Login still succeeds; the unlock dialog can derive it later.
       return null
     }
   }
 
-  private completeLogin(
+  /** Decrypts the account key with the password-derived key. A wrong password throws DecryptionError. */
+  async unlockAccountKey(passwordKey: string): Promise<string> {
+    const { account_key_encrypted } = await this.get<AccountKeysResponse>('/account/keys')
+    if (!account_key_encrypted) {
+      // Only a login may create the key: here nothing has checked the password,
+      // and a key encrypted with a mistyped one could never be opened again
+      throw new Error('Sign out and sign in again to set up encryption')
+    }
+    return openAccountKey(account_key_encrypted, passwordKey)
+  }
+
+  /**
+   * The account key after a login, created if this is the first one. Runs
+   * before the session is stored, so the app never renders signed in but locked
+   * in between; that is why it passes the token itself.
+   */
+  private async loadAccountKey(token: string, passwordKey: string): Promise<string> {
+    const headers = { Authorization: `Bearer ${token}` }
+    const load = () => this.request<AccountKeysResponse>('/account/keys', { headers })
+
+    let stored = (await load()).account_key_encrypted
+    if (!stored) {
+      const { accountKey, accountKeyEncrypted } = await createAccountKey(passwordKey)
+      try {
+        await this.request('/account/keys', {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ account_key_encrypted: accountKeyEncrypted }),
+        })
+        return accountKey
+      } catch (error) {
+        // Another tab or device created it first: use that one
+        if (!(error instanceof ApiError && error.status === 409)) throw error
+        stored = (await load()).account_key_encrypted
+      }
+    }
+    if (!stored) throw new Error('The account has no key')
+    return openAccountKey(stored, passwordKey)
+  }
+
+  private async completeLogin(
     response: AuthSuccessResponse,
     email: string,
-    derivedKey: string | null
-  ): void {
+    passwordKey: string | null
+  ): Promise<void> {
     if (response.encryption_salt && !getStoredSalt()) {
       void setStoredSalt(response.encryption_salt)
+    }
+
+    let accountKey: string | null = null
+    if (passwordKey) {
+      try {
+        accountKey = await this.loadAccountKey(response.token, passwordKey)
+      } catch (error) {
+        // Login still succeeds; the unlock dialog tries again
+        logger.error('Failed to load the account key:', error)
+      }
     }
 
     const user: User = {
@@ -230,8 +292,8 @@ class AuthService extends ApiClient {
       user,
       expiresAt: response.expires_at ?? null,
     })
-    if (derivedKey) {
-      setStoredKey(derivedKey)
+    if (accountKey) {
+      setStoredKey(accountKey)
     }
     void this.refreshProfile()
   }

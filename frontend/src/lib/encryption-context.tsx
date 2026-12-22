@@ -2,21 +2,22 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 
 import {
   deriveKey,
-  encryptTextWithKey,
-  decryptTextWithKey,
+  decryptNoteWithKey,
+  DecryptionError,
   ensureEncryptionReady,
   getStoredKey,
   setStoredKey,
   getStoredSalt,
-  ENCRYPTION_VERSION,
+  type EncryptedNote,
 } from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
+import { authErrorMessage, authService } from '@/services/api/authService'
 
 interface EncryptionContextType {
   isUnlocked: boolean
-  encryptionVersion: number
-  encryptText: (text: string) => Promise<string>
-  decryptText: (payload: string) => Promise<string>
+  /** Decrypts a note or a note version. */
+  decryptNote: (note: EncryptedNote) => Promise<{ title: string; content: string }>
+  /** Unlocks with the account password. Rejects with a message to show if it can't. */
   setEncryptionKey: (password: string) => Promise<void>
   clearEncryptionKey: () => void
 }
@@ -66,22 +67,12 @@ export function EncryptionProvider({ children }: { children: React.ReactNode }) 
     }
   }, [])
 
-  const encryptText = useCallback(
-    async (text: string): Promise<string> => {
+  const decryptNote = useCallback(
+    async (note: EncryptedNote) => {
       if (!keyBase64) {
         throw new Error('Encryption key not set')
       }
-      return encryptTextWithKey(text, keyBase64)
-    },
-    [keyBase64]
-  )
-
-  const decryptText = useCallback(
-    async (payload: string): Promise<string> => {
-      if (!keyBase64) {
-        throw new Error('Encryption key not set')
-      }
-      return decryptTextWithKey(payload, keyBase64)
+      return decryptNoteWithKey(note, keyBase64)
     },
     [keyBase64]
   )
@@ -96,9 +87,16 @@ export function EncryptionProvider({ children }: { children: React.ReactNode }) 
       throw new Error('Encryption salt not found. Please log in again.')
     }
 
-    const derivedKey = await deriveKey(password, salt)
-    setStoredKey(derivedKey)
-    setKeyBase64(derivedKey)
+    const passwordKey = await deriveKey(password, salt)
+    let accountKey: string
+    try {
+      accountKey = await authService.unlockAccountKey(passwordKey)
+    } catch (error) {
+      if (error instanceof DecryptionError) throw new Error('Incorrect password')
+      throw new Error(authErrorMessage(error, 'Failed to unlock your notes'))
+    }
+    setStoredKey(accountKey)
+    setKeyBase64(accountKey)
     setIsUnlocked(true)
   }, [])
 
@@ -112,9 +110,7 @@ export function EncryptionProvider({ children }: { children: React.ReactNode }) 
     <EncryptionContext.Provider
       value={{
         isUnlocked,
-        encryptionVersion: ENCRYPTION_VERSION,
-        encryptText,
-        decryptText,
+        decryptNote,
         setEncryptionKey: handleSetEncryptionKey,
         clearEncryptionKey,
       }}

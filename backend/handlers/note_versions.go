@@ -51,8 +51,8 @@ func snapshotNoteVersion(ctx context.Context, db execQuerier, noteID, userID uui
 	}
 
 	if _, err := db.Exec(ctx, `
-		INSERT INTO note_versions (note_id, version_number, title_encrypted, content_encrypted, content_hash, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO note_versions (note_id, version_number, title_encrypted, content_encrypted, content_hash, created_by, key_epoch)
+		SELECT $1, $2, $3, $4, $5, $6, key_epoch FROM notes WHERE id = $1
 		ON CONFLICT (note_id, version_number) DO NOTHING`,
 		noteID, version, titleEnc, contentEnc, contentHash, userID); err != nil {
 		return err
@@ -76,7 +76,7 @@ func pruneNoteVersions(ctx context.Context, db execQuerier, noteID uuid.UUID) er
 
 // GetNoteVersion godoc
 // @Summary Get one note version
-// @Description One version's encrypted title and content, for previewing it or comparing it with the current note
+// @Description One version's encrypted title and content and the note key that encrypted them, for previewing it or comparing it with the current note
 // @Tags Notes
 // @Produce json
 // @Security BearerAuth
@@ -97,17 +97,18 @@ func (h *NotesHandler) GetNoteVersion(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid version"})
 	}
 
-	var titleEnc, contentEnc []byte
+	var titleEnc, contentEnc, keyEnc []byte
 	var createdAt time.Time
 	var createdBy string
 	err = h.db.QueryRow(context.Background(), `
-		SELECT nv.title_encrypted, nv.content_encrypted, nv.created_at, u.email_plaintext
+		SELECT nv.title_encrypted, nv.content_encrypted, nv.created_at, u.email_plaintext, k.key_encrypted
 		FROM note_versions nv
 		JOIN notes n ON nv.note_id = n.id
 		JOIN workspaces w ON n.workspace_id = w.id
 		JOIN users u ON nv.created_by = u.id
+		LEFT JOIN note_keys k ON k.note_id = n.id AND k.user_id = w.owner_id AND k.key_epoch = nv.key_epoch
 		WHERE n.id = $1 AND nv.version_number = $2 AND w.owner_id = $3 AND n.deleted_at IS NULL`,
-		noteID, versionNumber, userID).Scan(&titleEnc, &contentEnc, &createdAt, &createdBy)
+		noteID, versionNumber, userID).Scan(&titleEnc, &contentEnc, &createdAt, &createdBy, &keyEnc)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c.Status(404).JSON(fiber.Map{"error": "Version not found"})
 	}
@@ -120,6 +121,7 @@ func (h *NotesHandler) GetNoteVersion(c *fiber.Ctx) error {
 		"version_number":    versionNumber,
 		"title_encrypted":   base64.StdEncoding.EncodeToString(titleEnc),
 		"content_encrypted": base64.StdEncoding.EncodeToString(contentEnc),
+		"key_encrypted":     encodeKey(keyEnc),
 		"created_at":        createdAt.Format(time.RFC3339),
 		"created_by":        createdBy,
 	})

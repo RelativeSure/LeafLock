@@ -35,8 +35,8 @@ The editor is `components/dashboard/note-editor.tsx` around `rich-text-editor.ts
 ## Encryption in the browser
 
 1. Login returns `encryption_salt`. The salt goes to `localStorage`.
-2. `deriveKey` (`lib/encryption-utils.ts`) runs libsodium `crypto_pwhash` (Argon2id) on the password and salt. The key goes to `sessionStorage`, so it is gone when the tab closes.
-3. `encryptTextWithKey` / `decryptTextWithKey` use XChaCha20-Poly1305 and store `base64(nonce || ciphertext)`. A failed decrypt throws `DecryptionError`, and the note shows as "Can't decrypt".
+2. `deriveKey` (`lib/encryption-utils.ts`) runs libsodium `crypto_pwhash` (Argon2id) on the password and salt. The result opens the account key from `GET /account/keys`. The account key goes to `sessionStorage`, so it is gone when the tab closes.
+3. The account key opens each note's own key, and that key the title and content (`encryptNewNote`, `encryptNoteChanges`, `decryptNoteWithKey`). They use XChaCha20-Poly1305; the stored form is `base64(nonce || ciphertext)`. A failed decrypt throws `DecryptionError`, and the note shows as "Can't decrypt".
 
 Without a key, the helpers throw `EncryptionLockedError`. Code that writes encrypted data calls `ensureUnlocked()` (`stores/unlockStore.ts`) first, which opens the unlock prompt. Lock notes calls `lockNow()`, which runs registered `onBeforeLock()` hooks, such as the editor's pending save, before clearing the key. See [Encryption](/architecture/encryption/) for the server side.
 

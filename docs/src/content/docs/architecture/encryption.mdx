@@ -7,7 +7,7 @@ sidebar:
 
 import { Code, Aside } from '@astrojs/starlight/components';
 
-Note titles and content are encrypted in the browser with a key derived from the user's password. The server stores and returns ciphertext and never receives that key. A few other fields are encrypted on the server with a key derived from `AUTH_SECRET`; the server can read those.
+Note titles and content are encrypted in the browser, each note with its own key. The user's password opens those keys. The server stores ciphertext and encrypted keys. A few other fields are encrypted on the server with a key derived from `AUTH_SECRET`; the server can read those.
 
 ## Algorithms
 
@@ -22,19 +22,35 @@ Note titles and content are encrypted in the browser with a key derived from the
 
 Code: `frontend/src/lib/encryption-utils.ts`.
 
-1. `POST /auth/login` returns `encryption_salt`. The browser derives the note key from the password and that salt with `crypto_pwhash` (a salt of another length is first hashed down to 16 bytes with `crypto_generichash`).
-2. Encrypting: a random 24-byte nonce, then `crypto_aead_xchacha20poly1305_ietf_encrypt`. The stored value is base64 of nonce + ciphertext.
+### Keys
+
+| Key | Made from | Stored |
+| --- | --- | --- |
+| Password key | `crypto_pwhash` on the password and `encryption_salt` (a salt of another length is first hashed down to 16 bytes with `crypto_generichash`) | Nowhere |
+| Account key | 32 random bytes, at the first login | `users.account_key_encrypted`, encrypted with the password key |
+| Note key | 32 random bytes, for each note | `note_keys.key_encrypted`, encrypted with the account key |
+
+1. `POST /auth/login` returns `encryption_salt`, and `GET /account/keys` the encrypted account key. The browser derives the password key and opens the account key with it. At the first login there is no account key yet: the browser makes one and stores it with `PUT /account/keys`, which never replaces an existing key.
+2. Every note and version comes with its `key_encrypted`. The browser opens that with the account key, and the title and content with the note key.
+3. Unlocking opens the account key again, so a wrong password is reported as "Incorrect password".
+
+A password reset removes the account key, because the new password can't open it. The next login makes a new one, and notes written before the reset stay unreadable.
+
+### Ciphertext
+
+1. Encrypting: a random 24-byte nonce, then `crypto_aead_xchacha20poly1305_ietf_encrypt`. The stored value is base64 of nonce + ciphertext.
+2. A label goes in as associated data: `leaflock:v2:account-key`, `leaflock:v2:note-key`, `leaflock:v2:title` or `leaflock:v2:content`. Decryption fails if the server returns one kind of value as another.
 3. Decrypting reverses this. A wrong key, altered data or anything that isn't ciphertext throws `DecryptionError`; the text is never shown as it is. The sidebar labels such a note "Can't decrypt".
 
 <Code code={`const nonce = s.randombytes_buf(s.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES)
-const ciphertext = s.crypto_aead_xchacha20poly1305_ietf_encrypt(message, null, null, nonce, key)
+const ciphertext = s.crypto_aead_xchacha20poly1305_ietf_encrypt(message, label, null, nonce, key)
 // stored: base64(nonce || ciphertext)`} language="typescript" />
 
 Without a key, the encryption helpers throw `EncryptionLockedError`; code that creates encrypted data calls `ensureUnlocked()` first, which opens the unlock prompt.
 
 ### Locking
 
-The derived key lives only in the tab's `sessionStorage` (`frontend/src/lib/encryption-utils.ts`). It is dropped when:
+The account key lives only in the tab's `sessionStorage` (`frontend/src/lib/encryption-utils.ts`). It is dropped when:
 
 - the tab closes,
 - the user signs out, or the API answers 401,
@@ -44,11 +60,10 @@ The derived key lives only in the tab's `sessionStorage` (`frontend/src/lib/encr
 
 ## On the server
 
-`backend/crypto/crypto.go` encrypts with keys derived from `AUTH_SECRET` (`handlerKey` in `routes.go` and `main.go`, and separate session and MFA keys in `auth.NewService`). The server can decrypt all of these:
+`backend/crypto/crypto.go` encrypts with keys derived from `AUTH_SECRET` (`handlerKey` in `routes.go` and `main.go`, and separate session and MFA keys in `auth.NewService`). The server can decrypt what is encrypted with them, but not notes, versions, account keys or note keys, which arrive encrypted from the browser.
 
 | Data | How it's stored |
 | --- | --- |
-| Note title and content, version history | Ciphertext from the browser |
 | Sessions | Encrypted in Redis at `session:v2:<base64url of SHA-256(token)>`, 24 hours |
 | MFA secrets | Encrypted with the MFA key |
 | Share-link metadata, templates, tag and folder names | Encrypted with the handler key |
@@ -67,11 +82,12 @@ Sessions use opaque 256-bit tokens sent as `Authorization: Bearer <token>`; ther
 ## What this protects against
 
 - **Database or backup leak**: note titles and content are ciphertext. Data encrypted with the `AUTH_SECRET` keys is readable only together with that secret.
-- **A curious server operator**: can't read note content without a user's password.
+- **Someone who can read the server's storage**: needs a user's password to read their notes.
 
 It does not protect against:
 
 - **Malicious JavaScript** (XSS, a compromised build, a hostile browser extension): the key is in `sessionStorage` while unlocked.
+- **A server that records passwords**: login sends the password to the server, which hashes it to check it. An operator who changes the server to keep it can open that user's notes.
 - **Weak passwords**: Argon2id slows guessing but can't save a short password. Registration requires 12 characters.
 - **Phishing**, or a server that serves altered frontend code.
 
@@ -79,7 +95,9 @@ It does not protect against:
 
 | Part | File |
 | --- | --- |
-| Key derivation and note encryption | `frontend/src/lib/encryption-utils.ts` |
+| Key derivation, account and note keys, note encryption | `frontend/src/lib/encryption-utils.ts` |
+| Loading the account key at login and unlock | `frontend/src/services/api/authService.ts` |
+| Account key endpoints | `backend/handlers/keys.go` |
 | Unlock prompt and locking | `frontend/src/stores/unlockStore.ts` |
 | Password hashing | `backend/crypto/password.go` |
 | Server-side encryption | `backend/crypto/crypto.go` |

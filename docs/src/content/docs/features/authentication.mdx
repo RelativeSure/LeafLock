@@ -66,7 +66,7 @@ Without MFA, or with a valid `mfa_code` in the login request:
   "is_admin": false,
   "expires_at": "2026-01-01T12:00:00Z",
   "encryption_salt": "<base64>",
-  "encryption_version": 1
+  "encryption_version": 2
 }`}
   language="json"
 />
@@ -79,12 +79,14 @@ With MFA enabled and no `mfa_code`, login returns a pending session instead. Sen
   "session_token": "<pending token>",
   "user_id": "<uuid>",
   "encryption_salt": "<base64>",
-  "encryption_version": 1
+  "encryption_version": 2
 }`}
   language="json"
 />
 
-`encryption_salt` is the user's salt (`users.salt`) for deriving the client-side note key.
+`encryption_salt` is the user's salt (`users.salt`). The browser derives a key from it and the password, and opens the account key from `GET /account/keys` with that. See [Encryption](/architecture/encryption/#keys).
+
+A password reset removes the account key, so notes written before it can no longer be read.
 
 Errors use `{error, code}` (`auth/models.go`): 401 `INVALID_CREDENTIALS` or `INVALID_MFA_CODE`, 403 `ACCOUNT_LOCKED`.
 

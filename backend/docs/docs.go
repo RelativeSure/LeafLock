@@ -122,6 +122,109 @@ const docTemplate = `{
                 }
             }
         },
+        "/account/keys": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account"
+                ],
+                "summary": "Get the encrypted account key",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.AccountKeysResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "Server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Stores the account key once; 409 if the account already has one",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account"
+                ],
+                "summary": "Set the encrypted account key",
+                "parameters": [
+                    {
+                        "description": "Account key, encrypted in the browser",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.AccountKeysRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.AccountKeysResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "409": {
+                        "description": "The account already has a key",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "Server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/audit-logs": {
             "get": {
                 "description": "Retrieve audit logs for the authenticated user",
@@ -2493,7 +2596,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "One version's encrypted title and content, for previewing it or comparing it with the current note",
+                "description": "One version's encrypted title and content and the note key that encrypted them, for previewing it or comparing it with the current note",
                 "produces": [
                     "application/json"
                 ],
@@ -2547,7 +2650,10 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Restore a note to a previous version from history",
+                "description": "Restore a note to a previous version, sent encrypted with the note's current key",
+                "consumes": [
+                    "application/json"
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -2569,6 +2675,15 @@ const docTemplate = `{
                         "name": "version",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "The version's title and content, encrypted with the current note key",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.RestoreNoteVersionRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -4091,6 +4206,25 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.AccountKeysRequest": {
+            "type": "object",
+            "required": [
+                "account_key_encrypted"
+            ],
+            "properties": {
+                "account_key_encrypted": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.AccountKeysResponse": {
+            "type": "object",
+            "properties": {
+                "account_key_encrypted": {
+                    "type": "string"
+                }
+            }
+        },
         "handlers.AuditLogEntry": {
             "type": "object",
             "properties": {
@@ -4146,6 +4280,7 @@ const docTemplate = `{
             "type": "object",
             "required": [
                 "content_encrypted",
+                "key_encrypted",
                 "title_encrypted"
             ],
             "properties": {
@@ -4157,6 +4292,10 @@ const docTemplate = `{
                 },
                 "is_pinned": {
                     "type": "boolean"
+                },
+                "key_encrypted": {
+                    "description": "the note key, encrypted with the account key",
+                    "type": "string"
                 },
                 "pinned_order": {
                     "type": "integer"
@@ -4263,6 +4402,13 @@ const docTemplate = `{
         "handlers.ExportDataResponse": {
             "type": "object",
             "properties": {
+                "account_key_encrypted": {
+                    "type": "string"
+                },
+                "encryption_salt": {
+                    "description": "With the password, these two decrypt each note's key_encrypted",
+                    "type": "string"
+                },
                 "export_version": {
                     "type": "string"
                 },
@@ -4402,6 +4548,21 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "profile_picture_type": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.RestoreNoteVersionRequest": {
+            "type": "object",
+            "required": [
+                "content_encrypted",
+                "title_encrypted"
+            ],
+            "properties": {
+                "content_encrypted": {
+                    "type": "string"
+                },
+                "title_encrypted": {
                     "type": "string"
                 }
             }

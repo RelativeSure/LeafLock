@@ -1,14 +1,17 @@
 import { expect, test } from '@playwright/test'
 import {
+  api,
   apiPost,
   hasKey,
   lock,
   noteCount,
+  openNote,
   openUnlocked,
   unique,
   unlock,
   unlockAfterLoad,
   unlockPrompt,
+  writeNote,
 } from './helpers'
 
 test('note text never leaves the browser in plaintext', async ({ page }) => {
@@ -63,6 +66,41 @@ test('a new tab starts locked and unlocks with the password', async ({ page, con
   expect(await hasKey(tab)).toBe(true)
 })
 
+// #837: the password opens the account key, which opens each note's key
+test('a wrong password is refused, the right one opens the notes', async ({ page, context }) => {
+  const title = unique('Own key')
+  await openUnlocked(page)
+  await page.getByRole('button', { name: 'New Note' }).first().click()
+  await writeNote(page, title, 'body')
+
+  const tab = await context.newPage()
+  await tab.goto('/')
+  await tab.getByRole('button', { name: 'New Note' }).or(unlockPrompt(tab)).first().waitFor()
+  if (!(await unlockPrompt(tab).isVisible())) {
+    await tab.getByRole('button', { name: 'New Note' }).first().click()
+  }
+  await unlockPrompt(tab).fill('Not-The-Passw0rd!2026')
+  await tab.getByRole('button', { name: /^unlock/i }).click()
+  await expect(tab.getByText('Incorrect password').first()).toBeVisible({ timeout: 15_000 })
+  expect(await hasKey(tab)).toBe(false)
+
+  await unlock(tab)
+  await openNote(tab, title)
+  await expect(tab.locator('.ProseMirror').first()).toContainText('body')
+})
+
+test('every note is stored with a key of its own', async ({ page }) => {
+  await openUnlocked(page)
+  for (const label of ['Key A', 'Key B']) {
+    await page.getByRole('button', { name: 'New Note' }).first().click()
+    await writeNote(page, unique(label), 'body')
+  }
+  const { notes } = await api<{ notes: { key_encrypted: string | null }[] }>(page, '/notes')
+  const keys = notes.map((n) => n.key_encrypted).filter((k) => k !== null)
+  expect(keys.length).toBeGreaterThanOrEqual(2)
+  expect(new Set(keys).size).toBe(keys.length)
+})
+
 test('creating a note while locked asks to unlock; cancel sends nothing', async ({ page }) => {
   await openUnlocked(page)
   await lock(page)
@@ -91,10 +129,16 @@ test('creating a note while locked asks to unlock; cancel sends nothing', async 
 test('injected plaintext is shown as undecryptable, not as the note', async ({ page }) => {
   const injected = unique('Injected title the server made up')
   await openUnlocked(page)
+  // A real note's key, so that only the ciphertext is wrong
+  await page.getByRole('button', { name: 'New Note' }).first().click()
+  await writeNote(page, unique('Key donor'), 'body')
+  const { notes } = await api<{ notes: { key_encrypted: string | null }[] }>(page, '/notes')
+  const key = notes.find((n) => n.key_encrypted)?.key_encrypted
   const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64')
   await apiPost(page, '/notes', {
     title_encrypted: b64(injected),
     content_encrypted: b64('<p>injected body that must never render</p>'),
+    key_encrypted: key,
   })
 
   await page.reload()

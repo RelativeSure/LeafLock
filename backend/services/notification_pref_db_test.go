@@ -37,8 +37,8 @@ func TestCheckUserEmailPreferenceReadsEachColumn(t *testing.T) {
 	email := fmt.Sprintf("emailpref-%s@example.com", uuid.NewString())
 	var userID uuid.UUID
 	require.NoError(t, pool.QueryRow(ctx, `
-		INSERT INTO users (email_plaintext, email_hash, password_hash, salt, master_key_encrypted, email_on_mention)
-		VALUES ($1, sha256(convert_to($1, 'UTF8')), 'x', 'salt', 'key', false) RETURNING id`, email).Scan(&userID))
+		INSERT INTO users (email_plaintext, email_hash, password_hash, salt, email_on_mention)
+		VALUES ($1, sha256(convert_to($1, 'UTF8')), 'x', 'salt', false) RETURNING id`, email).Scan(&userID))
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, userID) })
 
 	svc := NewNotificationService(pool, nil)

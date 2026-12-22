@@ -30,6 +30,8 @@ export interface Note {
   id: string
   title: string
   content: string
+  /** The note's own key, encrypted with the account key. */
+  keyEncrypted?: string | null
   folderId: string | null
   tags: string[]
   encrypted: boolean
@@ -87,6 +89,8 @@ export interface NoteVersion {
   noteId: string
   title: string
   content: string
+  /** The key that encrypted this version, encrypted with the account key. */
+  keyEncrypted?: string | null
   createdAt: string
   createdBy: string
   changeDescription?: string
@@ -116,6 +120,7 @@ export interface ApiNote {
   title?: string
   content_encrypted?: string
   content?: string
+  key_encrypted?: string | null
   folder_id?: string | null
   folderId?: string | null
   tags?: string[]
@@ -200,6 +205,7 @@ export function normalizeNoteResponse(raw: unknown): Note {
     id: note.id,
     title: note.title_encrypted ?? note.title ?? '',
     content: note.content_encrypted ?? note.content ?? '',
+    keyEncrypted: note.key_encrypted ?? null,
     folderId: note.folder_id ?? note.folderId ?? DEFAULT_NOTE_FIELDS.folderId,
     tags,
     encrypted: true,
@@ -219,7 +225,7 @@ export function normalizeNoteResponse(raw: unknown): Note {
 
 /**
  * `GET /notes/:id/versions` returns `{id, version_number, created_at, created_by}`;
- * `GET /notes/:id/versions/:version` adds `title_encrypted`/`content_encrypted`.
+ * `GET /notes/:id/versions/:version` adds `title_encrypted`, `content_encrypted` and `key_encrypted`.
  */
 export function normalizeNoteVersion(raw: unknown, noteId: string): NoteVersion {
   const v = (raw ?? {}) as Record<string, unknown>
@@ -230,6 +236,7 @@ export function normalizeNoteVersion(raw: unknown, noteId: string): NoteVersion 
     noteId: str(v.note_id) || str(v.noteId) || noteId,
     title: str(v.title_encrypted) || str(v.title),
     content: str(v.content_encrypted) || str(v.content),
+    keyEncrypted: str(v.key_encrypted) || null,
     createdAt: str(v.created_at) || str(v.createdAt) || new Date().toISOString(),
     createdBy: str(v.created_by) || str(v.createdBy),
     changeDescription: str(v.change_description) || undefined,

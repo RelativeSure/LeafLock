@@ -7,7 +7,12 @@ vi.mock('@/stores/notesStore', () => ({ useNotesStore: vi.fn() }))
 
 // Ciphertext in these tests is "enc:<plaintext>"
 vi.mock('@/lib/encryption-context', () => ({
-  useEncryption: () => ({ decryptText: async (c: string) => c.replace(/^enc:/, '') }),
+  useEncryption: () => ({
+    decryptNote: async (v: { title: string; content: string }) => ({
+      title: v.title.replace(/^enc:/, ''),
+      content: v.content.replace(/^enc:/, ''),
+    }),
+  }),
 }))
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))

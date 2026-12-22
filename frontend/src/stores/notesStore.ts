@@ -15,7 +15,12 @@ import {
   type Tag,
   type NoteVersion,
 } from '@/services/api'
-import { ENCRYPTION_VERSION, encryptTextWithStoredKey } from '@/lib/encryption-utils'
+import {
+  ENCRYPTION_VERSION,
+  decryptNoteWithStoredKey,
+  encryptNewNote,
+  encryptNoteChanges,
+} from '@/lib/encryption-utils'
 import { ensureUnlocked } from '@/stores/unlockStore'
 import { logger } from '@/lib/logger'
 
@@ -74,7 +79,7 @@ interface NotesState {
     data: { title: string; content: string; tags: string[]; folderId: string | null }
   ) => Promise<Note>
 
-  /** Encrypts a new title or content before saving (pass `encrypted: true` if they already are) and updates the note in the store. */
+  /** Takes plaintext. Encrypts a new title or content with the note's key, saves it and updates the note in the store. */
   updateNote: (id: string, updates: Partial<Note>) => Promise<Note>
 
   /** Permanently deletes one note. */
@@ -256,12 +261,13 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     // Saving a draft must not lock the editor the user is typing in.
     if (!replacesDraftId) set({ isCreatingNote: true })
     try {
-      const titlePayload = await encryptTextWithStoredKey(note.title ?? '')
-      const contentPayload = await encryptTextWithStoredKey(note.content ?? '')
+      const encrypted = await encryptNewNote({
+        title: note.title ?? '',
+        content: note.content ?? '',
+      })
 
       const created = await contentService.createNote({
-        title: titlePayload,
-        content: contentPayload,
+        ...encrypted,
         pinned: note.pinned ?? false,
         encrypted: true,
         encryptionVersion: ENCRYPTION_VERSION,
@@ -357,37 +363,25 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       throw new Error('Note not found')
     }
 
-    const shouldEncrypt = updates.encrypted !== true
-
-    let titlePayload = updates.title
-    let contentPayload = updates.content
-
-    if (typeof updates.title === 'string' && shouldEncrypt) {
-      titlePayload = await encryptTextWithStoredKey(updates.title)
-    }
-
-    if (typeof updates.content === 'string' && shouldEncrypt) {
-      contentPayload = await encryptTextWithStoredKey(updates.content)
-    }
-
-    const encryptionVersion =
-      updates.encryptionVersion ?? currentNote.encryptionVersion ?? ENCRYPTION_VERSION
-
     let updatedNote: Note = { ...currentNote }
 
     // PUT /notes/:id takes only the encrypted title/content; it also records a version.
-    if (titlePayload !== undefined || contentPayload !== undefined) {
+    if (updates.title !== undefined || updates.content !== undefined) {
+      const encrypted = await encryptNoteChanges(currentNote.keyEncrypted, {
+        title: updates.title,
+        content: updates.content,
+      })
       const saved = await contentService.updateNote(id, {
-        title: titlePayload ?? currentNote.title,
-        content: contentPayload ?? currentNote.content,
-        encryptionVersion,
+        title: encrypted.title ?? currentNote.title,
+        content: encrypted.content ?? currentNote.content,
+        encryptionVersion: ENCRYPTION_VERSION,
       })
       updatedNote = {
         ...updatedNote,
         title: saved.title,
         content: saved.content,
         updatedAt: saved.updatedAt || currentNote.updatedAt,
-        encryptionVersion: saved.encryptionVersion ?? encryptionVersion,
+        encryptionVersion: ENCRYPTION_VERSION,
       }
     }
 
@@ -665,8 +659,17 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
   restoreNoteVersion: async (noteId: string, versionNumber: number) => {
     try {
+      await ensureUnlocked()
+      // The version may have an older key than the note, so it is decrypted
+      // here and encrypted again with the note's current key (#837)
+      const [version, current] = await Promise.all([
+        contentService.getNoteVersion(noteId, versionNumber),
+        contentService.getNote(noteId),
+      ])
+      const plain = await decryptNoteWithStoredKey(version)
+      const { title = '', content = '' } = await encryptNoteChanges(current.keyEncrypted, plain)
+      await contentService.restoreNoteVersion(noteId, versionNumber, { title, content })
       // The server answers { message }; reload the note to pick up the restored content.
-      await contentService.restoreNoteVersion(noteId, versionNumber)
       const restored = await contentService.getNote(noteId)
 
       set((state) => ({

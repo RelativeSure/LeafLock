@@ -14,6 +14,7 @@ vi.mock('@/services/api', () => ({
     permanentlyDeleteNote: vi.fn(),
     getNote: vi.fn(),
     getNoteVersions: vi.fn(),
+    getNoteVersion: vi.fn(),
     restoreNoteVersion: vi.fn(),
     getFolders: vi.fn(),
     moveNoteToFolder: vi.fn(),
@@ -34,13 +35,28 @@ vi.mock('@/services/api', () => ({
   },
 }))
 
+// Stands in for the cipher: what each field encrypts to
+const { encryptText } = vi.hoisted(() => ({
+  encryptText: vi.fn<(text: string) => Promise<string>>(),
+}))
+
 vi.mock('@/lib/encryption-utils', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/encryption-utils')>()
   return {
     ENCRYPTION_VERSION: 'v1',
     EncryptionLockedError: actual.EncryptionLockedError,
-    encryptTextWithStoredKey: vi.fn(),
-    decryptText: vi.fn(),
+    encryptNewNote: async (note: { title: string; content: string }) => ({
+      title: await encryptText(note.title),
+      content: await encryptText(note.content),
+      keyEncrypted: 'note-key',
+    }),
+    encryptNoteChanges: vi.fn(
+      async (_key: string | null | undefined, changes: { title?: string; content?: string }) => ({
+        title: changes.title === undefined ? undefined : await encryptText(changes.title),
+        content: changes.content === undefined ? undefined : await encryptText(changes.content),
+      })
+    ),
+    decryptNoteWithStoredKey: vi.fn(async (note: { title: string; content: string }) => note),
     // A logged-in user has a key; tests that need the locked state override this
     getStoredKey: vi.fn().mockReturnValue('mock-key'),
   }
@@ -68,7 +84,7 @@ describe('Integration: Complete Note Lifecycle', () => {
     })
     localStorage.setItem('user', JSON.stringify(mockUser))
     vi.clearAllMocks()
-    vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockResolvedValue('encrypted')
+    encryptText.mockResolvedValue('encrypted')
   })
 
   describe('Create → Edit → Tag → Share → Version → Trash → Restore Flow', () => {
@@ -239,6 +255,7 @@ describe('Integration: Complete Note Lifecycle', () => {
 
       // Step 2: Restore older version
       const restoredNote = { ...mockNote, title: 'encrypted-v1', content: 'encrypted-v1' }
+      vi.mocked(contentService.getNoteVersion).mockResolvedValue(version1)
       vi.mocked(contentService.restoreNoteVersion).mockResolvedValue('restored')
       vi.mocked(contentService.getNote).mockResolvedValue(restoredNote)
 
@@ -362,9 +379,7 @@ describe('Integration: Complete Note Lifecycle', () => {
     // Regression (#806): an encryption failure used to fall back to saving the
     // note in plaintext. It must reject and send nothing to the server.
     it('should handle encryption failure during save', async () => {
-      vi.mocked(encryptionUtils.encryptTextWithStoredKey).mockRejectedValue(
-        new Error('Encryption failed')
-      )
+      encryptText.mockRejectedValue(new Error('Encryption failed'))
 
       await expect(
         useNotesStore.getState().createNote({ title: 'Test', content: 'Content' })
