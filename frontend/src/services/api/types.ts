@@ -186,7 +186,8 @@ export interface KeyRotationRequest {
   content_encrypted: string
   key_encrypted: string
   share_links: { id: string; key_encrypted: string }[]
-  collaborators: { user_id: string; key_encrypted: string }[]
+  /** With `contact_key_encrypted` for a public key the user has just accepted. */
+  collaborators: { user_id: string; key_encrypted: string; contact_key_encrypted?: string }[]
   /** The owner's public key; needed when there are collaborators. */
   sender_public_key?: string
 }

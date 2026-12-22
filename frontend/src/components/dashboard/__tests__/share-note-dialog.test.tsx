@@ -1,24 +1,30 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ShareNoteDialog } from '../share-note-dialog'
-import { EncryptionLockedError } from '@/lib/encryption-utils'
-import { socialService } from '@/services/api'
+import { EncryptionLockedError, publicKeyCode } from '@/lib/encryption-utils'
 import { authService } from '@/services/api/authService'
-import { removeCollaborator, shareNoteWith } from '@/stores/collaborators'
+import { getPeople, removeCollaborator, shareNoteWith } from '@/stores/collaborators'
+import { NewKeyRefusedError } from '@/stores/contactKeys'
 
-vi.mock('@/stores/collaborators', () => ({ shareNoteWith: vi.fn(), removeCollaborator: vi.fn() }))
+vi.mock('@/stores/collaborators', () => ({
+  getPeople: vi.fn(),
+  shareNoteWith: vi.fn(),
+  removeCollaborator: vi.fn(),
+}))
 
 const friend = {
   userId: 'u1',
   email: 'friend@example.com',
   permission: 'read' as const,
   publicKey: btoa('f'.repeat(32)),
+  contactKeyEncrypted: 'sealed',
+  rememberedKey: btoa('f'.repeat(32)),
 }
 const refused = (code: string, status: number, message = code) =>
   Object.assign(new Error(message), { code, status })
 
 describe('ShareNoteDialog', () => {
-  const list = vi.spyOn(socialService, 'getCollaborators')
+  const list = vi.mocked(getPeople)
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -59,12 +65,24 @@ describe('ShareNoteDialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(text)
   })
 
-  it('stays quiet when the user cancels unlocking', async () => {
-    vi.mocked(shareNoteWith).mockRejectedValue(new EncryptionLockedError())
+  it.each([
+    ['unlocking', new EncryptionLockedError()],
+    ['accepting a new key', new NewKeyRefusedError()],
+  ])('stays quiet when the user cancels %s', async (_what, error) => {
+    vi.mocked(shareNoteWith).mockRejectedValue(error)
     await open()
     share('friend@example.com')
     await waitFor(() => expect(screen.getByRole('button', { name: 'Share' })).toBeEnabled())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows the code of the remembered key and says when the server has another', async () => {
+    const other = btoa('e'.repeat(32))
+    list.mockResolvedValue([{ ...friend, publicKey: other }])
+    await open()
+    expect(await screen.findByText(/returns a different key/)).toBeVisible()
+    expect(await screen.findByText(await publicKeyCode(friend.publicKey))).toBeVisible()
+    expect(screen.queryByText(await publicKeyCode(other))).not.toBeInTheDocument()
   })
 
   it('asks before it takes away access', async () => {

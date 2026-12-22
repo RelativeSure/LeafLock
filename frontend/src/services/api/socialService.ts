@@ -16,6 +16,8 @@ export interface Collaborator {
   email: string
   permission: SharePermission
   publicKey: string | null
+  /** The public key the user encrypted for, encrypted with their account key. */
+  contactKeyEncrypted: string | null
 }
 
 interface RawCollaborator {
@@ -23,6 +25,7 @@ interface RawCollaborator {
   user_email: string
   permission: SharePermission
   public_key: string | null
+  contact_key_encrypted: string | null
 }
 
 export interface ShareNoteRequest {
@@ -33,16 +36,25 @@ export interface ShareNoteRequest {
   recipient_public_key: string
   sender_public_key: string
   key_epoch: number
+  /** `recipient_public_key`, encrypted with the account key. */
+  contact_key_encrypted: string
 }
 
 class SocialService extends ApiClient {
   // Collaboration methods
-  /** The public key of the account with this email address. */
-  async findRecipient(noteId: string, email: string): Promise<{ publicKey: string }> {
-    const found = await this.post<{ public_key: string }>(`/notes/${noteId}/share/recipient`, {
-      user_email: email,
-    })
-    return { publicKey: found.public_key }
+  /** The public key of the account with this email address, and the one used before. */
+  async findRecipient(
+    noteId: string,
+    email: string
+  ): Promise<{ publicKey: string; contactKeyEncrypted: string | null }> {
+    const found = await this.post<{ public_key: string; contact_key_encrypted?: string | null }>(
+      `/notes/${noteId}/share/recipient`,
+      { user_email: email }
+    )
+    return {
+      publicKey: found.public_key,
+      contactKeyEncrypted: found.contact_key_encrypted ?? null,
+    }
   }
 
   async shareNote(noteId: string, body: ShareNoteRequest): Promise<void> {
@@ -58,6 +70,7 @@ class SocialService extends ApiClient {
       email: raw.user_email,
       permission: raw.permission,
       publicKey: raw.public_key,
+      contactKeyEncrypted: raw.contact_key_encrypted ?? null,
     }))
   }
 

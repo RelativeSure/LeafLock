@@ -223,3 +223,91 @@ test('someone can leave a note, and the dialog explains what it refuses', async 
   await expect(dialog.getByRole('list', { name: 'People with access' })).toHaveCount(0)
   await friend.close()
 })
+
+// #1001. The stored key is made unreadable on its way to the browser, so the
+// server still accepts the real one afterwards.
+test('asks before it encrypts for a key it does not remember', async ({ page, browser }) => {
+  test.setTimeout(120_000)
+  const [friend, other] = [await signInFriend(browser), await signInFriend(browser)]
+  const title = unique('Remembered')
+  await newNote(page, title, 'secret')
+  await share(page, friend.email, 'Can read')
+  const dialog = page.getByRole('dialog', { name: 'Share with people' })
+  const people = dialog.getByRole('list', { name: 'People with access' })
+  const row = (email: string) => people.getByRole('listitem').filter({ hasText: email })
+  const removeFromNote = async (email: string) => {
+    await row(email)
+      .getByRole('button', { name: `Remove ${email}` })
+      .click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click()
+  }
+  const damage = (path: string) =>
+    page.route(path, async (route) => {
+      const response = await route.fetch()
+      const text = await response.text()
+      await route.fulfill({
+        response,
+        body: text.replace(
+          /("contact_key_encrypted":")(.)/g,
+          (_match, before: string, first: string) => before + (first === 'A' ? 'B' : 'A')
+        ),
+      })
+    })
+  const prompt = page.getByRole('alertdialog', { name: 'Accept a different key?' })
+
+  // The first share needed no answer, and the key matches when it is read back
+  await expect(prompt).toHaveCount(0)
+  await expect(row(friend.email)).not.toContainText(/different key|doesn't know/)
+  await addPerson(other.email)
+  await expect(row(other.email)).toBeVisible()
+
+  await damage('**/collaborators')
+  await removeFromNote(other.email)
+  await expect(prompt).toContainText(friend.email)
+  await expect(prompt).not.toContainText(other.email)
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(
+      (t) => document.documentElement.classList.toggle('dark', t === 'dark'),
+      theme
+    )
+    await page.waitForTimeout(400)
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze()
+    expect.soft(violations.map((v) => `${theme}: ${v.id} ${v.nodes[0]?.target}`)).toEqual([])
+  }
+  await prompt.getByRole('button', { name: 'Cancel' }).click()
+  await expect(prompt).toBeHidden()
+  await expect(row(other.email)).toBeVisible()
+
+  await removeFromNote(other.email)
+  await prompt.getByRole('button', { name: 'Accept and go on' }).click()
+  await expect(row(other.email)).toHaveCount(0)
+  await openShared(friend.page, title)
+  await expect(body(friend.page)).toContainText('secret')
+
+  // The accepted key is remembered: with an honest answer nothing is wrong
+  await page.unroute('**/collaborators')
+  await closeDialog(page)
+  await openDialog(page)
+  await expect(row(friend.email)).toBeVisible()
+  await expect(row(friend.email)).not.toContainText(/different key|doesn't know/)
+
+  // Sharing again after the person was removed compares too
+  await damage('**/share/recipient')
+  await addPerson(other.email)
+  await prompt.getByRole('button', { name: 'Cancel' }).click()
+  await expect(prompt).toBeHidden()
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  await expect(row(other.email)).toHaveCount(0)
+  await addPerson(other.email)
+  await prompt.getByRole('button', { name: 'Accept and go on' }).click()
+  await expect(row(other.email)).toBeVisible()
+  await friend.close()
+  await other.close()
+
+  async function addPerson(email: string) {
+    await dialog.getByLabel('Email address').fill(email)
+    await dialog.getByRole('button', { name: 'Share', exact: true }).click()
+  }
+})

@@ -1,7 +1,8 @@
 import { contentService, socialService } from '@/services/api'
 import type { KeyRotationRequest, Note } from '@/services/api/types'
-import { DecryptionError, rotateNoteKey } from '@/lib/encryption-utils'
+import { DecryptionError, encryptContactKey, rotateNoteKey } from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
+import { confirmNewKeys, findNewKeys } from '@/stores/contactKeys'
 import { useNotesStore } from '@/stores/notesStore'
 
 /**
@@ -30,19 +31,24 @@ export async function getOwnNote(noteId: string): Promise<Note> {
  * Takes away access with `send` and gives the note a new key, so whoever lost
  * access can't decrypt anything written later. Everyone else keeps access. If
  * the note can't be decrypted here (after a password reset), `send` runs
- * without a new key.
+ * without a new key. Asks first when the server returns another public key than
+ * before for someone who keeps access.
  */
 export async function removeAccess(
   noteId: string,
   lost: { linkId?: string; userId?: string },
   send: (rotation?: KeyRotationRequest) => Promise<void>
 ): Promise<void> {
+  const accepted = new Map<string, string>()
   const rotated = await retryIfChanged(async () => {
     const [note, links, people] = await Promise.all([
       contentService.getNote(noteId),
       socialService.getNoteShareLinks(noteId),
       socialService.getCollaborators(noteId),
     ])
+    const staying = people
+      .filter((person) => person.userId !== lost.userId)
+      .map((person) => ({ ...person, publicKey: person.publicKey ?? '' }))
     let next: Awaited<ReturnType<typeof rotateNoteKey>>
     try {
       if (note.senderPublicKey) throw new DecryptionError('This note belongs to someone else')
@@ -51,9 +57,7 @@ export async function removeAccess(
         links
           .filter((link) => link.is_active && link.id !== lost.linkId)
           .map((link) => ({ id: link.id, ownerLinkEncrypted: link.owner_link_encrypted ?? '' })),
-        people
-          .filter((person) => person.userId !== lost.userId)
-          .map(({ userId, publicKey }) => ({ userId, publicKey: publicKey ?? '' }))
+        staying.map(({ userId, publicKey }) => ({ userId, publicKey }))
       )
     } catch (error) {
       if (!(error instanceof DecryptionError)) throw error
@@ -61,6 +65,14 @@ export async function removeAccess(
       await send()
       return false
     }
+    const newKeys = await findNewKeys(staying)
+    await confirmNewKeys(newKeys.filter((key) => accepted.get(key.email) !== key.publicKey))
+    const contactKeys = new Map<string, string>()
+    for (const { email, publicKey } of newKeys) {
+      accepted.set(email, publicKey)
+      contactKeys.set(email, await encryptContactKey(email, publicKey))
+    }
+    const emails = new Map(staying.map(({ userId, email }) => [userId, email]))
     await send({
       version: note.version ?? 0,
       title_encrypted: next.title,
@@ -70,6 +82,7 @@ export async function removeAccess(
       collaborators: next.people.map(({ userId, keyEncrypted }) => ({
         user_id: userId,
         key_encrypted: keyEncrypted,
+        contact_key_encrypted: contactKeys.get(emails.get(userId) ?? ''),
       })),
       sender_public_key: next.senderPublicKey,
     })

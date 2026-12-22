@@ -30,10 +30,15 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { usePublicKey } from '@/hooks/use-public-key'
-import { EncryptionLockedError } from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
-import { socialService, type Collaborator, type SharePermission } from '@/services/api'
-import { removeCollaborator, shareNoteWith } from '@/stores/collaborators'
+import { socialService, type SharePermission } from '@/services/api'
+import {
+  getPeople,
+  removeCollaborator,
+  shareNoteWith,
+  type PersonWithAccess,
+} from '@/stores/collaborators'
+import { isUserCancel } from '@/stores/contactKeys'
 import { useNotesStore } from '@/stores/notesStore'
 
 const PERMISSIONS: { value: SharePermission; label: string }[] = [
@@ -81,6 +86,30 @@ function PermissionSelect({
   )
 }
 
+/**
+ * The code of the remembered key, the one the user last encrypted for. The key
+ * the server returns now may be another one than when the note was shared.
+ */
+function PersonKey({ person }: { person: PersonWithAccess }) {
+  const code = person.rememberedKey ?? person.publicKey
+  return (
+    <div className="text-xs">
+      {code && (
+        <p className="text-muted-foreground">
+          <KeyCode publicKey={code} />
+        </p>
+      )}
+      {person.publicKey !== person.rememberedKey && (
+        <p className="text-destructive">
+          {person.rememberedKey
+            ? 'The server now returns a different key for this person.'
+            : "LeafLock doesn't know which key the note was shared with."}
+        </p>
+      )}
+    </div>
+  )
+}
+
 interface ShareNoteDialogProps {
   noteId: string
   open: boolean
@@ -89,20 +118,21 @@ interface ShareNoteDialogProps {
 
 /** Shares a note with other accounts, and changes or takes away their access. */
 export function ShareNoteDialog({ noteId, open, onOpenChange }: ShareNoteDialogProps) {
-  const [people, setPeople] = useState<Collaborator[]>([])
+  const [people, setPeople] = useState<PersonWithAccess[]>([])
   const [email, setEmail] = useState('')
   const [permission, setPermission] = useState<SharePermission>('read')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [removing, setRemoving] = useState<Collaborator | null>(null)
+  const [removing, setRemoving] = useState<PersonWithAccess | null>(null)
   const ownKey = usePublicKey(open)
 
   const load = useCallback(async () => {
     try {
-      const all = await socialService.getCollaborators(noteId)
+      const all = await getPeople(noteId)
       setPeople(all)
       useNotesStore.getState().setNoteShared(noteId, all.length > 0)
     } catch (err) {
+      if (isUserCancel(err)) return
       logger.error('Failed to load collaborators:', err)
       toast.error('Could not load who has access to this note')
     }
@@ -126,7 +156,7 @@ export function ShareNoteDialog({ noteId, open, onOpenChange }: ShareNoteDialogP
     try {
       await action()
     } catch (err) {
-      if (!(err instanceof EncryptionLockedError)) failed(err)
+      if (!isUserCancel(err)) failed(err)
     } finally {
       setBusy(false)
     }
@@ -161,13 +191,13 @@ export function ShareNoteDialog({ noteId, open, onOpenChange }: ShareNoteDialogP
     )
   }
 
-  const handlePermission = (person: Collaborator, next: SharePermission) =>
+  const handlePermission = (person: PersonWithAccess, next: SharePermission) =>
     run(async () => {
       await socialService.updateCollaborator(noteId, person.userId, next)
       await load()
     }, failWith('Could not change what they can do'))
 
-  const handleRemove = (person: Collaborator) =>
+  const handleRemove = (person: PersonWithAccess) =>
     run(async () => {
       await removeCollaborator(noteId, person.userId)
       toast.success(`${person.email} no longer has access`)
@@ -235,11 +265,7 @@ export function ShareNoteDialog({ noteId, open, onOpenChange }: ShareNoteDialogP
                   >
                     <div className="min-w-40 flex-1 text-sm">
                       <p className="break-all">{person.email}</p>
-                      {person.publicKey && (
-                        <p className="text-xs text-muted-foreground">
-                          <KeyCode publicKey={person.publicKey} />
-                        </p>
-                      )}
+                      <PersonKey person={person} />
                     </div>
                     <PermissionSelect
                       label={`What ${person.email} can do`}

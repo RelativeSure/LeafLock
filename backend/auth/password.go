@@ -265,13 +265,15 @@ func (pm *PasswordManager) CompletePasswordReset(ctx context.Context, token, new
 	}
 
 	// Notes shared with this user were encrypted for the old key pair. Drop them,
-	// so the owners can share them again.
+	// so the owners can share them again. The remembered public keys of others were
+	// encrypted with the old account key.
 	for _, query := range []string{
 		`DELETE FROM collaborations WHERE user_id = $1`,
 		`DELETE FROM note_keys WHERE user_id = $1 AND sender_public_key IS NOT NULL`,
+		`DELETE FROM contact_keys WHERE user_id = $1`,
 	} {
 		if _, err := tx.Exec(ctx, query, userID); err != nil {
-			return fmt.Errorf("failed to remove notes shared with the user: %w", err)
+			return fmt.Errorf("failed to remove what the old keys opened: %w", err)
 		}
 	}
 

@@ -47,6 +47,9 @@ type RecipientResponse struct {
 	UserID    string `json:"user_id"`
 	UserEmail string `json:"user_email"`
 	PublicKey string `json:"public_key"`
+	// The public key the owner used for this person before, encrypted with the
+	// owner's account key; null the first time
+	ContactKeyEncrypted *string `json:"contact_key_encrypted"`
 }
 
 // ShareNoteRequest gives someone access to a note.
@@ -57,6 +60,8 @@ type ShareNoteRequest struct {
 	RecipientPublicKey string `json:"recipient_public_key" validate:"required"` // the public key it was encrypted for
 	SenderPublicKey    string `json:"sender_public_key" validate:"required"`    // the owner's public key, whose private key encrypted it
 	KeyEpoch           int    `json:"key_epoch" validate:"required"`            // which note key
+	// recipient_public_key encrypted with the owner's account key, to compare next time
+	ContactKeyEncrypted string `json:"contact_key_encrypted" validate:"required"`
 }
 
 // CollaborationResponse is a person the owner shares a note with.
@@ -68,6 +73,8 @@ type CollaborationResponse struct {
 	Permission string  `json:"permission"`
 	PublicKey  *string `json:"public_key"`
 	CreatedAt  string  `json:"created_at"`
+	// The public key the owner used, encrypted with the owner's account key
+	ContactKeyEncrypted *string `json:"contact_key_encrypted"`
 }
 
 func validPermission(permission string) bool { return permission == "read" || permission == "write" }
@@ -137,10 +144,19 @@ func (h *CollaborationHandler) FindRecipient(c *fiber.Ctx) error {
 	if sent {
 		return err
 	}
+	var contactKey []byte
+	err = h.db.QueryRow(ctx, `
+		SELECT public_key_encrypted FROM contact_keys
+		WHERE user_id = $1 AND contact_id = $2`, userID, id).Scan(&contactKey)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		utils.LogRequestError(c, "FindRecipient: failed to read the remembered key", err)
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to look up the account"})
+	}
 	return c.JSON(RecipientResponse{
-		UserID:    id.String(),
-		UserEmail: strings.TrimSpace(req.UserEmail),
-		PublicKey: base64.StdEncoding.EncodeToString(publicKey),
+		ContactKeyEncrypted: encodeKey(contactKey),
+		UserID:              id.String(),
+		UserEmail:           strings.TrimSpace(req.UserEmail),
+		PublicKey:           base64.StdEncoding.EncodeToString(publicKey),
 	})
 }
 
@@ -185,6 +201,10 @@ func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
 	if err != nil || len(senderKey) != publicKeySize {
 		return c.Status(400).JSON(fiber.Map{"error": "sender_public_key is not a base64 public key"})
 	}
+	contactKey, ok := decodeKey(req.ContactKeyEncrypted)
+	if !ok {
+		return c.Status(400).JSON(fiber.Map{"error": errInvalidContactKey})
+	}
 
 	ctx := context.Background()
 	if !h.ownsNote(ctx, noteID, userID) {
@@ -211,10 +231,14 @@ func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
 			SELECT id, $3, key_epoch, $5, $8 FROM note
 			ON CONFLICT (note_id, user_id, key_epoch) DO UPDATE
 			SET key_encrypted = EXCLUDED.key_encrypted, sender_public_key = EXCLUDED.sender_public_key
+		), contact_key AS (
+			INSERT INTO contact_keys (user_id, contact_id, public_key_encrypted)
+			SELECT $6, $3, $9 FROM note
+			ON CONFLICT (user_id, contact_id) DO UPDATE SET public_key_encrypted = EXCLUDED.public_key_encrypted
 		)
 		INSERT INTO collaborations (note_id, user_id, permission)
 		SELECT id, $3, $7 FROM note
-		RETURNING id`, noteID, req.KeyEpoch, targetUserID, recipientKey, key, userID, req.Permission, senderKey).Scan(&collaborationID)
+		RETURNING id`, noteID, req.KeyEpoch, targetUserID, recipientKey, key, userID, req.Permission, senderKey, contactKey).Scan(&collaborationID)
 
 	var pgErr *pgconn.PgError
 	switch {
@@ -304,11 +328,12 @@ func (h *CollaborationHandler) GetCollaborators(c *fiber.Ctx) error {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch collaborators"})
 	}
 	rows, err := h.db.Query(ctx, `
-		SELECT c.id, c.user_id, u.email_plaintext, c.permission, u.public_key, c.created_at
+		SELECT c.id, c.user_id, u.email_plaintext, c.permission, u.public_key, c.created_at, k.public_key_encrypted
 		FROM collaborations c
 		JOIN users u ON c.user_id = u.id
+		LEFT JOIN contact_keys k ON k.user_id = $2 AND k.contact_id = c.user_id
 		WHERE c.note_id = $1
-		ORDER BY c.created_at ASC`, noteID)
+		ORDER BY c.created_at ASC`, noteID, userID)
 	if err != nil {
 		return failed(err)
 	}
@@ -318,14 +343,15 @@ func (h *CollaborationHandler) GetCollaborators(c *fiber.Ctx) error {
 	for rows.Next() {
 		collab := CollaborationResponse{NoteID: noteID.String()}
 		var id, collaboratorID uuid.UUID
-		var publicKey []byte
+		var publicKey, contactKey []byte
 		var createdAt time.Time
-		if err := rows.Scan(&id, &collaboratorID, &collab.UserEmail, &collab.Permission, &publicKey, &createdAt); err != nil {
+		if err := rows.Scan(&id, &collaboratorID, &collab.UserEmail, &collab.Permission, &publicKey, &createdAt, &contactKey); err != nil {
 			return failed(err)
 		}
 		collab.ID = id.String()
 		collab.UserID = collaboratorID.String()
 		collab.PublicKey = encodeKey(publicKey)
+		collab.ContactKeyEncrypted = encodeKey(contactKey)
 		collab.CreatedAt = createdAt.Format(time.RFC3339)
 		collaborators = append(collaborators, collab)
 	}
