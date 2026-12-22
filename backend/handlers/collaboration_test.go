@@ -3,12 +3,14 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -16,116 +18,335 @@ import (
 	"leaflock/crypto"
 )
 
-// TestCollaborationHandler_Constructor tests NewCollaborationHandler
-func TestCollaborationHandler_Constructor(t *testing.T) {
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewCollaborationHandler(nil, cryptoSvc, nil)
-	require.NotNil(t, handler)
-	assert.Nil(t, handler.db)
-	assert.NotNil(t, handler.crypto)
+// collabTest runs the note and collaboration routes against the test database.
+type collabTest struct {
+	t             *testing.T
+	pool          *pgxpool.Pool
+	app           *fiber.App
+	as            uuid.UUID // who is signed in
+	owner, friend uuid.UUID
+	noteID        uuid.UUID
 }
 
-// TestCollaborationHandler_ShareNoteInvalidID tests ShareNote with invalid ID
-func TestCollaborationHandler_ShareNoteInvalidID(t *testing.T) {
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewCollaborationHandler(nil, cryptoSvc, nil)
-	app := fiber.New()
+func testPublicKey(b byte) []byte { return bytes.Repeat([]byte{b}, publicKeySize) }
 
-	app.Post("/notes/:id/share", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.ShareNote(c)
+func newCollabTest(t *testing.T) *collabTest {
+	pool, noteID, owner := versionsTestNote(t)
+	_, _, friend := versionsTestNote(t)
+	ctx := context.Background()
+	_, err := pool.Exec(ctx, `INSERT INTO note_keys (note_id, user_id, key_encrypted)
+		VALUES ($1, $2, $3)`, noteID, owner, testEncryptedKey)
+	require.NoError(t, err)
+
+	s := &collabTest{t: t, pool: pool, app: fiber.New(), as: owner, owner: owner, friend: friend, noteID: noteID}
+	s.setPublicKey(owner, testPublicKey(1))
+	s.setPublicKey(friend, testPublicKey(2))
+
+	collab := NewCollaborationHandler(pool, nil)
+	notes := NewNotesHandler(pool, crypto.NewCryptoService(make([]byte, 32)))
+	s.app.Use(func(c *fiber.Ctx) error {
+		c.Locals("user_id", s.as)
+		return c.Next()
 	})
+	s.app.Get("/collaborations", collab.GetSharedNotes)
+	s.app.Post("/notes/:id/share/recipient", collab.FindRecipient)
+	s.app.Post("/notes/:id/share", collab.ShareNote)
+	s.app.Get("/notes/:id/collaborators", collab.GetCollaborators)
+	s.app.Put("/notes/:id/collaborators/:userId", collab.UpdateCollaborator)
+	s.app.Post("/notes/:id/collaborators/:userId/remove", collab.RemoveCollaborator)
+	s.app.Get("/notes", notes.GetNotes)
+	s.app.Get("/notes/:id", notes.GetNote)
+	s.app.Put("/notes/:id", notes.UpdateNote)
+	s.app.Delete("/notes/:id", notes.DeleteNote)
+	s.app.Get("/notes/:id/versions", notes.GetNoteVersions)
+	s.app.Get("/notes/:id/versions/:version", notes.GetNoteVersion)
+	return s
+}
 
-	req := httptest.NewRequest("POST", "/notes/invalid-uuid/share", bytes.NewBufferString(`{"email":"test@example.com"}`))
+func (s *collabTest) setPublicKey(user uuid.UUID, key []byte) {
+	_, err := s.pool.Exec(context.Background(), `UPDATE users SET public_key = $2 WHERE id = $1`, user, key)
+	require.NoError(s.t, err)
+}
+
+func (s *collabTest) email(user uuid.UUID) (email string) {
+	require.NoError(s.t, s.pool.QueryRow(context.Background(),
+		`SELECT email_plaintext FROM users WHERE id = $1`, user).Scan(&email))
+	return email
+}
+
+// call sends a request as the given user to a path below the note.
+func (s *collabTest) call(as uuid.UUID, method, path string, body any) (int, map[string]any) {
+	s.t.Helper()
+	s.as = as
+	if !strings.HasPrefix(path, "/collaborations") {
+		path = "/notes/" + s.noteID.String() + path
+	}
+	payload, err := json.Marshal(body)
+	require.NoError(s.t, err)
+	req := httptest.NewRequest(method, path, bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req, -1)
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
+	resp, err := s.app.Test(req, -1)
+	require.NoError(s.t, err)
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
 }
 
-// TestCollaborationHandler_ShareNoteInvalidJSON tests ShareNote with invalid JSON
-func TestCollaborationHandler_ShareNoteInvalidJSON(t *testing.T) {
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewCollaborationHandler(nil, cryptoSvc, nil)
-	app := fiber.New()
+var friendsKey = bytes.Repeat([]byte{5}, encryptedKeySize)
 
-	noteID := uuid.New()
-	app.Post("/notes/:id/share", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.ShareNote(c)
-	})
-
-	req := httptest.NewRequest("POST", "/notes/"+noteID.String()+"/share", bytes.NewBufferString("{invalid json"))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req, -1)
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
+func (s *collabTest) shareBody(permission string, extra fiber.Map) fiber.Map {
+	body := fiber.Map{
+		"user_email": s.email(s.friend), "permission": permission, "key_epoch": 1,
+		"key_encrypted": b64(friendsKey), "recipient_public_key": b64(testPublicKey(2)),
+		"sender_public_key": b64(testPublicKey(1)),
+	}
+	for k, v := range extra {
+		body[k] = v
+	}
+	return body
 }
 
-// TestCollaborationHandler_GetCollaboratorsInvalidID tests GetCollaborators with invalid ID
-func TestCollaborationHandler_GetCollaboratorsInvalidID(t *testing.T) {
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewCollaborationHandler(nil, cryptoSvc, nil)
-	app := fiber.New()
-
-	app.Get("/notes/:id/collaborators", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.GetCollaborators(c)
-	})
-
-	req := httptest.NewRequest("GET", "/notes/invalid-uuid/collaborators", nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
+func (s *collabTest) share(permission string) {
+	s.t.Helper()
+	status, body := s.call(s.owner, "POST", "/share", s.shareBody(permission, nil))
+	require.Equal(s.t, 201, status, body)
 }
 
-// TestCollaborationHandler_RemoveCollaboratorInvalidID tests RemoveCollaborator with invalid ID
-func TestCollaborationHandler_RemoveCollaboratorInvalidID(t *testing.T) {
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewCollaborationHandler(nil, cryptoSvc, nil)
-	app := fiber.New()
-
-	app.Delete("/notes/:id/collaborators/:userId", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.RemoveCollaborator(c)
-	})
-
-	req := httptest.NewRequest("DELETE", "/notes/invalid-uuid/collaborators/"+uuid.New().String(), nil)
-	resp, err := app.Test(req, -1)
-
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
+func save(epoch, version int) fiber.Map {
+	return fiber.Map{
+		"title_encrypted": b64([]byte("t2")), "content_encrypted": b64([]byte("c2")),
+		"key_epoch": epoch, "version": version,
+	}
 }
 
-// TestCollaborationHandler_RemoveCollaboratorInvalidUserID tests RemoveCollaborator with invalid user ID
-func TestCollaborationHandler_RemoveCollaboratorInvalidUserID(t *testing.T) {
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewCollaborationHandler(nil, cryptoSvc, nil)
-	app := fiber.New()
+func TestFindRecipient(t *testing.T) {
+	s := newCollabTest(t)
+	find := func(as uuid.UUID, email string) (int, map[string]any) {
+		return s.call(as, "POST", "/share/recipient", fiber.Map{"user_email": email})
+	}
 
-	noteID := uuid.New()
-	app.Delete("/notes/:id/collaborators/:userId", func(c *fiber.Ctx) error {
-		c.Locals("user_id", uuid.New())
-		return handler.RemoveCollaborator(c)
-	})
+	status, body := find(s.owner, " "+strings.ToUpper(s.email(s.friend)))
+	require.Equal(t, 200, status)
+	require.Equal(t, b64(testPublicKey(2)), body["public_key"])
+	require.Equal(t, s.friend.String(), body["user_id"])
 
-	req := httptest.NewRequest("DELETE", "/notes/"+noteID.String()+"/collaborators/invalid-uuid", nil)
-	resp, err := app.Test(req, -1)
+	status, body = find(s.owner, "nobody@example.invalid")
+	require.Equal(t, 404, status)
+	require.Equal(t, "USER_NOT_FOUND", body["code"])
+	status, _ = find(s.owner, s.email(s.owner))
+	require.Equal(t, 400, status, "oneself")
+	status, _ = find(s.friend, s.email(s.owner))
+	require.Equal(t, 404, status, "someone else's note")
 
-	require.NoError(t, err)
-	assert.Equal(t, 400, resp.StatusCode)
+	s.setPublicKey(s.friend, nil)
+	status, body = find(s.owner, s.email(s.friend))
+	require.Equal(t, 409, status)
+	require.Equal(t, "NO_KEYS", body["code"])
 }
 
-// TestCollaborationHandler_GetSharedNotesNeedsDB tests that GetSharedNotes requires database
-// Note: This handler immediately queries the database, so it cannot be tested without DB connection
-func TestCollaborationHandler_GetSharedNotesNeedsDB(t *testing.T) {
-	cryptoSvc := crypto.NewCryptoService(make([]byte, 32))
-	handler := NewCollaborationHandler(nil, cryptoSvc, nil)
-	require.NotNil(t, handler)
-	// Handler requires database connection for execution
+func TestShareNoteValidation(t *testing.T) {
+	s := newCollabTest(t)
+	for name, tc := range map[string]struct {
+		extra fiber.Map
+		want  int
+	}{
+		"permission":               {fiber.Map{"permission": "admin"}, 400},
+		"raw key":                  {fiber.Map{"key_encrypted": b64(make([]byte, 32))}, 400},
+		"no recipient key":         {fiber.Map{"recipient_public_key": ""}, 400},
+		"unknown person":           {fiber.Map{"user_email": "nobody@example.invalid"}, 404},
+		"old note key":             {fiber.Map{"key_epoch": 2}, 409},
+		"person's key has changed": {fiber.Map{"recipient_public_key": b64(testPublicKey(9))}, 409},
+		"no sender key":            {fiber.Map{"sender_public_key": ""}, 400},
+		"own key has changed":      {fiber.Map{"sender_public_key": b64(testPublicKey(9))}, 409},
+		"with oneself":             {fiber.Map{"user_email": s.email(s.owner)}, 400},
+	} {
+		status, body := s.call(s.owner, "POST", "/share", s.shareBody("read", tc.extra))
+		require.Equal(t, tc.want, status, "%s: %v", name, body)
+	}
+	status, _ := s.call(s.friend, "POST", "/share", s.shareBody("read", nil))
+	require.Equal(t, 404, status, "only the owner can share")
+
+	status, _ = s.call(s.friend, "GET", "", nil)
+	require.Equal(t, 404, status, "none of these gave access")
+
+	s.share("read")
+	status, body := s.call(s.owner, "POST", "/share", s.shareBody("write", nil))
+	require.Equal(t, 409, status)
+	require.Equal(t, "ALREADY_SHARED", body["code"])
+}
+
+func TestReadCollaborator(t *testing.T) {
+	s := newCollabTest(t)
+	s.share("read")
+
+	_, list := s.call(s.friend, "GET", "/collaborations", nil)
+	notes := list["notes"].([]any)
+	require.Len(t, notes, 1)
+	status, single := s.call(s.friend, "GET", "", nil)
+	require.Equal(t, 200, status)
+	for _, note := range []map[string]any{notes[0].(map[string]any), single} {
+		require.Equal(t, b64([]byte("c")), note["content_encrypted"])
+		require.Equal(t, b64(friendsKey), note["key_encrypted"])
+		require.Equal(t, b64(testPublicKey(1)), note["sender_public_key"])
+		require.Equal(t, "read", note["permission"])
+		require.Equal(t, float64(1), note["version"])
+	}
+	require.Equal(t, s.email(s.owner), notes[0].(map[string]any)["owner_email"])
+
+	// Everything but reading is refused
+	status, body := s.call(s.friend, "PUT", "", save(1, 1))
+	require.Equal(t, 403, status)
+	require.Equal(t, "READ_ONLY", body["code"])
+	for _, tc := range [][2]string{{"DELETE", ""}, {"GET", "/collaborators"}, {"GET", "/versions/1"}} {
+		status, _ = s.call(s.friend, tc[0], tc[1], nil)
+		require.Equal(t, 404, status, tc)
+	}
+
+	// The owner still gets their own key, and sees that the note is shared
+	_, note := s.call(s.owner, "GET", "", nil)
+	require.Equal(t, b64(testEncryptedKey), note["key_encrypted"])
+	require.Nil(t, note["sender_public_key"])
+	require.Equal(t, "owner", note["permission"])
+
+	// In the trash it is gone for the collaborator
+	status, _ = s.call(s.owner, "DELETE", "", nil)
+	require.Equal(t, 200, status)
+	status, _ = s.call(s.friend, "GET", "", nil)
+	require.Equal(t, 404, status)
+	_, list = s.call(s.friend, "GET", "/collaborations", nil)
+	require.Empty(t, list["notes"])
+}
+
+func TestWriteCollaboratorAndConflicts(t *testing.T) {
+	s := newCollabTest(t)
+	s.share("read")
+	path := "/collaborators/" + s.friend.String()
+	status, _ := s.call(s.friend, "PUT", path, fiber.Map{"permission": "write"})
+	require.Equal(t, 404, status, "a collaborator can't raise their own permission")
+	status, _ = s.call(s.owner, "PUT", path, fiber.Map{"permission": "admin"})
+	require.Equal(t, 400, status)
+	status, _ = s.call(s.owner, "PUT", path, fiber.Map{"permission": "write"})
+	require.Equal(t, 200, status)
+
+	status, body := s.call(s.friend, "PUT", "", save(1, 1))
+	require.Equal(t, 200, status, body)
+	require.Equal(t, float64(2), body["note"].(map[string]any)["version"])
+
+	// The owner still has version 1 open: their save must not overwrite this one
+	status, body = s.call(s.owner, "PUT", "", save(1, 1))
+	require.Equal(t, 409, status)
+	require.Equal(t, "NOTE_CHANGED", body["code"])
+
+	// Saving anyway keeps the replaced text, however new the last version is
+	overwrite := save(1, 2)
+	overwrite["keep_replaced"] = true
+	status, _ = s.call(s.owner, "PUT", "", overwrite)
+	require.Equal(t, 200, status)
+	status, body = s.call(s.owner, "GET", "/versions/2", nil)
+	require.Equal(t, 200, status)
+	require.Equal(t, b64([]byte("c2")), body["content_encrypted"])
+	require.Equal(t, s.email(s.owner), body["created_by"])
+}
+
+func TestRemoveCollaboratorGivesTheNoteANewKey(t *testing.T) {
+	s := newCollabTest(t)
+	ctx := context.Background()
+	s.share("write")
+	_, _, other := versionsTestNote(t)
+	s.setPublicKey(other, testPublicKey(3))
+	status, _ := s.call(s.owner, "POST", "/share", s.shareBody("read", fiber.Map{
+		"user_email": s.email(other), "recipient_public_key": b64(testPublicKey(3)),
+	}))
+	require.Equal(t, 201, status)
+
+	othersKey := bytes.Repeat([]byte{6}, encryptedKeySize)
+	with := func(people ...uuid.UUID) fiber.Map {
+		body := rotation(1)
+		keys := []fiber.Map{}
+		for _, id := range people {
+			keys = append(keys, fiber.Map{"user_id": id, "key_encrypted": b64(othersKey)})
+		}
+		body["rotation"].(fiber.Map)["collaborators"] = keys
+		body["rotation"].(fiber.Map)["sender_public_key"] = b64(testPublicKey(1))
+		return body
+	}
+	remove := "/collaborators/" + s.friend.String() + "/remove"
+
+	for name, body := range map[string]fiber.Map{
+		"someone left out":       with(),
+		"the removed person too": with(other, s.friend),
+		"a stranger":             with(uuid.New()),
+	} {
+		status, out := s.call(s.owner, "POST", remove, body)
+		require.Equal(t, 409, status, name)
+		require.Equal(t, "NOTE_CHANGED", out["code"], name)
+	}
+	// A tab from before the owner's password reset has an old private key
+	stale := with(other)
+	stale["rotation"].(fiber.Map)["sender_public_key"] = b64(testPublicKey(9))
+	status, _ = s.call(s.owner, "POST", remove, stale)
+	require.Equal(t, 409, status)
+	status, _ = s.call(other, "POST", remove, nil)
+	require.Equal(t, 404, status, "a collaborator can't remove someone else")
+	status, _ = s.call(s.friend, "GET", "", nil)
+	require.Equal(t, 200, status, "nobody was removed")
+
+	status, body := s.call(s.owner, "POST", remove, with(other))
+	require.Equal(t, 200, status, body)
+	status, _ = s.call(s.friend, "GET", "", nil)
+	require.Equal(t, 404, status)
+	status, _ = s.call(s.friend, "PUT", "", save(2, 2))
+	require.Equal(t, 404, status)
+	var keysLeft int
+	require.NoError(t, s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM note_keys
+		WHERE note_id = $1 AND user_id = $2`, s.noteID, s.friend).Scan(&keysLeft))
+	require.Zero(t, keysLeft)
+
+	_, note := s.call(other, "GET", "", nil)
+	require.Equal(t, float64(2), note["key_epoch"])
+	require.Equal(t, b64(othersKey), note["key_encrypted"])
+	require.Equal(t, b64([]byte("c-new")), note["content_encrypted"])
+
+	// The person can be added again, with the new key
+	status, _ = s.call(s.owner, "POST", "/share", s.shareBody("read", fiber.Map{"key_epoch": 2}))
+	require.Equal(t, 201, status)
+}
+
+func TestCollaboratorCanLeave(t *testing.T) {
+	s := newCollabTest(t)
+	s.share("write")
+	leave := "/collaborators/" + s.friend.String() + "/remove"
+	status, _ := s.call(s.friend, "POST", leave, rotation(1))
+	require.Equal(t, 400, status, "only the owner changes the key")
+	status, _ = s.call(s.friend, "POST", leave, nil)
+	require.Equal(t, 200, status)
+	status, _ = s.call(s.friend, "GET", "", nil)
+	require.Equal(t, 404, status)
+	status, _ = s.call(s.friend, "POST", leave, nil)
+	require.Equal(t, 404, status)
+	_, note := s.call(s.owner, "GET", "", nil)
+	require.Equal(t, float64(1), note["key_epoch"])
+}
+
+// Versions point at whoever saved them. That must not keep a collaborator from
+// deleting their account, or hide the version from the owner afterwards.
+func TestDeletingACollaboratorKeepsTheOwnersHistory(t *testing.T) {
+	s := newCollabTest(t)
+	ctx := context.Background()
+	s.share("write")
+	status, _ := s.call(s.friend, "PUT", "", save(1, 1))
+	require.Equal(t, 200, status)
+
+	_, err := s.pool.Exec(ctx, `DELETE FROM workspaces WHERE owner_id = $1`, s.friend)
+	require.NoError(t, err)
+	_, err = s.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, s.friend)
+	require.NoError(t, err)
+
+	_, body := s.call(s.owner, "GET", "/versions", nil)
+	require.Len(t, body["versions"], 1)
+	status, body = s.call(s.owner, "GET", "/versions/1", nil)
+	require.Equal(t, 200, status)
+	require.Equal(t, "", body["created_by"])
 }
 
 type stubShareNotificationService struct {
@@ -155,9 +376,7 @@ func (s *stubShareNotificationService) SendNoteSharedNotification(ctx context.Co
 // has no expectation for a notes query, so one would fail the test.
 func TestShareNotificationSendsNoTitle(t *testing.T) {
 	mockDB := new(MockDB)
-	key := make([]byte, 32)
-	cryptoSvc := crypto.NewCryptoService(key)
-	handler := NewCollaborationHandler(mockDB, cryptoSvc, &stubShareNotificationService{enabled: true})
+	handler := NewCollaborationHandler(mockDB, &stubShareNotificationService{enabled: true})
 
 	userID := uuid.New()
 	targetID := uuid.New()

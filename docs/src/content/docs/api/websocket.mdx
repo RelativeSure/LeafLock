@@ -28,7 +28,7 @@ Browsers can't set headers on a WebSocket upgrade, so the session token from `PO
 | Missing or invalid token | `401 Unauthorized`, counted by `AuthFailureLimiter` |
 | Valid token | Upgrade, then `HandleWebSocket` (`backend/websocket/handler.go`) |
 
-After the upgrade, the handler closes the connection without a message if `note_id` isn't a UUID, or if the user neither owns the note (through `workspaces.owner_id`) nor appears in `collaborations` for it. Deleted notes are refused for the owner. Owners and collaborators with `write` or `admin` permission may send `edit`; a `read` collaborator's `edit` messages are dropped, while their `cursor` and `presence` messages go through.
+After the upgrade, the handler closes the connection without a message if `note_id` isn't a UUID, or if the user neither owns the note (through `workspaces.owner_id`) nor appears in `collaborations` for it. Deleted notes are refused for the owner. Owners and collaborators with `write` permission may send `edit`; a `read` collaborator's `edit` messages are dropped, while their `cursor` and `presence` messages go through.
 
 ## Messages
 

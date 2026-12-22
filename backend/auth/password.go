@@ -255,12 +255,24 @@ func (pm *PasswordManager) CompletePasswordReset(ctx context.Context, token, new
 	// makes a new one at the next login. Existing notes stay unreadable.
 	updateQuery := `
 		UPDATE users
-		SET password_hash = $1, salt = $2, account_key_encrypted = NULL, updated_at = NOW()
+		SET password_hash = $1, salt = $2, account_key_encrypted = NULL,
+		    public_key = NULL, private_key_encrypted = NULL, updated_at = NOW()
 		WHERE id = $3
 	`
 	_, err = tx.Exec(ctx, updateQuery, passwordHash, salt, userID)
 	if err != nil {
 		return fmt.Errorf("failed to update password: %w", err)
+	}
+
+	// Notes shared with this user were encrypted for the old key pair. Drop them,
+	// so the owners can share them again.
+	for _, query := range []string{
+		`DELETE FROM collaborations WHERE user_id = $1`,
+		`DELETE FROM note_keys WHERE user_id = $1 AND sender_public_key IS NOT NULL`,
+	} {
+		if _, err := tx.Exec(ctx, query, userID); err != nil {
+			return fmt.Errorf("failed to remove notes shared with the user: %w", err)
+		}
 	}
 
 	// Mark ALL reset tokens for this user as used

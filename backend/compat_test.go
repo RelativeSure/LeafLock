@@ -151,36 +151,6 @@ func (h *TagsHandler) RemoveTagFromNote(c *fiber.Ctx) error {
 	return h.handler().RemoveTagFromNote(c)
 }
 
-// Collaboration handler compatibility wrapper.
-type CollaborationHandler struct {
-	db     appdb.Database
-	crypto *appcrypto.CryptoService
-}
-
-func (h *CollaborationHandler) handler() *handlers.CollaborationHandler {
-	return handlers.NewCollaborationHandler(h.db, h.crypto, nil)
-}
-
-func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
-	return h.handler().ShareNote(c)
-}
-
-func (h *CollaborationHandler) GetCollaborators(c *fiber.Ctx) error {
-	return h.handler().GetCollaborators(c)
-}
-
-func (h *CollaborationHandler) RemoveCollaborator(c *fiber.Ctx) error {
-	return h.handler().RemoveCollaborator(c)
-}
-
-func (h *CollaborationHandler) GetSharedNotes(c *fiber.Ctx) error {
-	return h.handler().GetSharedNotes(c)
-}
-
-type ShareNoteRequest = handlers.ShareNoteRequest
-
-type CollaborationResponse = handlers.CollaborationResponse
-
 func NewHub() *websocketpkg.Hub {
 	return websocketpkg.NewHub()
 }

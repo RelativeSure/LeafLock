@@ -29,10 +29,7 @@ describe('socialService', () => {
             user_id: 'user-1',
             user_email: 'user1@example.com',
             permission: 'read',
-            can_edit: false,
-            can_delete: false,
-            can_share: false,
-            can_comment: true,
+            public_key: 'pk',
             created_at: '2024-01-01T00:00:00Z',
           },
         ],
@@ -43,63 +40,38 @@ describe('socialService', () => {
       expect(requestSpy).toHaveBeenCalledWith('/notes/note-1/collaborators')
       expect(result).toEqual([
         {
-          id: '1',
-          noteId: 'note-1',
           userId: 'user-1',
           email: 'user1@example.com',
           permission: 'read',
-          canEdit: false,
-          canDelete: false,
-          canShare: false,
-          canComment: true,
-          expiresAt: undefined,
-          createdAt: '2024-01-01T00:00:00Z',
+          publicKey: 'pk',
         },
       ])
     })
 
-    it('shares a note with provided user email and permission', async () => {
+    it('sends the recipient email in the body, never in the URL', async () => {
       const { socialService, requestSpy } = await setupSocialService()
-      requestSpy.mockResolvedValue({})
+      requestSpy.mockResolvedValue({ public_key: 'pk' })
 
-      await socialService.shareNote('note-1', 'user@example.com', 'write')
+      await expect(socialService.findRecipient('note-1', 'user@example.com')).resolves.toEqual({
+        publicKey: 'pk',
+      })
 
-      expect(requestSpy).toHaveBeenCalledWith(
-        '/notes/note-1/share',
-        expect.objectContaining({
-          method: 'POST',
-          body: JSON.stringify({ user_email: 'user@example.com', permission: 'write' }),
-        })
-      )
+      expect(requestSpy).toHaveBeenCalledWith('/notes/note-1/share/recipient', {
+        method: 'POST',
+        body: JSON.stringify({ user_email: 'user@example.com' }),
+      })
     })
 
-    it('shares a note with default read permission', async () => {
-      const { socialService, requestSpy } = await setupSocialService()
-      requestSpy.mockResolvedValue({})
-
-      await socialService.shareNote('note-1', 'user@example.com')
-
-      expect(requestSpy).toHaveBeenCalledWith(
-        '/notes/note-1/share',
-        expect.objectContaining({
-          method: 'POST',
-          body: JSON.stringify({ user_email: 'user@example.com', permission: 'read' }),
-        })
-      )
-    })
-
-    it('removes a collaborator from a note', async () => {
+    it('removes a collaborator, with or without a new note key', async () => {
       const { socialService, requestSpy } = await setupSocialService()
       requestSpy.mockResolvedValue({})
 
       await socialService.removeCollaborator('note-1', 'user-123')
 
-      expect(requestSpy).toHaveBeenCalledWith(
-        '/notes/note-1/collaborators/user-123',
-        expect.objectContaining({
-          method: 'DELETE',
-        })
-      )
+      expect(requestSpy).toHaveBeenCalledWith('/notes/note-1/collaborators/user-123/remove', {
+        method: 'POST',
+        body: '{}',
+      })
     })
 
     it('retrieves shared notes', async () => {

@@ -8,6 +8,7 @@ import {
   Leaf,
   ChevronRight,
   Trash2,
+  Users,
   FileText,
   MoreHorizontal,
   SunMoon,
@@ -65,6 +66,7 @@ import { ColorPicker } from '@/components/color-picker'
 import { useAuthStore } from '@/stores/authStore'
 import { authService } from '@/services/api/authService'
 import { useNotesStore } from '@/stores/notesStore'
+import { isSharedWithMe } from '@/lib/note-access'
 import { TemplatesDialog } from '../dashboard/templates-dialog'
 import { TrashDialog } from '../dashboard/trash-dialog'
 import { NoteGraphDialog } from '../dashboard/note-link/note-graph-dialog'
@@ -86,10 +88,16 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     openDraftNote,
     selectedFolder,
     selectedTag,
+    sharedOnly,
+    selectShared,
     notes,
     isLoading,
   } = useNotesStore()
-  const activeNotes = React.useMemo(() => notes.filter((n) => !n.isTrashed), [notes])
+  const activeNotes = React.useMemo(
+    () => notes.filter((n) => !n.isTrashed && !isSharedWithMe(n)),
+    [notes]
+  )
+  const sharedCount = notes.filter(isSharedWithMe).length
   const countIn = (match: (note: (typeof activeNotes)[number]) => boolean) =>
     activeNotes.filter(match).length
   const [isCreateFolderOpen, setIsCreateFolderOpen] = React.useState(false)
@@ -181,7 +189,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               <SidebarMenuItem>
                 <SidebarMenuButton
                   tooltip="All Notes"
-                  isActive={location.pathname === '/' && !selectedFolder && !selectedTag}
+                  isActive={
+                    location.pathname === '/' && !selectedFolder && !selectedTag && !sharedOnly
+                  }
                   onClick={() => {
                     selectFolder(null)
                     navigate({ to: '/' })
@@ -192,6 +202,22 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                 </SidebarMenuButton>
                 <SidebarMenuBadge>{activeNotes.length}</SidebarMenuBadge>
               </SidebarMenuItem>
+              {(sharedCount > 0 || sharedOnly) && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    tooltip="Shared with me"
+                    isActive={location.pathname === '/' && sharedOnly}
+                    onClick={() => {
+                      selectShared()
+                      navigate({ to: '/' })
+                    }}
+                  >
+                    <Users />
+                    <span>Shared with me</span>
+                  </SidebarMenuButton>
+                  <SidebarMenuBadge>{sharedCount}</SidebarMenuBadge>
+                </SidebarMenuItem>
+              )}
               <SidebarMenuItem>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>

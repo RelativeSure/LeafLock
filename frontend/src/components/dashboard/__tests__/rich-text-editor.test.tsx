@@ -46,6 +46,8 @@ vi.mock('@tiptap/react', () => {
     }
 
     const editor = {
+      isEditable: config.editable,
+      setEditable: vi.fn(),
       commands: {
         setContent: setContentMock,
       },

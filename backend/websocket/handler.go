@@ -41,7 +41,7 @@ func HandleWebSocket(c *websocket.Conn, hub *Hub, db database.Database) {
 		return
 	}
 
-	// Owners and write/admin collaborators may edit; read collaborators only
+	// Owners and write collaborators may edit; read collaborators only
 	// see edits, cursors and presence (#891)
 	ctx := context.Background()
 	var isOwner bool
@@ -59,7 +59,7 @@ func HandleWebSocket(c *websocket.Conn, hub *Hub, db database.Database) {
 		log.Printf("WebSocket connection rejected: no access to the note")
 		return
 	}
-	canEdit := isOwner || (*permission == "write" || *permission == "admin")
+	canEdit := isOwner || *permission == "write"
 
 	// One frame may not exceed maxMessageBytes; a bigger one ends the connection
 	c.SetReadLimit(maxMessageBytes)

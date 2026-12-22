@@ -86,7 +86,7 @@ With MFA enabled and no `mfa_code`, login returns a pending session instead. Sen
 
 `encryption_salt` is the user's salt (`users.salt`). The browser derives a key from it and the password, and opens the account key from `GET /account/keys` with that. See [Encryption](/architecture/encryption/#keys).
 
-A password reset removes the account key, so notes written before it can no longer be read.
+A password reset removes the account key and the key pair, so notes written before it can no longer be read. The user also loses the notes others shared with them; the owners can share those again after the user's next login.
 
 Errors use `{error, code}` (`auth/models.go`): 401 `INVALID_CREDENTIALS` or `INVALID_MFA_CODE`, 403 `ACCOUNT_LOCKED`.
 

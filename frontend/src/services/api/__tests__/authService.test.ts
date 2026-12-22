@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useAuthStore } from '@/stores/authStore'
-import { deriveKey, getStoredKey, getStoredSalt } from '@/lib/encryption-utils'
+import { deriveKey, getStoredKey, getStoredSalt, setStoredPrivateKey } from '@/lib/encryption-utils'
 import { ApiError } from '../apiClient'
 import { authService, authErrorMessage } from '../authService'
 
@@ -30,6 +30,11 @@ vi.mock('@/lib/encryption-utils', () => {
     openAccountKey: vi.fn(
       async (encrypted: string, passwordKey: string) => `opened(${encrypted},${passwordKey})`
     ),
+    createKeyPair: vi.fn(async (accountKey: string) => ({
+      publicKey: 'new-pub',
+      privateKeyEncrypted: `private-by-${accountKey}`,
+    })),
+    setStoredPrivateKey: vi.fn(),
     __reset: () => store.clear(),
   }
 })
@@ -50,7 +55,11 @@ const loginBody = {
   encryption_version: 1,
 }
 
-const storedKey = { account_key_encrypted: 'wrapped' }
+const storedKey = {
+  account_key_encrypted: 'wrapped',
+  public_key: 'pub',
+  private_key_encrypted: 'private',
+}
 
 describe('authService', () => {
   let fetchMock: ReturnType<typeof vi.fn>
@@ -155,6 +164,7 @@ describe('authService', () => {
         .mockResolvedValueOnce(json(200, loginBody))
         .mockResolvedValueOnce(json(200, { account_key_encrypted: null }))
         .mockResolvedValueOnce(json(201, {}))
+        .mockResolvedValueOnce(json(201, {}))
         .mockResolvedValueOnce(json(200, {}))
 
       await authService.login('me@x.io', 'pw')
@@ -164,7 +174,35 @@ describe('authService', () => {
         auth: 'Bearer session-token',
         body: { account_key_encrypted: 'wrapped-by-key(pw,c2FsdA==)' },
       })
+      expect(call(3).url).toMatch(/\/account\/key-pair$/)
+      expect(call(3)).toMatchObject({
+        method: 'PUT',
+        auth: 'Bearer session-token',
+        body: { public_key: 'new-pub', private_key_encrypted: 'private-by-new-account-key' },
+      })
+      expect(setStoredPrivateKey).toHaveBeenLastCalledWith('private-by-new-account-key')
       expect(getStoredKey()).toBe('new-account-key')
+    })
+
+    it('unlocks without a sharing key when making one fails', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      vi.mocked(setStoredPrivateKey).mockClear()
+      fetchMock
+        .mockResolvedValueOnce(json(200, { account_key_encrypted: 'wrapped' }))
+        .mockResolvedValueOnce(json(400, { error: 'nope' }))
+
+      await expect(authService.unlockAccountKey('pk')).resolves.toBe('opened(wrapped,pk)')
+      expect(setStoredPrivateKey).not.toHaveBeenCalled()
+    })
+
+    it('uses the sharing key another device made at the same moment', async () => {
+      fetchMock
+        .mockResolvedValueOnce(json(200, { account_key_encrypted: 'wrapped' }))
+        .mockResolvedValueOnce(json(409, { error: 'exists' }))
+        .mockResolvedValueOnce(json(200, storedKey))
+
+      await authService.unlockAccountKey('pk')
+      expect(setStoredPrivateKey).toHaveBeenLastCalledWith('private')
     })
 
     it('uses the key another device created at the same moment', async () => {

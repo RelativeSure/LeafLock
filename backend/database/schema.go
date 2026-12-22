@@ -40,8 +40,8 @@ CREATE TABLE IF NOT EXISTS users (
     email_search_hash BYTEA UNIQUE, -- Deterministic hash for login lookups
     password_hash TEXT NOT NULL, -- Argon2id hash
     salt BYTEA NOT NULL,
-    public_key BYTEA, -- Unused until sharing with collaborators (#837)
-    private_key_encrypted BYTEA, -- Unused until sharing with collaborators (#837)
+    public_key BYTEA, -- X25519, made in the browser; others encrypt note keys with it
+    private_key_encrypted BYTEA, -- its private key, encrypted with the account key
     mfa_secret_encrypted BYTEA, -- Encrypted TOTP secret
     mfa_enabled BOOLEAN DEFAULT false,
     mfa_backup_codes BYTEA[], -- Array of hashed backup codes (Argon2id)
@@ -187,7 +187,7 @@ CREATE TABLE IF NOT EXISTS note_versions (
     title_encrypted BYTEA NOT NULL, -- Encrypted title at this version
     content_encrypted BYTEA NOT NULL, -- Encrypted content at this version
     content_hash BYTEA NOT NULL, -- For integrity verification
-    created_by UUID REFERENCES users(id),
+    created_by UUID REFERENCES users(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE(note_id, version_number)
 );
@@ -200,10 +200,12 @@ CREATE TABLE IF NOT EXISTS note_keys (
     note_id UUID NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     key_epoch INT NOT NULL DEFAULT 1,
-    key_encrypted BYTEA NOT NULL,
+    key_encrypted BYTEA NOT NULL, -- the owner's: encrypted with the account key; a collaborator's: crypto_box from the owner
+    sender_public_key BYTEA, -- the owner's public key when the key was sent; NULL on the owner's own row
     created_at TIMESTAMPTZ DEFAULT NOW(),
     PRIMARY KEY (note_id, user_id, key_epoch)
 );
+ALTER TABLE note_keys ADD COLUMN IF NOT EXISTS sender_public_key BYTEA;
 CREATE INDEX IF NOT EXISTS idx_note_keys_user ON note_keys(user_id);
 ALTER TABLE notes ADD COLUMN IF NOT EXISTS key_epoch INT NOT NULL DEFAULT 1;
 ALTER TABLE note_versions ADD COLUMN IF NOT EXISTS key_epoch INT NOT NULL DEFAULT 1;
@@ -217,11 +219,38 @@ CREATE TABLE IF NOT EXISTS collaborations (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
     note_id UUID REFERENCES notes(id) ON DELETE CASCADE,
     user_id UUID REFERENCES users(id) ON DELETE CASCADE,
-    permission TEXT CHECK (permission IN ('read', 'write', 'admin')),
-    key_encrypted BYTEA NOT NULL, -- Note key encrypted with user's public key
+    permission TEXT NOT NULL CONSTRAINT collaborations_permission_check CHECK (permission IN ('read', 'write')),
     created_at TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE(note_id, user_id)
 );
+-- The collaborator's note key is in note_keys (#837). A row without one is from
+-- before that and opens nothing.
+DELETE FROM collaborations c WHERE NOT EXISTS (
+    SELECT 1 FROM note_keys k WHERE k.note_id = c.note_id AND k.user_id = c.user_id
+);
+ALTER TABLE collaborations
+    DROP COLUMN IF EXISTS key_encrypted,
+    DROP COLUMN IF EXISTS can_edit,
+    DROP COLUMN IF EXISTS can_delete,
+    DROP COLUMN IF EXISTS can_share,
+    DROP COLUMN IF EXISTS can_comment,
+    DROP COLUMN IF EXISTS expires_at;
+UPDATE collaborations SET permission = 'write' WHERE permission = 'admin';
+ALTER TABLE collaborations DROP CONSTRAINT IF EXISTS collaborations_permission_check;
+ALTER TABLE collaborations ALTER COLUMN permission SET NOT NULL;
+ALTER TABLE collaborations ADD CONSTRAINT collaborations_permission_check CHECK (permission IN ('read', 'write'));
+-- Collaborators' saves make versions; deleting their account must not fail on them
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'note_versions'::regclass AND conname = 'note_versions_created_by_fkey' AND confdeltype = 'n'
+    ) THEN
+        ALTER TABLE note_versions DROP CONSTRAINT IF EXISTS note_versions_created_by_fkey;
+        ALTER TABLE note_versions ADD CONSTRAINT note_versions_created_by_fkey
+            FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+    END IF;
+END $$;
 
 -- Audit log: SHA-256 of IP and user agent, plain JSON metadata
 CREATE TABLE IF NOT EXISTS audit_log (
@@ -619,13 +648,6 @@ CREATE INDEX IF NOT EXISTS idx_notifications_is_read ON notifications(is_read) W
 -- Note enhancements (Phase 2.4)
 ALTER TABLE notes ADD COLUMN IF NOT EXISTS color VARCHAR(7) DEFAULT '#3b82f6';
 ALTER TABLE notes ADD COLUMN IF NOT EXISTS icon VARCHAR(50) DEFAULT 'file-text';
-
--- Granular collaboration permissions (Phase 3.2)
-ALTER TABLE collaborations ADD COLUMN IF NOT EXISTS can_edit BOOLEAN DEFAULT true;
-ALTER TABLE collaborations ADD COLUMN IF NOT EXISTS can_delete BOOLEAN DEFAULT false;
-ALTER TABLE collaborations ADD COLUMN IF NOT EXISTS can_share BOOLEAN DEFAULT false;
-ALTER TABLE collaborations ADD COLUMN IF NOT EXISTS can_comment BOOLEAN DEFAULT true;
-ALTER TABLE collaborations ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
 
 -- Email notification templates (Phase 3.3)
 CREATE TABLE IF NOT EXISTS email_templates (

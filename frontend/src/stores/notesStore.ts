@@ -16,11 +16,13 @@ import {
   type NoteVersion,
 } from '@/services/api'
 import {
+  DecryptionError,
   ENCRYPTION_VERSION,
   decryptNoteWithStoredKey,
   encryptNewNote,
   encryptNoteChanges,
 } from '@/lib/encryption-utils'
+import { isSharedWithMe } from '@/lib/note-access'
 import { ensureUnlocked } from '@/stores/unlockStore'
 import { logger } from '@/lib/logger'
 
@@ -42,6 +44,9 @@ interface NotesState {
 
   /** Tag name the note list is filtered by, or null. A folder and a tag never filter together. */
   selectedTag: string | null
+
+  /** The note list shows the notes others share with the user, instead of their own. */
+  sharedOnly: boolean
 
   /** True while loadData runs. */
   isLoading: boolean
@@ -79,11 +84,38 @@ interface NotesState {
     data: { title: string; content: string; tags: string[]; folderId: string | null }
   ) => Promise<Note>
 
-  /** Takes plaintext. Encrypts a new title or content with the note's key, saves it and updates the note in the store. */
-  updateNote: (id: string, updates: Partial<Note>) => Promise<Note>
+  /**
+   * Takes plaintext. Encrypts a new title or content with the note's key, saves
+   * it and updates the note in the store. Throws NoteConflictError when the
+   * server has newer text; `overwrite` replaces that text and keeps it as a version.
+   */
+  updateNote: (
+    id: string,
+    updates: Partial<Note>,
+    options?: { overwrite?: boolean }
+  ) => Promise<Note>
 
   /** Fetches a note's ciphertext and key again. The open editor keeps what it shows. */
   reloadNote: (noteId: string) => Promise<void>
+
+  /** Fetches a note and shows it in the editor, whatever the editor holds. */
+  loadLatest: (noteId: string) => Promise<void>
+
+  /** Takes a note's new key after a rotation. Newer text stays on the server, so the next save meets the conflict. */
+  adoptNewKey: (noteId: string) => Promise<void>
+
+  /**
+   * Shows newer text from the server unless `hasEdits` says the editor has
+   * unsaved changes. 'gone': the note is no longer shared with the user, and
+   * left the store.
+   */
+  refreshNote: (noteId: string, hasEdits: () => boolean) => Promise<'current' | 'updated' | 'gone'>
+
+  /** Takes a note out of the store without deleting it. */
+  dropNote: (noteId: string) => void
+
+  /** Records whether the user shares this note with anyone. */
+  setNoteShared: (noteId: string, isShared: boolean) => void
 
   /** Permanently deletes one note. */
   deleteNote: (id: string) => Promise<void>
@@ -102,6 +134,9 @@ interface NotesState {
 
   /** Filter the note list by a tag name (clears the folder filter); null clears it. */
   selectTag: (tagName: string | null) => void
+
+  /** Lists the notes others share with the user (clears the folder and tag filters). */
+  selectShared: () => void
 
   /** Creates a tag and adds it to the store. */
   createTag: (tag: Partial<Tag>) => Promise<Tag>
@@ -214,8 +249,65 @@ async function resolveTagIds(
   return ids
 }
 
-/** The save was encrypted with a key the note no longer uses (#837). */
-const isKeyChanged = (error: unknown) => (error as { code?: string })?.code === 'KEY_CHANGED'
+const errorCode = (error: unknown) => (error as { code?: string })?.code
+
+/** The note has text from someone else, or another tab, that this save would replace (#837). */
+export class NoteConflictError extends Error {
+  constructor() {
+    super('The note was changed somewhere else')
+    this.name = 'NoteConflictError'
+  }
+}
+
+/** The parts of a note that belong together: ciphertext, its key and its version. */
+const storedState = (note: Note) => ({
+  title: note.title,
+  content: note.content,
+  keyEncrypted: note.keyEncrypted,
+  senderPublicKey: note.senderPublicKey,
+  keyEpoch: note.keyEpoch,
+  version: note.version,
+  updatedAt: note.updatedAt,
+})
+
+/** Between these two states the note only got new keys. Each new key counts as a version as well. */
+const onlyKeyChanged = (from: Note, to: Note) =>
+  (to.version ?? 0) - (from.version ?? 0) === (to.keyEpoch ?? 0) - (from.keyEpoch ?? 0)
+
+/**
+ * The same person must have encrypted the key as before. Otherwise the server
+ * could answer with a key it made itself, and read what is saved next.
+ */
+function checkSameSender(known: Note, fresh: Note) {
+  if ((known.senderPublicKey ?? null) !== (fresh.senderPublicKey ?? null)) {
+    throw new DecryptionError('The key of this note comes from someone else than before')
+  }
+}
+
+// Saves of one note run one after another: each needs the version the previous
+// one produced.
+const saveQueues = new Map<string, Promise<unknown>>()
+
+function inOrder<T>(noteId: string, run: () => Promise<T>): Promise<T> {
+  const result = (saveQueues.get(noteId) ?? Promise.resolve()).then(run)
+  const settled = result.catch(() => undefined)
+  saveQueues.set(noteId, settled)
+  void settled.then(() => {
+    if (saveQueues.get(noteId) === settled) saveQueues.delete(noteId)
+  })
+  return result
+}
+
+type SetNotes = (update: (state: NotesState) => Partial<NotesState>) => void
+
+/** Changes a note in the list and, if it is the open one, there too. */
+function applyToNote(set: SetNotes, id: string, changes: Partial<Note>) {
+  const apply = (note: Note) => (note.id === id ? { ...note, ...changes } : note)
+  set((state) => ({
+    notes: state.notes.map(apply),
+    selectedNote: state.selectedNote && apply(state.selectedNote),
+  }))
+}
 
 export const useNotesStore = create<NotesState>((set, get) => ({
   notes: [],
@@ -224,6 +316,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
   selectedNote: null,
   selectedFolder: null,
   selectedTag: null,
+  sharedOnly: false,
   isLoading: false,
   isCreatingNote: false,
   noteReloadToken: 0,
@@ -236,13 +329,24 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     set({ isLoading: true })
     try {
       // GET /notes includes each note's folder_id and tag names
-      const [notes, folders, tags] = await Promise.all([
+      const [own, shared, folders, tags] = await Promise.all([
         contentService.getNotes(),
+        socialService.getSharedNotes(),
         contentService.getFolders(),
         organizationService.getTags(),
       ])
 
-      set({ notes, folders, tags })
+      set((state) => {
+        // The editor still shows the open note's text from before. Keep that
+        // state, so a save based on it can't pass for one based on newer text.
+        const open = state.notes.find((note) => note.id === state.selectedNote?.id)
+        const notes = [...own, ...shared].map((note) =>
+          open && note.id === open.id && note.version !== open.version
+            ? { ...note, ...storedState(open) }
+            : note
+        )
+        return { notes, folders, tags }
+      })
     } catch (error) {
       // A reload or navigation cancelled the requests; nothing went wrong
       if (!isPageUnloadAbort(error)) logger.error('Failed to load data:', error)
@@ -334,7 +438,8 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       isTrashed: false,
       pinned: false,
     }
-    set({ selectedNote: draft })
+    // A new note is the user's own: leave the "Shared with me" list
+    set({ selectedNote: draft, sharedOnly: false })
     return draft
   },
 
@@ -359,111 +464,92 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     return promotion
   },
 
-  updateNote: async (id: string, updates: Partial<Note>): Promise<Note> => {
+  updateNote: async (id, updates, { overwrite = false } = {}): Promise<Note> => {
     if (!id) {
       throw new Error('Note ID is required')
     }
 
-    const currentNote = get().notes.find((note) => note.id === id)
+    const find = () => get().notes.find((note) => note.id === id)
+    const currentNote = find()
     if (!currentNote) {
       throw new Error('Note not found')
     }
 
-    let updatedNote: Note = { ...currentNote }
-
     // PUT /notes/:id takes only the encrypted title/content; it also records a version.
-    if (updates.title !== undefined || updates.content !== undefined) {
-      const save = async (base: Note) => {
-        const encrypted = await encryptNoteChanges(base.keyEncrypted, {
-          title: updates.title,
-          content: updates.content,
-        })
-        return contentService.updateNote(id, {
-          title: encrypted.title ?? base.title,
-          content: encrypted.content ?? base.content,
-          keyEpoch: base.keyEpoch,
-          encryptionVersion: ENCRYPTION_VERSION,
-        })
-      }
-      let base = currentNote
-      let saved: Note
-      try {
-        saved = await save(base)
-      } catch (error) {
-        if (!isKeyChanged(error)) throw error
-        // Another tab or device gave the note a new key: save with that one
-        base = await contentService.getNote(id)
-        saved = await save(base)
-      }
-      updatedNote = {
-        ...updatedNote,
-        title: saved.title,
-        content: saved.content,
-        keyEncrypted: base.keyEncrypted,
-        keyEpoch: base.keyEpoch,
-        updatedAt: saved.updatedAt || currentNote.updatedAt,
-        encryptionVersion: ENCRYPTION_VERSION,
-      }
+    const { title, content } = updates
+    if (title !== undefined || content !== undefined) {
+      await inOrder(id, async () => {
+        let base = find()
+        if (!base) throw new Error('Note not found')
+        for (let left = 2; ; left--) {
+          try {
+            const encrypted = await encryptNoteChanges(base, { title, content })
+            const saved = await contentService.updateNote(
+              id,
+              {
+                title: encrypted.title ?? base.title,
+                content: encrypted.content ?? base.content,
+                keyEpoch: base.keyEpoch,
+                version: base.version,
+                encryptionVersion: ENCRYPTION_VERSION,
+              },
+              { keepReplaced: overwrite }
+            )
+            applyToNote(set, id, {
+              ...storedState(base),
+              title: saved.title,
+              content: saved.content,
+              version: saved.version,
+              updatedAt: saved.updatedAt || base.updatedAt,
+              encryptionVersion: ENCRYPTION_VERSION,
+            })
+            return
+          } catch (error) {
+            const code = errorCode(error)
+            if (left === 0 || (code !== 'KEY_CHANGED' && code !== 'NOTE_CHANGED')) throw error
+            // A new key alone is no conflict: save again with that one. New
+            // text is, unless the user chose to replace it.
+            const fresh = await contentService.getNote(id)
+            checkSameSender(base, fresh)
+            if (!overwrite && !onlyKeyChanged(base, fresh)) throw new NoteConflictError()
+            base = { ...base, ...storedState(fresh) }
+          }
+        }
+      })
     }
 
     if (updates.pinned !== undefined && updates.pinned !== currentNote.pinned) {
       await socialService.togglePin(id, updates.pinned)
-      updatedNote.pinned = updates.pinned
+      applyToNote(set, id, { pinned: updates.pinned })
     }
 
     if (updates.folderId !== undefined && updates.folderId !== currentNote.folderId) {
       await contentService.moveNoteToFolder(id, updates.folderId)
-      updatedNote.folderId = updates.folderId
+      applyToNote(set, id, { folderId: updates.folderId })
     }
 
     if (updates.tags !== undefined) {
-      const added = updates.tags.filter((tag) => !currentNote.tags.includes(tag))
-      const removed = currentNote.tags.filter((tag) => !updates.tags?.includes(tag))
-      const [addIds, removeIds] = await Promise.all([
-        resolveTagIds(get, added, true),
-        resolveTagIds(get, removed, false),
-      ])
-      await Promise.all([
-        ...addIds.map((tagId) => organizationService.assignTagToNote(id, tagId)),
-        ...removeIds.map((tagId) => organizationService.removeTagFromNote(id, tagId)),
-      ])
-      updatedNote.tags = updates.tags
-    }
-
-    // Avoid redundant state updates when nothing meaningfully changed
-    const shallowEqual = (a?: string[] | null, b?: string[] | null) => {
-      if (a === b) return true
-      if (!a || !b) return false
-      if (a.length !== b.length) return false
-      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
-      return true
-    }
-
-    const hasMeaningfulChange =
-      updatedNote.title !== currentNote.title ||
-      updatedNote.content !== currentNote.content ||
-      updatedNote.folderId !== currentNote.folderId ||
-      updatedNote.pinned !== currentNote.pinned ||
-      !shallowEqual(updatedNote.tags, currentNote.tags)
-
-    if (!hasMeaningfulChange) {
-      return currentNote
-    }
-    set((state) => {
-      const nextNotes = state.notes.map((note) => (note.id === id ? updatedNote : note))
-      // Avoid replacing selectedNote reference on encrypted content saves to prevent editor decrypt loop
-      const shouldReplaceSelected =
-        state.selectedNote?.id === id &&
-        // Replace only if structural props changed that UI outside editor depends on
-        (updates.folderId !== undefined || updates.pinned !== undefined)
-
-      return {
-        notes: nextNotes,
-        selectedNote: shouldReplaceSelected ? updatedNote : state.selectedNote,
+      const { tags } = updates
+      const added = tags.filter((tag) => !currentNote.tags.includes(tag))
+      const removed = currentNote.tags.filter((tag) => !tags.includes(tag))
+      if (added.length + removed.length > 0) {
+        const [addIds, removeIds] = await Promise.all([
+          resolveTagIds(get, added, true),
+          resolveTagIds(get, removed, false),
+        ])
+        await Promise.all([
+          ...addIds.map((tagId) => organizationService.assignTagToNote(id, tagId)),
+          ...removeIds.map((tagId) => organizationService.removeTagFromNote(id, tagId)),
+        ])
+        // Not on selectedNote: the editor takes tag changes from there, and
+        // would drop a tag the user added while this ran
+        set((state) => ({
+          notes: state.notes.map((note) => (note.id === id ? { ...note, tags } : note)),
+        }))
       }
-    })
+    }
 
-    return updatedNote
+    return find() ?? currentNote
   },
 
   deleteNote: async (id: string) => {
@@ -539,11 +625,15 @@ export const useNotesStore = create<NotesState>((set, get) => ({
   },
 
   selectFolder: (id: string | null) => {
-    set({ selectedFolder: id, selectedTag: null })
+    set({ selectedFolder: id, selectedTag: null, sharedOnly: false })
   },
 
   selectTag: (tagName: string | null) => {
-    set({ selectedTag: tagName, selectedFolder: null })
+    set({ selectedTag: tagName, selectedFolder: null, sharedOnly: false })
+  },
+
+  selectShared: () => {
+    set({ sharedOnly: true, selectedFolder: null, selectedTag: null })
   },
 
   createTag: async (tag: Partial<Tag>) => {
@@ -679,16 +769,64 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     contentService.getNoteVersion(noteId, versionNumber),
 
   reloadNote: async (noteId: string) => {
-    const { title, content, keyEncrypted, keyEpoch, updatedAt } =
-      await contentService.getNote(noteId)
-    const stored = { title, content, keyEncrypted, keyEpoch, updatedAt }
+    const fresh = await contentService.getNote(noteId)
+    applyToNote(set, noteId, { ...storedState(fresh), permission: fresh.permission })
+  },
+
+  loadLatest: (noteId: string) =>
+    inOrder(noteId, async () => {
+      await get().reloadNote(noteId)
+      set((state) => ({ noteReloadToken: state.noteReloadToken + 1 }))
+    }),
+
+  adoptNewKey: (noteId: string) =>
+    inOrder(noteId, async () => {
+      const known = get().notes.find((note) => note.id === noteId)
+      if (!known) return
+      const fresh = await contentService.getNote(noteId)
+      checkSameSender(known, fresh)
+      if (onlyKeyChanged(known, fresh)) applyToNote(set, noteId, storedState(fresh))
+    }),
+
+  refreshNote: (noteId, hasEdits) =>
+    inOrder(noteId, async () => {
+      const known = get().notes.find((note) => note.id === noteId)
+      if (!known || hasEdits()) return 'current'
+      let fresh: Note
+      try {
+        fresh = await contentService.getNote(noteId)
+      } catch (error) {
+        const gone = (error as { status?: number })?.status === 404 && isSharedWithMe(known)
+        if (!gone || hasEdits()) throw error
+        get().dropNote(noteId)
+        return 'gone'
+      }
+      // The user may have started typing while the request ran
+      if (hasEdits()) return 'current'
+      const access = { permission: fresh.permission }
+      if ((fresh.version ?? 0) <= (known.version ?? 0)) {
+        if (fresh.permission !== known.permission && isSharedWithMe(known)) {
+          applyToNote(set, noteId, access)
+        }
+        return 'current'
+      }
+      checkSameSender(known, fresh)
+      applyToNote(set, noteId, { ...storedState(fresh), ...access })
+      if (get().selectedNote?.id === noteId) {
+        set((state) => ({ noteReloadToken: state.noteReloadToken + 1 }))
+      }
+      return 'updated'
+    }),
+
+  dropNote: (noteId: string) => {
     set((state) => ({
-      notes: state.notes.map((note) => (note.id === noteId ? { ...note, ...stored } : note)),
-      selectedNote:
-        state.selectedNote?.id === noteId
-          ? { ...state.selectedNote, ...stored }
-          : state.selectedNote,
+      notes: state.notes.filter((note) => note.id !== noteId),
+      selectedNote: state.selectedNote?.id === noteId ? null : state.selectedNote,
     }))
+  },
+
+  setNoteShared: (noteId: string, isShared: boolean) => {
+    applyToNote(set, noteId, { isShared })
   },
 
   restoreNoteVersion: async (noteId: string, versionNumber: number) => {
@@ -701,7 +839,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         contentService.getNote(noteId),
       ])
       const plain = await decryptNoteWithStoredKey(version)
-      const { title = '', content = '' } = await encryptNoteChanges(current.keyEncrypted, plain)
+      const { title = '', content = '' } = await encryptNoteChanges(current, plain)
       await contentService.restoreNoteVersion(noteId, versionNumber, {
         title,
         content,
@@ -853,7 +991,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         }
 
         // If no last seen note or it doesn't exist, select the most recent note
-        const activeNotes = notes.filter((note) => !note.isTrashed)
+        const activeNotes = notes.filter((note) => !note.isTrashed && !isSharedWithMe(note))
         if (activeNotes.length > 0) {
           const mostRecentNote = activeNotes.sort(
             (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
@@ -868,7 +1006,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     } catch (error) {
       logger.error('Failed to initialize default note:', error)
       // Fallback: select the most recent note
-      const activeNotes = notes.filter((note) => !note.isTrashed)
+      const activeNotes = notes.filter((note) => !note.isTrashed && !isSharedWithMe(note))
       if (activeNotes.length > 0) {
         const mostRecentNote = activeNotes.sort(
           (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()

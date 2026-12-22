@@ -47,6 +47,7 @@ describe('contentService', () => {
           title: 'encrypted-title',
           content: 'encrypted-content',
           keyEncrypted: null,
+          senderPublicKey: null,
           folderId: 'folder-1',
           tags: ['work'],
           encrypted: true,

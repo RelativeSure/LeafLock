@@ -98,7 +98,7 @@ Rate-limit counters are keyed `rl:<tier>:<ip>` using `utils.ClientIP(c)`.
     `handlers/notes.go`, `tags.go`, `folders.go`, `templates.go` work with encrypted payloads via `crypto.CryptoService`.
   </Card>
   <Card title="Collaboration" icon="users">
-    `handlers/collaboration.go` shares note keys using RSA public keys stored on users; WebSocket events broadcast through `websocket/hub.go`.
+    `handlers/collaboration.go` shares notes with other accounts. It stores the note key that the owner's browser encrypted for the other person's public key.
   </Card>
   <Card title="Share Links" icon="link">
     `handlers/share_links.go` creates, lists and revokes read-only links; `middleware/share_link.go` checks the token, password, expiry and use limit when one is opened.

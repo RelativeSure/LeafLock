@@ -188,9 +188,18 @@ interface RichTextEditorProps {
   onChange: (content: string) => void
   placeholder?: string
   disabled?: boolean
+  /** Shows the text without the toolbar, and takes no input. */
+  readOnly?: boolean
 }
 
-export function RichTextEditor({ content, onChange, placeholder, disabled }: RichTextEditorProps) {
+export function RichTextEditor({
+  content,
+  onChange,
+  placeholder,
+  disabled,
+  readOnly = false,
+}: RichTextEditorProps) {
+  const editable = !disabled && !readOnly
   const editor = useEditor({
     extensions: [
       ...noteFormatting,
@@ -210,7 +219,7 @@ export function RichTextEditor({ content, onChange, placeholder, disabled }: Ric
     onUpdate: ({ editor }) => {
       onChange(editor.getHTML())
     },
-    editable: !disabled,
+    editable,
   })
 
   // useEditor doesn't re-render on selection changes, so read the active marks here
@@ -237,6 +246,13 @@ export function RichTextEditor({ content, onChange, placeholder, disabled }: Ric
     }
   }, [content, editor])
 
+  // useEditor reads `editable` only when it creates the editor
+  useEffect(() => {
+    if (editor && !editor.isDestroyed && editor.isEditable !== editable) {
+      editor.setEditable(editable, false)
+    }
+  }, [editable, editor])
+
   if (!editor) {
     return null
   }
@@ -246,6 +262,7 @@ export function RichTextEditor({ content, onChange, placeholder, disabled }: Ric
       <div
         role="toolbar"
         aria-label="Formatting"
+        hidden={readOnly}
         className="border-b border-border bg-muted/30 p-1 sm:p-2 flex items-center gap-1 overflow-x-auto flex-shrink-0"
       >
         {TOOLS.map((group, i) => (

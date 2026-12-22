@@ -11,7 +11,6 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/stretchr/testify/require"
 
-	"leaflock/crypto"
 	"leaflock/services"
 )
 
@@ -40,7 +39,7 @@ func TestShareEmailFollowsTheSettingsSwitch(t *testing.T) {
 	})
 
 	notifier := &recordingNotifier{NotificationService: services.NewNotificationService(pool, nil)}
-	collab := NewCollaborationHandler(pool, crypto.NewCryptoService(make([]byte, 32)), notifier)
+	collab := NewCollaborationHandler(pool, notifier)
 	share := ShareNoteRequest{UserEmail: "recipient@example.invalid", Permission: "read"}
 
 	for _, on := range []bool{false, true} {

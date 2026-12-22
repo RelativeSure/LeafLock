@@ -77,14 +77,13 @@ CREATE INDEX idx_users_email_search_hash
 
 - `notes.folder_id`, `notes.template_id`, and `notes.parent_id` are nullable but preserve referential integrity with `ON DELETE SET NULL`.
 - `note_keys` holds the note keys; a row goes when its note or user is deleted.
-- `collaborations` decides who may join a note's WebSocket. Its `key_encrypted` is unused: sharing with collaborators doesn't work yet ([#837](https://github.com/RelativeSure/LeafLock/issues/837)).
+- `collaborations` says who else may read (`read`) or edit (`write`) a note. Their copy of the note key is in `note_keys`, with the owner's public key in `sender_public_key`; it is NULL on the owner's own row.
 
 <Code
   code={`CREATE TABLE collaborations (
     note_id UUID REFERENCES notes(id) ON DELETE CASCADE,
     user_id UUID REFERENCES users(id) ON DELETE CASCADE,
-    key_encrypted BYTEA NOT NULL,
-    permission TEXT CHECK (permission IN ('read','write','admin')),
+    permission TEXT NOT NULL CHECK (permission IN ('read','write')),
     UNIQUE (note_id, user_id)
 );`}
   language="sql"

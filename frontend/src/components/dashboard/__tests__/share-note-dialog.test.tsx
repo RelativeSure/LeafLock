@@ -1,315 +1,78 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ShareNoteDialog } from '../share-note-dialog'
+import { EncryptionLockedError } from '@/lib/encryption-utils'
+import { socialService } from '@/services/api'
+import { authService } from '@/services/api/authService'
+import { removeCollaborator, shareNoteWith } from '@/stores/collaborators'
 
-const shareNoteMock = vi.fn()
-const unshareNoteMock = vi.fn()
-const getSharedUsersMock = vi.fn()
-const getSessionUsersMock = vi.fn()
+vi.mock('@/stores/collaborators', () => ({ shareNoteWith: vi.fn(), removeCollaborator: vi.fn() }))
 
-let sharedUsers: Array<{ id: string; name: string; email: string }> = []
-let activeUsers: Array<{ id: string; name: string; color: string }> = []
-
-vi.mock('@/lib/collaboration-context', () => ({
-  useCollaboration: vi.fn(() => ({
-    shareNote: shareNoteMock,
-    unshareNote: unshareNoteMock,
-    getSharedUsers: getSharedUsersMock,
-    getSessionUsers: getSessionUsersMock,
-  })),
-}))
-
-vi.mock('@/components/ui/dialog', () => ({
-  Dialog: ({ children, open }: any) => (open ? <div data-testid="dialog">{children}</div> : null),
-  DialogContent: ({ children }: any) => <div>{children}</div>,
-  DialogHeader: ({ children }: any) => <div>{children}</div>,
-  DialogTitle: ({ children }: any) => <h2>{children}</h2>,
-}))
-
-vi.mock('@/components/ui/button', () => ({
-  Button: ({ children, onClick, disabled, ...props }: any) => (
-    <button type="button" onClick={onClick} disabled={disabled} {...props}>
-      {children}
-    </button>
-  ),
-}))
-
-vi.mock('@/components/ui/input', () => ({
-  Input: ({ value, onChange, ...props }: any) => (
-    <input value={value} onChange={onChange} {...props} />
-  ),
-}))
-
-vi.mock('@/components/ui/label', () => ({
-  Label: ({ children }: any) => <label>{children}</label>,
-}))
-
-vi.mock('@/components/ui/avatar', () => ({
-  Avatar: ({ children }: any) => <div>{children}</div>,
-  AvatarFallback: ({ children }: any) => <span>{children}</span>,
-}))
-
-vi.mock('@/components/ui/badge', () => ({
-  Badge: ({ children }: any) => <span>{children}</span>,
-}))
-
-vi.mock('lucide-react', () => ({
-  Share2: () => <span>share icon</span>,
-  UserPlus: () => <span>add</span>,
-  X: () => <span>remove</span>,
-  Mail: () => <span />,
-  Users: () => <span />,
-}))
+const friend = {
+  userId: 'u1',
+  email: 'friend@example.com',
+  permission: 'read' as const,
+  publicKey: btoa('f'.repeat(32)),
+}
+const refused = (code: string, status: number, message = code) =>
+  Object.assign(new Error(message), { code, status })
 
 describe('ShareNoteDialog', () => {
+  const list = vi.spyOn(socialService, 'getCollaborators')
+
   beforeEach(() => {
     vi.clearAllMocks()
-    sharedUsers = []
-    activeUsers = []
-    shareNoteMock.mockResolvedValue(undefined)
-    getSharedUsersMock.mockImplementation(() => sharedUsers)
-    getSessionUsersMock.mockImplementation(() => activeUsers)
+    vi.mocked(shareNoteWith).mockReset().mockResolvedValue(undefined)
+    list.mockReset().mockResolvedValue([])
+    vi.spyOn(authService, 'getPublicKey').mockResolvedValue(btoa('m'.repeat(32)))
   })
 
-  it('renders dialog content when open', () => {
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
+  const open = async () => {
+    render(<ShareNoteDialog noteId="n1" open onOpenChange={vi.fn()} />)
+    await waitFor(() => expect(list).toHaveBeenCalled())
+  }
+  const share = (email: string) => {
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: email } })
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+  }
 
-    expect(screen.getByTestId('dialog')).toBeInTheDocument()
-    expect(screen.getByText(/share note/i)).toBeInTheDocument()
+  it('shares read-only by default and lists the person with their key code', async () => {
+    await open()
+    list.mockResolvedValue([friend])
+    share(' friend@example.com ')
+    expect(await screen.findByRole('button', { name: 'Remove friend@example.com' })).toBeVisible()
+    expect(shareNoteWith).toHaveBeenCalledWith('n1', 'friend@example.com', 'read')
+    expect(screen.getByLabelText('Email address')).toHaveValue('')
+    const code = /^([0-9a-f]{4} ){4}[0-9a-f]{4}$/
+    // Theirs and the user's own, to compare
+    await waitFor(() => expect(screen.getAllByText(code)).toHaveLength(2))
   })
 
-  it('does not render dialog when closed', () => {
-    render(<ShareNoteDialog open={false} onOpenChange={vi.fn()} noteId="note-1" />)
-
-    expect(screen.queryByTestId('dialog')).not.toBeInTheDocument()
+  it.each([
+    ['USER_NOT_FOUND', 404, /nobody on this server/i],
+    ['NO_KEYS', 409, /sign in once/i],
+    ['ALREADY_SHARED', 409, /already share/i],
+  ])('explains %s', async (code, status, text) => {
+    vi.mocked(shareNoteWith).mockRejectedValue(refused(code, status))
+    await open()
+    share('friend@example.com')
+    expect(await screen.findByRole('alert')).toHaveTextContent(text)
   })
 
-  it('renders share icon', () => {
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    expect(screen.getByText('share icon')).toBeInTheDocument()
+  it('stays quiet when the user cancels unlocking', async () => {
+    vi.mocked(shareNoteWith).mockRejectedValue(new EncryptionLockedError())
+    await open()
+    share('friend@example.com')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Share' })).toBeEnabled())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('renders email input field', () => {
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    expect(screen.getByPlaceholderText('user@example.com')).toBeInTheDocument()
-  })
-
-  it('renders share with label', () => {
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    expect(screen.getByText('Share with')).toBeInTheDocument()
-  })
-
-  it('renders add user button', () => {
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    expect(screen.getByRole('button', { name: /add/i })).toBeInTheDocument()
-  })
-
-  it('disables share button when email is empty', () => {
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    const shareButton = screen.getByRole('button', { name: /add/i })
-    expect(shareButton).toBeDisabled()
-  })
-
-  it('enables share button when email is provided', () => {
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    const emailInput = screen.getByPlaceholderText('user@example.com')
-    fireEvent.change(emailInput, { target: { value: 'test@example.com' } })
-
-    const shareButton = screen.getByRole('button', { name: /add/i })
-    expect(shareButton).not.toBeDisabled()
-  })
-
-  it('shares note with provided email', async () => {
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-123" />)
-
-    const emailInput = screen.getByPlaceholderText('user@example.com')
-    fireEvent.change(emailInput, { target: { value: 'teammate@example.com' } })
-
-    const shareButton = screen.getByRole('button', { name: /add/i })
-    fireEvent.click(shareButton)
-
-    await waitFor(() => {
-      expect(shareNoteMock).toHaveBeenCalledWith('note-123', 'teammate@example.com')
-    })
-  })
-
-  it('clears email input after successful share', async () => {
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    const emailInput = screen.getByPlaceholderText('user@example.com') as HTMLInputElement
-    fireEvent.change(emailInput, { target: { value: 'test@example.com' } })
-
-    const shareButton = screen.getByRole('button', { name: /add/i })
-    fireEvent.click(shareButton)
-
-    await waitFor(() => {
-      expect(emailInput.value).toBe('')
-    })
-  })
-
-  it('shares note when Enter key is pressed', async () => {
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-456" />)
-
-    const emailInput = screen.getByPlaceholderText('user@example.com')
-    fireEvent.change(emailInput, { target: { value: 'enter@example.com' } })
-    fireEvent.keyDown(emailInput, { key: 'Enter' })
-
-    await waitFor(() => {
-      expect(shareNoteMock).toHaveBeenCalledWith('note-456', 'enter@example.com')
-    })
-  })
-
-  it('displays error message on share failure', async () => {
-    shareNoteMock.mockRejectedValueOnce(new Error('User not found'))
-
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    const emailInput = screen.getByPlaceholderText('user@example.com')
-    fireEvent.change(emailInput, { target: { value: 'invalid@example.com' } })
-
-    const shareButton = screen.getByRole('button', { name: /add/i })
-    fireEvent.click(shareButton)
-
-    await waitFor(() => {
-      expect(screen.getByText('User not found')).toBeInTheDocument()
-    })
-  })
-
-  it('renders shared users list', () => {
-    sharedUsers = [
-      { id: 'user-1', name: 'Alice', email: 'alice@example.com' },
-      { id: 'user-2', name: 'Bob', email: 'bob@example.com' },
-    ]
-
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    expect(screen.getByText('Alice')).toBeInTheDocument()
-    expect(screen.getByText('bob@example.com')).toBeInTheDocument()
-  })
-
-  it('displays shared user count', () => {
-    sharedUsers = [
-      { id: 'user-1', name: 'Alice', email: 'alice@example.com' },
-      { id: 'user-2', name: 'Bob', email: 'bob@example.com' },
-    ]
-
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    expect(screen.getByText(/shared with \(2\)/i)).toBeInTheDocument()
-  })
-
-  it('unshares user when remove button is clicked', () => {
-    sharedUsers = [{ id: 'user-7', name: 'Charlie', email: 'charlie@example.com' }]
-
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-77" />)
-
-    const removeButton = screen.getByRole('button', { name: /remove/i })
-    fireEvent.click(removeButton)
-
-    expect(unshareNoteMock).toHaveBeenCalledWith('note-77', 'user-7')
-  })
-
-  it('renders active users when more than one', () => {
-    activeUsers = [
-      { id: 'user-1', name: 'Alice', color: '#ff0000' },
-      { id: 'user-2', name: 'Bob', color: '#00ff00' },
-    ]
-
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    expect(screen.getByText(/active now \(2\)/i)).toBeInTheDocument()
-    expect(screen.getByText('Alice')).toBeInTheDocument()
-    expect(screen.getByText('Bob')).toBeInTheDocument()
-  })
-
-  it('shows editing badge for active users', () => {
-    activeUsers = [
-      { id: 'user-1', name: 'Alice', color: '#ff0000' },
-      { id: 'user-2', name: 'Bob', color: '#00ff00' },
-    ]
-
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    const editingBadges = screen.getAllByText('Editing')
-    expect(editingBadges).toHaveLength(2)
-  })
-
-  it('does not render active users section when only one active', () => {
-    activeUsers = [{ id: 'user-1', name: 'Alice', color: '#ff0000' }]
-
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    expect(screen.queryByText(/active now/i)).not.toBeInTheDocument()
-  })
-
-  it('renders empty state when no users shared and no active users', () => {
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    expect(screen.getByText('Not shared with anyone yet')).toBeInTheDocument()
-    expect(screen.getByText('Enter an email above to start collaborating')).toBeInTheDocument()
-  })
-
-  it('does not render empty state when users are shared', () => {
-    sharedUsers = [{ id: 'user-1', name: 'Alice', email: 'alice@example.com' }]
-
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    expect(screen.queryByText('Not shared with anyone yet')).not.toBeInTheDocument()
-  })
-
-  it('does not render empty state when users are active', () => {
-    activeUsers = [
-      { id: 'user-1', name: 'Alice', color: '#ff0000' },
-      { id: 'user-2', name: 'Bob', color: '#00ff00' },
-    ]
-
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    expect(screen.queryByText('Not shared with anyone yet')).not.toBeInTheDocument()
-  })
-
-  it('displays user initials in avatars', () => {
-    sharedUsers = [{ id: 'user-1', name: 'Alice', email: 'alice@example.com' }]
-
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    expect(screen.getByText('A')).toBeInTheDocument()
-  })
-
-  it('calls onOpenChange when dialog state changes', () => {
-    const onOpenChange = vi.fn()
-    render(<ShareNoteDialog open onOpenChange={onOpenChange} noteId="note-1" />)
-
-    expect(onOpenChange).not.toHaveBeenCalled()
-  })
-
-  it('does not call shareNote with empty email', () => {
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    const emailInput = screen.getByPlaceholderText('user@example.com')
-    fireEvent.change(emailInput, { target: { value: '' } })
-
-    const shareButton = screen.getByRole('button', { name: /add/i })
-    fireEvent.click(shareButton)
-
-    expect(shareNoteMock).not.toHaveBeenCalled()
-  })
-
-  it('does not call shareNote with whitespace-only email', () => {
-    render(<ShareNoteDialog open onOpenChange={vi.fn()} noteId="note-1" />)
-
-    const emailInput = screen.getByPlaceholderText('user@example.com')
-    fireEvent.change(emailInput, { target: { value: '   ' } })
-
-    const shareButton = screen.getByRole('button', { name: /add/i })
-    fireEvent.click(shareButton)
-
-    expect(shareNoteMock).not.toHaveBeenCalled()
+  it('asks before it takes away access', async () => {
+    list.mockResolvedValue([friend])
+    await open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove friend@example.com' }))
+    expect(removeCollaborator).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(removeCollaborator).toHaveBeenCalledWith('n1', 'u1'))
   })
 })

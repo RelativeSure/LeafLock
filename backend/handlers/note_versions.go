@@ -101,11 +101,11 @@ func (h *NotesHandler) GetNoteVersion(c *fiber.Ctx) error {
 	var createdAt time.Time
 	var createdBy string
 	err = h.db.QueryRow(context.Background(), `
-		SELECT nv.title_encrypted, nv.content_encrypted, nv.created_at, u.email_plaintext, k.key_encrypted
+		SELECT nv.title_encrypted, nv.content_encrypted, nv.created_at, COALESCE(u.email_plaintext, ''), k.key_encrypted
 		FROM note_versions nv
 		JOIN notes n ON nv.note_id = n.id
 		JOIN workspaces w ON n.workspace_id = w.id
-		JOIN users u ON nv.created_by = u.id
+		LEFT JOIN users u ON nv.created_by = u.id
 		LEFT JOIN note_keys k ON k.note_id = n.id AND k.user_id = w.owner_id AND k.key_epoch = nv.key_epoch
 		WHERE n.id = $1 AND nv.version_number = $2 AND w.owner_id = $3 AND n.deleted_at IS NULL`,
 		noteID, versionNumber, userID).Scan(&titleEnc, &contentEnc, &createdAt, &createdBy, &keyEnc)

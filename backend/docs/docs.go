@@ -122,6 +122,74 @@ const docTemplate = `{
                 }
             }
         },
+        "/account/key-pair": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Stores the key pair once; 409 if the account already has one, or has no account key yet",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Account"
+                ],
+                "summary": "Set the key pair for shared notes",
+                "parameters": [
+                    {
+                        "description": "Public key, and private key encrypted in the browser",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.KeyPairRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "409": {
+                        "description": "The account already has a key pair",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "Server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/account/keys": {
             "get": {
                 "security": [
@@ -135,7 +203,7 @@ const docTemplate = `{
                 "tags": [
                     "Account"
                 ],
-                "summary": "Get the encrypted account key",
+                "summary": "Get the account key and key pair",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -1640,6 +1708,13 @@ const docTemplate = `{
                             "additionalProperties": true
                         }
                     },
+                    "403": {
+                        "description": "Shared read-only (code READ_ONLY), or locked",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
                     "404": {
                         "description": "Note not found",
                         "schema": {
@@ -1648,7 +1723,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "The note has a new key (code KEY_CHANGED)",
+                        "description": "The note has a new key (code KEY_CHANGED) or a newer version (code NOTE_CHANGED)",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -1725,7 +1800,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get list of users who have access to a note",
+                "description": "Get the users the owner has shared a note with",
                 "produces": [
                     "application/json"
                 ],
@@ -1768,13 +1843,83 @@ const docTemplate = `{
             }
         },
         "/notes/{id}/collaborators/{userId}": {
-            "delete": {
+            "put": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
-                "description": "Remove a user's access to a shared note",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Collaboration"
+                ],
+                "summary": "Change a collaborator's permission",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Note ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "User ID",
+                        "name": "userId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "New permission",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.UpdateCollaboratorRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Note or collaborator not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/notes/{id}/collaborators/{userId}/remove": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The owner removes a user, optionally with a new note key, or a user leaves a note shared with them",
+                "consumes": [
+                    "application/json"
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -1796,6 +1941,14 @@ const docTemplate = `{
                         "name": "userId",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "New key for the note",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.RemoveCollaboratorRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -1807,14 +1960,21 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Invalid note ID or user ID",
+                        "description": "Invalid request",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
                         }
                     },
                     "404": {
-                        "description": "Note not found or collaboration not found",
+                        "description": "Note or collaborator not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "409": {
+                        "description": "The note or who it is shared with changed (code NOTE_CHANGED); nobody was removed",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -2166,7 +2326,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Share a note with another user by email and set permission level",
+                "description": "Share a note by email. The browser encrypts the note key for the public key from /notes/{id}/share/recipient.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2211,14 +2371,14 @@ const docTemplate = `{
                         }
                     },
                     "404": {
-                        "description": "Note or user not found",
+                        "description": "Note not found, or no account (code USER_NOT_FOUND)",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
                         }
                     },
                     "409": {
-                        "description": "Note already shared with user",
+                        "description": "Already shared (code ALREADY_SHARED), or the note or the person has a new key (code KEY_CHANGED)",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -2333,6 +2493,72 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "The note has a new key (code KEY_CHANGED)",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/notes/{id}/share/recipient": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Collaboration"
+                ],
+                "summary": "Find the person to share a note with",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Note ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Email address",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.RecipientRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.RecipientResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Note not found, or no account (code USER_NOT_FOUND)",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "409": {
+                        "description": "The person has no keys yet (code NO_KEYS)",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -4320,6 +4546,12 @@ const docTemplate = `{
             "properties": {
                 "account_key_encrypted": {
                     "type": "string"
+                },
+                "private_key_encrypted": {
+                    "type": "string"
+                },
+                "public_key": {
+                    "type": "string"
                 }
             }
         },
@@ -4347,6 +4579,17 @@ const docTemplate = `{
                 },
                 "user_email": {
                     "description": "Joined from users table",
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.CollaboratorKey": {
+            "type": "object",
+            "properties": {
+                "key_encrypted": {
                     "type": "string"
                 },
                 "user_id": {
@@ -4585,6 +4828,23 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.KeyPairRequest": {
+            "type": "object",
+            "required": [
+                "private_key_encrypted",
+                "public_key"
+            ],
+            "properties": {
+                "private_key_encrypted": {
+                    "description": "encrypted with the account key",
+                    "type": "string"
+                },
+                "public_key": {
+                    "description": "X25519",
+                    "type": "string"
+                }
+            }
+        },
         "handlers.KeyRotation": {
             "type": "object",
             "required": [
@@ -4594,10 +4854,20 @@ const docTemplate = `{
                 "version"
             ],
             "properties": {
+                "collaborators": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.CollaboratorKey"
+                    }
+                },
                 "content_encrypted": {
                     "type": "string"
                 },
                 "key_encrypted": {
+                    "type": "string"
+                },
+                "sender_public_key": {
+                    "description": "the owner's; needed with collaborators",
                     "type": "string"
                 },
                 "share_links": {
@@ -4692,6 +4962,39 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.RecipientRequest": {
+            "type": "object",
+            "required": [
+                "user_email"
+            ],
+            "properties": {
+                "user_email": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.RecipientResponse": {
+            "type": "object",
+            "properties": {
+                "public_key": {
+                    "type": "string"
+                },
+                "user_email": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.RemoveCollaboratorRequest": {
+            "type": "object",
+            "properties": {
+                "rotation": {
+                    "$ref": "#/definitions/handlers.KeyRotation"
+                }
+            }
+        },
         "handlers.RestoreNoteVersionRequest": {
             "type": "object",
             "required": [
@@ -4769,33 +5072,36 @@ const docTemplate = `{
         "handlers.ShareNoteRequest": {
             "type": "object",
             "required": [
+                "key_encrypted",
+                "key_epoch",
                 "permission",
+                "recipient_public_key",
+                "sender_public_key",
                 "user_email"
             ],
             "properties": {
-                "can_comment": {
-                    "type": "boolean"
-                },
-                "can_delete": {
-                    "type": "boolean"
-                },
-                "can_edit": {
-                    "type": "boolean"
-                },
-                "can_share": {
-                    "type": "boolean"
-                },
-                "expires_at": {
-                    "description": "ISO 8601 format",
+                "key_encrypted": {
+                    "description": "the note key, encrypted for the recipient's public key",
                     "type": "string"
+                },
+                "key_epoch": {
+                    "description": "which note key",
+                    "type": "integer"
                 },
                 "permission": {
                     "type": "string",
                     "enum": [
                         "read",
-                        "write",
-                        "admin"
+                        "write"
                     ]
+                },
+                "recipient_public_key": {
+                    "description": "the public key it was encrypted for",
+                    "type": "string"
+                },
+                "sender_public_key": {
+                    "description": "the owner's public key, whose private key encrypted it",
+                    "type": "string"
                 },
                 "user_email": {
                     "type": "string"
@@ -4813,12 +5119,28 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.UpdateCollaboratorRequest": {
+            "type": "object",
+            "required": [
+                "permission"
+            ],
+            "properties": {
+                "permission": {
+                    "type": "string",
+                    "enum": [
+                        "read",
+                        "write"
+                    ]
+                }
+            }
+        },
         "handlers.UpdateNoteRequest": {
             "type": "object",
             "required": [
                 "content_encrypted",
                 "key_epoch",
-                "title_encrypted"
+                "title_encrypted",
+                "version"
             ],
             "properties": {
                 "content_encrypted": {
@@ -4830,6 +5152,10 @@ const docTemplate = `{
                 "is_pinned": {
                     "type": "boolean"
                 },
+                "keep_replaced": {
+                    "description": "always keep the replaced state in the history",
+                    "type": "boolean"
+                },
                 "key_epoch": {
                     "description": "which note key encrypted this; 409 KEY_CHANGED if it isn't the current one",
                     "type": "integer"
@@ -4839,6 +5165,10 @@ const docTemplate = `{
                 },
                 "title_encrypted": {
                     "type": "string"
+                },
+                "version": {
+                    "description": "the note's version this edit started from; 409 NOTE_CHANGED if there is a newer one",
+                    "type": "integer"
                 }
             }
         },

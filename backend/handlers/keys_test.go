@@ -36,6 +36,7 @@ func keysTestApp(pool *pgxpool.Pool) func(t *testing.T, as uuid.UUID, method, pa
 		})
 		app.Get("/account/keys", account.GetKeys)
 		app.Put("/account/keys", account.SetKeys)
+		app.Put("/account/key-pair", account.SetKeyPair)
 		app.Get("/account/export", account.ExportData)
 		app.Get("/notes", notes.GetNotes)
 		app.Get("/notes/trash", notes.GetTrash)
@@ -80,6 +81,34 @@ func TestAccountKeyIsStoredOnce(t *testing.T) {
 
 	_, body = call(t, userID, "GET", "/account/keys", nil)
 	require.Equal(t, b64(testEncryptedKey), body["account_key_encrypted"])
+}
+
+func TestKeyPairIsStoredOnce(t *testing.T) {
+	pool, _, userID := versionsTestNote(t)
+	call := keysTestApp(pool)
+	public := b64(make([]byte, publicKeySize))
+	pair := fiber.Map{"public_key": public, "private_key_encrypted": b64(testEncryptedKey)}
+
+	status, _ := call(t, userID, "PUT", "/account/key-pair", pair)
+	require.Equal(t, 409, status, "there is no account key to encrypt it with yet")
+	status, _ = call(t, userID, "PUT", "/account/keys", fiber.Map{"account_key_encrypted": b64(testEncryptedKey)})
+	require.Equal(t, 201, status)
+
+	for name, bad := range map[string]fiber.Map{
+		"short public key":  {"public_key": b64([]byte("short")), "private_key_encrypted": b64(testEncryptedKey)},
+		"plain private key": {"public_key": public, "private_key_encrypted": b64(make([]byte, 32))},
+	} {
+		status, _ = call(t, userID, "PUT", "/account/key-pair", bad)
+		require.Equal(t, 400, status, name)
+	}
+	status, _ = call(t, userID, "PUT", "/account/key-pair", pair)
+	require.Equal(t, 201, status)
+	status, _ = call(t, userID, "PUT", "/account/key-pair", pair)
+	require.Equal(t, 409, status, "replacing it would lose the notes shared with the user")
+
+	_, body := call(t, userID, "GET", "/account/keys", nil)
+	require.Equal(t, public, body["public_key"])
+	require.Equal(t, b64(testEncryptedKey), body["private_key_encrypted"])
 }
 
 func TestCreateNoteNeedsAnEncryptedKey(t *testing.T) {
@@ -132,7 +161,7 @@ func TestNoteKeyComesWithTheNote(t *testing.T) {
 
 	// The first save keeps the old state as version 1
 	status, _ = call(t, userID, "PUT", path, fiber.Map{
-		"title_encrypted": b64([]byte("t2")), "content_encrypted": b64([]byte("c2")), "key_epoch": 1,
+		"title_encrypted": b64([]byte("t2")), "content_encrypted": b64([]byte("c2")), "key_epoch": 1, "version": 1,
 	})
 	require.Equal(t, 200, status)
 	_, body = call(t, userID, "GET", path+"/versions/1", nil)

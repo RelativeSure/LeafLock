@@ -73,17 +73,6 @@ vi.mock('@/hooks/use-decrypted-notes', () => ({
   })),
 }))
 
-vi.mock('@/lib/collaboration-context', () => ({
-  useCollaboration: vi.fn(() => ({
-    getSessionUsers: vi.fn(() => []),
-    joinSession: vi.fn(),
-    leaveSession: vi.fn(),
-    shareNote: vi.fn(() => Promise.resolve()),
-    unshareNote: vi.fn(() => Promise.resolve()),
-    getSharedUsers: vi.fn(() => []),
-  })),
-}))
-
 vi.mock('sonner', () => ({
   toast: {
     success: vi.fn(),
@@ -105,16 +94,6 @@ vi.mock('date-fns', () => ({
 describe('Dashboard Components Basic Render Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-  })
-
-  describe('CollaborationBar', () => {
-    it('should render without crashing', async () => {
-      const { CollaborationBar } = await import('../collaboration-bar')
-
-      expect(() => {
-        render(<CollaborationBar noteId="test-note" />)
-      }).not.toThrow()
-    })
   })
 
   describe('EncryptionUnlockDialog', () => {
@@ -152,28 +131,7 @@ describe('Dashboard Components Basic Render Tests', () => {
     })
   })
 
-  describe('ShareNoteDialog', () => {
-    it('should render without crashing', async () => {
-      const { ShareNoteDialog } = await import('../share-note-dialog')
-
-      expect(() => {
-        render(<ShareNoteDialog open={true} onOpenChange={vi.fn()} noteId="test-note" />)
-      }).not.toThrow()
-    })
-  })
-
   describe('Props Validation', () => {
-    it('should handle different prop combinations for CollaborationBar', async () => {
-      const { CollaborationBar } = await import('../collaboration-bar')
-
-      const { rerender } = render(<CollaborationBar noteId="note-1" />)
-
-      rerender(<CollaborationBar noteId="note-2" />)
-      rerender(<CollaborationBar noteId="note-3" />)
-
-      expect(true).toBe(true)
-    })
-
     it('should handle open/close states for dialogs', async () => {
       const { EncryptionUnlockDialog } = await import('../encryption-unlock-dialog')
 

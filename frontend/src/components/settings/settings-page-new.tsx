@@ -12,6 +12,7 @@ import { UserAvatar } from '@/components/ui/user-avatar'
 import { useAuthStore } from '@/stores/authStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useNotesStore } from '@/stores/notesStore'
+import { isSharedWithMe } from '@/lib/note-access'
 import { useTemplatesStore } from '@/stores/templatesStore'
 import { useToast } from '@/hooks/use-toast'
 import { Label } from '@/components/ui/label'
@@ -33,6 +34,7 @@ import { useEncryption } from '@/lib/encryption-context'
 import { authService } from '@/services/api'
 import { AccountActivity } from './account-activity'
 import { DeleteAccount } from './delete-account'
+import { SharingKeyCard } from './sharing-key-card'
 import { TwoFactorAuth } from './two-factor-auth'
 
 interface SettingsSearchParams {
@@ -45,6 +47,7 @@ export function SettingsPage() {
   const { isUnlocked } = useEncryption()
   const { settings, updateSettings } = useSettingsStore()
   const { notes, folders, tags, createNote, createFolder, createTag } = useNotesStore()
+  const ownNotes = (notes || []).filter((note) => !isSharedWithMe(note))
   const { templates, createTemplate } = useTemplatesStore()
   const { toast } = useToast()
   const search = useSearch({ strict: false }) as SettingsSearchParams
@@ -76,7 +79,7 @@ export function SettingsPage() {
         email: user?.email,
         name: user?.name,
       },
-      notes: (notes || []).map((note) => ({
+      notes: ownNotes.map((note) => ({
         ...note,
         encrypted: note.encrypted || false,
       })),
@@ -346,6 +349,8 @@ export function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      <SharingKeyCard />
 
       <TwoFactorAuth />
 

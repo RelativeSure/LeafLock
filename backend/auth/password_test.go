@@ -606,8 +606,12 @@ func (suite *PasswordManagerTestSuite) TestCompletePasswordReset_Success() {
 	mockTx := &MockTx{}
 	suite.mockDB.On("Begin", mock.Anything).Return(mockTx, nil)
 	mockTx.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return strings.Contains(sql, "UPDATE users") && strings.Contains(sql, "account_key_encrypted = NULL")
+		return strings.Contains(sql, "UPDATE users") && strings.Contains(sql, "account_key_encrypted = NULL") &&
+			strings.Contains(sql, "public_key = NULL")
 	}), mock.Anything, mock.Anything, userID).Return(int64(1), nil)
+	mockTx.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
+		return strings.Contains(sql, "DELETE FROM collaborations") || strings.Contains(sql, "DELETE FROM note_keys")
+	}), userID).Return(int64(1), nil).Twice()
 	mockTx.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
 		return strings.Contains(sql, "UPDATE password_reset_tokens")
 	}), userID).Return(int64(1), nil)

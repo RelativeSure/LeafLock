@@ -1,59 +1,31 @@
 /**
  * Editor for the selected note. It decrypts the note in the browser and
  * autosaves 500ms after the last edit, encrypting title and content first.
- * The toolbar holds pin, tags, version history, move to folder, save as
- * template, duplicate and move to trash. A draft is stored on its first save (#807).
+ * The toolbar holds pin, tags and the note's actions. A draft is stored on its
+ * first save (#807). When the server has newer text than this editor started
+ * from, autosave stops and the user chooses which text to keep (#837).
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { isDraftNoteId, useNotesStore } from '../../stores/notesStore'
+import { NoteConflictError, isDraftNoteId, useNotesStore } from '../../stores/notesStore'
+import { useNoteRefresh } from '@/hooks/use-note-refresh'
+import { isReadOnly, isSharedWithMe } from '@/lib/note-access'
 import { useEncryption } from '@/lib/encryption-context'
 import { toast } from 'sonner'
 import { moveToTrashWithUndo } from '@/stores/trashWithUndo'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
-import {
-  Lock,
-  TagIcon,
-  MoreVertical,
-  Trash2,
-  Copy,
-  FileText,
-  X,
-  Plus,
-  ShieldCheck,
-  Pin,
-  History,
-  FolderInput,
-  Link2,
-} from 'lucide-react'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { moveNoteToFolder } from '@/stores/moveToFolder'
+import { Lock, TagIcon, FileText, X, ShieldCheck } from 'lucide-react'
 import { onBeforeLock } from '@/stores/unlockStore'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
-import { Label } from '@/components/ui/label'
 import { SaveTemplateDialog } from './save-template-dialog'
 import { VersionHistoryDialog } from './version-history-dialog'
 import { ShareLinkDialog } from './share-link-dialog'
-// Temporarily disable collaboration bar to isolate post-login crash
+import { ShareNoteDialog } from './share-note-dialog'
+import { SharedNoteBar } from './shared-note-bar'
+import { NoteActionsMenu } from './note-actions-menu'
+import { NoteOwnerTools } from './note-owner-tools'
+import { NoteConflictAlert } from './note-conflict-alert'
 import { EncryptionUnlockDialog } from './encryption-unlock-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 // Temporarily disable version history dialog to isolate post-login crash
@@ -82,39 +54,61 @@ const timestampTitle = () =>
     minute: '2-digit',
   })
 
+const saveErrorMessage = (error: unknown) =>
+  (error as { code?: string })?.code === 'READ_ONLY'
+    ? 'You can only read this note now. Copy your text to keep it.'
+    : 'Failed to save note'
+
+type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
+
+function SaveStatusText({ status, hasConflict }: { status: SaveStatus; hasConflict: boolean }) {
+  return (
+    <span
+      role="status"
+      aria-live="polite"
+      className={`text-xs whitespace-nowrap ${
+        status === 'error' ? 'text-destructive' : 'text-muted-foreground'
+      }`}
+    >
+      {status === 'saving' && 'Saving…'}
+      {status === 'saved' && 'Saved'}
+      {status === 'error' && (hasConflict ? 'Not saved' : 'Save failed')}
+    </span>
+  )
+}
+
 export function NoteEditor() {
   // Store and context integration
   const {
     selectedNote,
     updateNote,
     selectNote,
-    tags,
-    folders = [],
-    createTag,
     isCreatingNote,
     saveDraftNote,
     createNote,
     noteReloadToken,
+    loadLatest,
   } = useNotesStore()
   // A draft exists only in memory until its first autosave (#807).
   const isDraft = isDraftNoteId(selectedNote?.id)
+  const sharedWithMe = isSharedWithMe(selectedNote)
+  const readOnly = isReadOnly(selectedNote)
   const { isUnlocked, decryptNote } = useEncryption()
 
   const [title, setTitle] = useState('')
   const [displayContent, setDisplayContent] = useState('')
   const [noteTags, setNoteTags] = useState<string[]>([])
-  const [isAddingTag, setIsAddingTag] = useState(false)
-  const [newTagName, setNewTagName] = useState('')
   const [isSaveTemplateOpen, setIsSaveTemplateOpen] = useState(false)
   const [isHistoryOpen, setIsHistoryOpen] = useState(false)
   const [isShareOpen, setIsShareOpen] = useState(false)
+  const [isSharePeopleOpen, setIsSharePeopleOpen] = useState(false)
   const [isUnlockDialogOpen, setIsUnlockDialogOpen] = useState(false)
   // Whether the tab was unlocked the last time a note was set up (see below)
   const wasUnlockedRef = useRef(false)
   const [isDecrypting, setIsDecrypting] = useState(false)
   const [decryptError, setDecryptError] = useState('')
   // Save state shown in the toolbar for the note on screen
-  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle')
 
   /**
    * Refs, read by effects and cleanups without re-rendering:
@@ -142,7 +136,17 @@ export function NoteEditor() {
   // saves are running, and the latest runSave (for effects with stale closures).
   const pendingSaveRef = useRef<SaveSnapshot | null>(null)
   const savesInFlightRef = useRef(0)
-  const runSaveRef = useRef<((snap: SaveSnapshot, flush: boolean) => Promise<void>) | null>(null)
+  const runSaveRef = useRef<
+    ((snap: SaveSnapshot, flush: boolean, overwrite?: boolean) => Promise<void>) | null
+  >(null)
+  // The note was changed elsewhere: autosave waits for the user's choice. The
+  // ref is for saves, which run outside rendering.
+  const [hasConflict, setHasConflict] = useState(false)
+  const conflictRef = useRef(false)
+  const setConflict = (conflict: boolean) => {
+    conflictRef.current = conflict
+    setHasConflict(conflict)
+  }
   const lastSavedRef = useRef<{ title: string; content: string; tagsKey: string }>({
     title: '',
     content: '',
@@ -277,6 +281,7 @@ export function NoteEditor() {
       return
     }
     setSaveStatus('idle')
+    setConflict(false)
     if (selectedNote) {
       setNoteTags(selectedNote.tags || [])
 
@@ -334,13 +339,52 @@ export function NoteEditor() {
 
   // A note with content but no title gets the current time as its title. Set
   // while rendering, not in an effect: the condition is false once it is set.
-  if (selectedNote && needsDefaultTitle(title, displayContent)) setTitle(timestampTitle())
+  if (selectedNote && !readOnly && needsDefaultTitle(title, displayContent)) {
+    setTitle(timestampTitle())
+  }
+
+  /**
+   * The note was changed elsewhere and the user left without choosing: save
+   * their text. The server keeps the other one in the note's history.
+   */
+  const saveUnattended = async ({ noteId, title, content, tags }: SaveSnapshot) => {
+    conflictRef.current = false
+    savesInFlightRef.current += 1
+    try {
+      await updateNote(noteId, { title, content, tags }, { overwrite: true })
+      toast.info('The note was also changed somewhere else. That text is in its version history.')
+    } catch (err) {
+      logger.error('[Editor] Failed to save note:', err)
+      toast.error(saveErrorMessage(err))
+    } finally {
+      savesInFlightRef.current -= 1
+    }
+  }
+
+  /** Ask the user which text to keep, or keep theirs if the note is no longer on screen. */
+  const handleConflict = async (snap: SaveSnapshot, isShown: boolean) => {
+    if (!isShown || !mountedRef.current) return saveUnattended(snap)
+    pendingSaveRef.current ??= snap
+    setConflict(true)
+    setSaveStatus('error')
+  }
+
+  const isLastSaved = (title: string, content: string, tagsKey: string) => {
+    const saved = lastSavedRef.current
+    return saved.title === title && saved.content === content && saved.tagsKey === tagsKey
+  }
 
   // Save one snapshot of the editor. With flush=true the user has already left
   // the note (#809): another note may be on screen, so don't touch the title
   // input or the last-saved snapshot, which now belong to that note. All ref
   // checks happen before the first await, while they still describe snap.
-  const runSave = async (snap: SaveSnapshot, flush: boolean) => {
+  const runSave = async (snap: SaveSnapshot, flush: boolean, overwrite = false) => {
+    if (conflictRef.current && !overwrite) {
+      // Wait for the user's choice, but keep the edit in case they leave
+      if (!flush) pendingSaveRef.current ??= snap
+      else await saveUnattended(snap)
+      return
+    }
     if (!flush) {
       if (!mountedRef.current) return
       // Don't save while decrypting to avoid race conditions
@@ -355,29 +399,12 @@ export function NoteEditor() {
     if (!trimmedTitle && !trimmedContent) return
 
     // Auto-generate title from timestamp if title is empty but content exists
-    let finalTitle = trimmedTitle
-    if (!finalTitle) {
-      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
-      finalTitle = new Date().toLocaleString('en-US', {
-        timeZone,
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-      if (!flush) setTitle(finalTitle)
-    }
+    const finalTitle = trimmedTitle || timestampTitle()
+    if (!trimmedTitle && !flush) setTitle(finalTitle)
 
     // Skip if unchanged vs last saved snapshot (by plaintext)
     const tagsKey = snap.tags.slice().sort().join('|')
-    if (
-      lastSavedRef.current.title === finalTitle &&
-      lastSavedRef.current.content === trimmedContent &&
-      lastSavedRef.current.tagsKey === tagsKey
-    ) {
-      return
-    }
+    if (!overwrite && isLastSaved(finalTitle, trimmedContent, tagsKey)) return
 
     // Only report on saves for the note that is on screen
     const isShown = (id: string) => !flush && prevNoteIdRef.current === id
@@ -397,20 +424,24 @@ export function NoteEditor() {
         savedId = saved.id
       } else {
         // updateNote encrypts the title and content
-        await updateNote(snap.noteId, {
-          title: finalTitle,
-          content: snap.content,
-          tags: snap.tags,
-        })
+        await updateNote(
+          snap.noteId,
+          { title: finalTitle, content: snap.content, tags: snap.tags },
+          { overwrite }
+        )
       }
       if (!flush) {
         lastSavedRef.current = { title: finalTitle, content: trimmedContent, tagsKey }
       }
       if (isShown(savedId) || isShown(snap.noteId)) setSaveStatus('saved')
     } catch (err) {
+      if (err instanceof NoteConflictError) {
+        await handleConflict({ ...snap, title: finalTitle }, isShown(snap.noteId))
+        return
+      }
       logger.error('[Editor] Failed to save note:', err)
       if (isShown(snap.noteId)) setSaveStatus('error')
-      toast.error('Failed to save note', { duration: 3000 })
+      toast.error(saveErrorMessage(err), { duration: 3000 })
     } finally {
       savesInFlightRef.current -= 1
     }
@@ -443,6 +474,43 @@ export function NoteEditor() {
     }
   }, [title, displayContent, noteTags, selectedNote?.id])
 
+  /** The editor holds text the server doesn't have. */
+  const hasEdits = () => {
+    // Still decrypting: the editor doesn't show this note yet
+    if (isSyncingRef.current.syncing) return false
+    if (conflictRef.current || savesInFlightRef.current > 0) return true
+    const saved = lastSavedRef.current
+    return (
+      userEditedRef.current &&
+      (title.trim() !== saved.title || displayContent.trim() !== saved.content)
+    )
+  }
+  useNoteRefresh(selectedNote && !isDraft && isUnlocked ? selectedNote.id : null, {
+    shared: sharedWithMe || Boolean(selectedNote?.isShared),
+    hasEdits,
+  })
+
+  const handleKeepMine = () => {
+    if (!selectedNote) return
+    pendingSaveRef.current = null
+    setConflict(false)
+    const { id: noteId, folderId } = selectedNote
+    void runSave({ noteId, folderId, title, content: displayContent, tags: noteTags }, false, true)
+  }
+
+  const handleLoadOther = async () => {
+    if (!selectedNote) return
+    try {
+      await loadLatest(selectedNote.id)
+      // The editor decrypts the note again, which also clears the conflict
+      pendingSaveRef.current = null
+      userEditedRef.current = false
+    } catch (error) {
+      logger.error('Failed to load the other version:', error)
+      toast.error('Could not load the note')
+    }
+  }
+
   const handleUnlock = () => {
     // Trigger re-decryption by updating the effect dependency
     if (selectedNote) {
@@ -466,15 +534,6 @@ export function NoteEditor() {
   const handleAddTag = (tagName: string) => {
     if (!noteTags.includes(tagName)) {
       setNoteTags([...noteTags, tagName])
-    }
-    setIsAddingTag(false)
-  }
-
-  const handleCreateAndAddTag = async () => {
-    if (newTagName.trim()) {
-      const tag = await createTag({ name: newTagName.trim() })
-      handleAddTag(tag.name)
-      setNewTagName('')
     }
   }
 
@@ -523,149 +582,37 @@ export function NoteEditor() {
 
   return (
     <div className="flex-1 flex flex-col h-full bg-background">
+      {sharedWithMe && <SharedNoteBar key={selectedNote.id} note={selectedNote} />}
       {/* Toolbar - Responsive */}
       <div className="border-b border-border p-2 sm:p-4 flex items-center justify-between gap-2 sm:gap-4 flex-shrink-0 overflow-x-auto">
         <div className="flex items-center gap-2 flex-1 flex-wrap">
-          <Button
-            variant={selectedNote.pinned ? 'default' : 'outline'}
-            disabled={isDraft}
-            size="sm"
-            onClick={handleTogglePin}
-            className="gap-2"
-          >
-            <Pin className="h-4 w-4" />
-            {selectedNote.pinned ? 'Pinned' : 'Pin'}
-          </Button>
-
-          <Dialog open={isAddingTag} onOpenChange={setIsAddingTag}>
-            <DialogTrigger asChild>
-              <Button variant="outline" size="sm" className="gap-2 bg-transparent">
-                <TagIcon className="h-4 w-4" />
-                Add Tag
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Add Tags</DialogTitle>
-              </DialogHeader>
-              <div className="space-y-4">
-                <div className="space-y-2">
-                  <Label>Existing Tags</Label>
-                  <div className="flex flex-wrap gap-2">
-                    {(tags || []).map((tag) => (
-                      <Button
-                        key={tag.id}
-                        variant={noteTags.includes(tag.name) ? 'default' : 'outline'}
-                        size="sm"
-                        onClick={() => handleAddTag(tag.name)}
-                      >
-                        {tag.name}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="new-tag">Create New Tag</Label>
-                  <div className="flex gap-2">
-                    <Input
-                      id="new-tag"
-                      value={newTagName}
-                      onChange={(e) => setNewTagName(e.target.value)}
-                      placeholder="Tag name"
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          handleCreateAndAddTag()
-                        }
-                      }}
-                    />
-                    <Button onClick={handleCreateAndAddTag}>
-                      <Plus className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            </DialogContent>
-          </Dialog>
+          {!sharedWithMe && (
+            <NoteOwnerTools
+              pinned={Boolean(selectedNote.pinned)}
+              isDraft={isDraft}
+              noteTags={noteTags}
+              onTogglePin={handleTogglePin}
+              onAddTag={handleAddTag}
+            />
+          )}
         </div>
 
         <div className="flex items-center gap-2">
-          <span
-            role="status"
-            aria-live="polite"
-            className={`text-xs whitespace-nowrap ${
-              saveStatus === 'error' ? 'text-destructive' : 'text-muted-foreground'
-            }`}
-          >
-            {saveStatus === 'saving' && 'Saving…'}
-            {saveStatus === 'saved' && 'Saved'}
-            {saveStatus === 'error' && 'Save failed'}
-          </span>
-          {/* Links are in the menu. No button for sharing with a person yet:
-              nothing gives them the note's key (#837). */}
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" aria-label="Note actions">
-                <MoreVertical className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={handleDuplicate} disabled={isDraft}>
-                <Copy className="h-4 w-4 mr-2" />
-                Duplicate
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={isDraft}
-                onClick={() => {
-                  // Whoever opens the link gets the note as it is saved
-                  void settleSaves().then(() => setIsShareOpen(true))
-                }}
-              >
-                <Link2 className="h-4 w-4 mr-2" />
-                Share by link
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setIsSaveTemplateOpen(true)}>
-                <FileText className="h-4 w-4 mr-2" />
-                Save as Template
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={isDraft}
-                onClick={() => {
-                  // Let pending saves land first: the latest edit may be what
-                  // turns the previous text into a version
-                  void settleSaves().then(() => setIsHistoryOpen(true))
-                }}
-              >
-                <History className="h-4 w-4 mr-2" />
-                Version history
-              </DropdownMenuItem>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger disabled={isDraft}>
-                  <FolderInput className="h-4 w-4 mr-2" />
-                  Move to folder
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  <DropdownMenuRadioGroup
-                    value={selectedNote.folderId ?? ''}
-                    onValueChange={(value) => moveNoteToFolder(selectedNote.id, value || null)}
-                  >
-                    <DropdownMenuRadioItem value="">No folder</DropdownMenuRadioItem>
-                    {folders.map((folder) => (
-                      <DropdownMenuRadioItem key={folder.id} value={folder.id}>
-                        {folder.name}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={handleDelete} className="text-destructive">
-                <Trash2 className="h-4 w-4 mr-2" />
-                Move to Trash
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <SaveStatusText status={saveStatus} hasConflict={hasConflict} />
+          <NoteActionsMenu
+            note={selectedNote}
+            isDraft={isDraft}
+            isOwner={!sharedWithMe}
+            onDuplicate={handleDuplicate}
+            onSaveTemplate={() => setIsSaveTemplateOpen(true)}
+            // These show or send the note as it is saved, so let pending saves
+            // land first. For the history, the latest edit may be what turns
+            // the previous text into a version.
+            onSharePeople={() => void settleSaves().then(() => setIsSharePeopleOpen(true))}
+            onShareLink={() => void settleSaves().then(() => setIsShareOpen(true))}
+            onHistory={() => void settleSaves().then(() => setIsHistoryOpen(true))}
+            onDelete={handleDelete}
+          />
         </div>
       </div>
 
@@ -677,8 +624,16 @@ export function NoteEditor() {
           </Alert>
         )}
 
+        {hasConflict && (
+          <NoteConflictAlert
+            onKeepMine={handleKeepMine}
+            onLoadOther={() => void handleLoadOther()}
+          />
+        )}
+
         <Input
           value={title}
+          readOnly={readOnly}
           onChange={(e) => {
             setTitle(e.target.value)
             // Title-only edits must autosave too
@@ -727,6 +682,7 @@ export function NoteEditor() {
             }}
             placeholder="Start writing your note... Type [[ to link another note."
             disabled={isCreatingNote}
+            readOnly={readOnly}
           />
         </div>
 
@@ -741,10 +697,16 @@ export function NoteEditor() {
         tags={noteTags}
       />
 
-      {selectedNote && !isDraft && (
+      {!isDraft && !sharedWithMe && (
         <>
+          <ShareNoteDialog
+            key={`people-${selectedNote.id}`}
+            noteId={selectedNote.id}
+            open={isSharePeopleOpen}
+            onOpenChange={setIsSharePeopleOpen}
+          />
           <ShareLinkDialog
-            key={selectedNote.id}
+            key={`link-${selectedNote.id}`}
             noteId={selectedNote.id}
             open={isShareOpen}
             onOpenChange={setIsShareOpen}

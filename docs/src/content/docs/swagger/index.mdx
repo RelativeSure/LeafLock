@@ -126,10 +126,12 @@ Each endpoint includes:
     - `POST /notes/{id}/versions/{version}` - Restore note version
 
     **Collaboration**:
-    - `GET /notes/shared` - List shared notes
+    - `GET /collaborations` - List notes shared with the user
+    - `POST /notes/{id}/share/recipient` - Find the person to share with
     - `POST /notes/{id}/share` - Share note
     - `GET /notes/{id}/collaborators` - Get note collaborators
-    - `DELETE /notes/{id}/collaborators/{userId}` - Remove collaborator
+    - `PUT /notes/{id}/collaborators/{userId}` - Change permission
+    - `POST /notes/{id}/collaborators/{userId}/remove` - Remove collaborator
 
     **Import/Export**:
     - `POST /notes/import` - Import note
