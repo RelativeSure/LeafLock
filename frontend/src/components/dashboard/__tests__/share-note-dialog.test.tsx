@@ -5,7 +5,7 @@ import { EncryptionLockedError, publicKeyCode } from '@/lib/encryption-utils'
 import { socialService } from '@/services/api'
 import { authService } from '@/services/api/authService'
 import { getPeople, removeCollaborator, shareNoteWith } from '@/stores/collaborators'
-import { NewKeyRefusedError } from '@/stores/contactKeys'
+import { PeopleRefusedError } from '@/stores/contactKeys'
 
 vi.mock('@/stores/collaborators', () => ({
   getPeople: vi.fn(),
@@ -19,7 +19,8 @@ const friend = {
   permission: 'read' as const,
   publicKey: btoa('f'.repeat(32)),
   contactKeyEncrypted: 'sealed',
-  rememberedKey: btoa('f'.repeat(32)),
+  accessProof: 'proof',
+  keyWithAccess: btoa('f'.repeat(32)),
 }
 const refused = (code: string, status: number, message = code) =>
   Object.assign(new Error(message), { code, status })
@@ -68,7 +69,7 @@ describe('ShareNoteDialog', () => {
 
   it.each([
     ['unlocking', new EncryptionLockedError()],
-    ['accepting a new key', new NewKeyRefusedError()],
+    ['confirming someone', new PeopleRefusedError()],
   ])('stays quiet when the user cancels %s', async (_what, error) => {
     vi.mocked(shareNoteWith).mockRejectedValue(error)
     await open()
@@ -77,7 +78,7 @@ describe('ShareNoteDialog', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('shows the code of the remembered key and says when the server has another', async () => {
+  it('shows the code of the key with access and says when the server has another', async () => {
     const other = btoa('e'.repeat(32))
     list.mockResolvedValue({ people: [{ ...friend, publicKey: other }], lostAccess: [] })
     await open()

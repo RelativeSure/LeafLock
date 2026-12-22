@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import {
   DecryptionError,
   EncryptionLockedError,
+  createAccessProof,
   createAccountKey,
   createKeyPair,
   createShareLinkKeys,
@@ -14,6 +15,7 @@ import {
   encryptNewNote,
   encryptNoteKeyFor,
   encryptNoteChanges,
+  openAccessProof,
   openAccountKey,
   openContactKey,
   openOwnerLink,
@@ -236,6 +238,27 @@ describe('account and note keys', () => {
     await expect(openContactKey('friend@example.com', sealed)).rejects.toBeInstanceOf(
       DecryptionError
     )
+  })
+
+  it('proves access for one note, one key epoch, one address and one account only', async () => {
+    const [owner, friend, stranger] = [await person(), await person(), await person()]
+    owner.signIn()
+    const grant = { noteId: 'n1', keyEpoch: 2, email: 'Friend@Example.com' }
+    const proof = await createAccessProof(grant, friend.publicKey)
+    expect(atob(proof)).toHaveLength(72)
+    await expect(openAccessProof({ ...grant, email: 'friend@example.com ' }, proof)).resolves.toBe(
+      friend.publicKey
+    )
+    for (const other of [{ noteId: 'n2' }, { keyEpoch: 3 }, { email: 'other@example.com' }]) {
+      await expect(openAccessProof({ ...grant, ...other }, proof)).rejects.toBeInstanceOf(
+        DecryptionError
+      )
+    }
+    // The remembered key is no proof of access
+    const remembered = await encryptContactKey(grant.email, friend.publicKey)
+    await expect(openAccessProof(grant, remembered)).rejects.toBeInstanceOf(DecryptionError)
+    stranger.signIn()
+    await expect(openAccessProof(grant, proof)).rejects.toBeInstanceOf(DecryptionError)
   })
 
   it('gives every public key its own code', async () => {

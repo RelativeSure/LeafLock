@@ -262,6 +262,10 @@ UPDATE collaborations SET permission = 'write' WHERE permission = 'admin';
 ALTER TABLE collaborations DROP CONSTRAINT IF EXISTS collaborations_permission_check;
 ALTER TABLE collaborations ALTER COLUMN permission SET NOT NULL;
 ALTER TABLE collaborations ADD CONSTRAINT collaborations_permission_check CHECK (permission IN ('read', 'write'));
+-- Made by the owner's browser when it gives someone access, for this note and
+-- note key, encrypted with the account key. The browser asks before it gives a
+-- new note key to someone without one (#1001).
+ALTER TABLE collaborations ADD COLUMN IF NOT EXISTS access_proof BYTEA;
 -- Collaborators' saves make versions; deleting their account must not fail on them
 DO $$
 BEGIN

@@ -62,6 +62,8 @@ type ShareNoteRequest struct {
 	KeyEpoch           int    `json:"key_epoch" validate:"required"`            // which note key
 	// recipient_public_key encrypted with the owner's account key, to compare next time
 	ContactKeyEncrypted string `json:"contact_key_encrypted" validate:"required"`
+	// recipient_public_key again, encrypted for this note and note key; see collaborations.access_proof
+	AccessProof string `json:"access_proof" validate:"required"`
 }
 
 // CollaborationResponse is a person the owner shares a note with.
@@ -75,6 +77,7 @@ type CollaborationResponse struct {
 	CreatedAt  string  `json:"created_at"`
 	// The public key the owner used, encrypted with the owner's account key
 	ContactKeyEncrypted *string `json:"contact_key_encrypted"`
+	AccessProof         *string `json:"access_proof"`
 }
 
 // LostAccessResponse is a person who lost access to a note by resetting their password.
@@ -212,6 +215,10 @@ func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
 	if !ok {
 		return c.Status(400).JSON(fiber.Map{"error": errInvalidContactKey})
 	}
+	proof, ok := decodeKey(req.AccessProof)
+	if !ok {
+		return c.Status(400).JSON(fiber.Map{"error": errInvalidProof})
+	}
 
 	ctx := context.Background()
 	if !h.ownsNote(ctx, noteID, userID) {
@@ -245,9 +252,9 @@ func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
 		), regained AS (
 			DELETE FROM lost_access WHERE user_id = $3 AND note_id IN (SELECT id FROM note)
 		)
-		INSERT INTO collaborations (note_id, user_id, permission)
-		SELECT id, $3, $7 FROM note
-		RETURNING id`, noteID, req.KeyEpoch, targetUserID, recipientKey, key, userID, req.Permission, senderKey, contactKey).Scan(&collaborationID)
+		INSERT INTO collaborations (note_id, user_id, permission, access_proof)
+		SELECT id, $3, $7, $10 FROM note
+		RETURNING id`, noteID, req.KeyEpoch, targetUserID, recipientKey, key, userID, req.Permission, senderKey, contactKey, proof).Scan(&collaborationID)
 
 	var pgErr *pgconn.PgError
 	switch {
@@ -338,7 +345,7 @@ func (h *CollaborationHandler) GetCollaborators(c *fiber.Ctx) error {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch collaborators"})
 	}
 	rows, err := h.db.Query(ctx, `
-		SELECT c.id, c.user_id, u.email_plaintext, c.permission, u.public_key, c.created_at, k.public_key_encrypted
+		SELECT c.id, c.user_id, u.email_plaintext, c.permission, u.public_key, c.created_at, k.public_key_encrypted, c.access_proof
 		FROM collaborations c
 		JOIN users u ON c.user_id = u.id
 		LEFT JOIN contact_keys k ON k.user_id = $2 AND k.contact_id = c.user_id
@@ -353,15 +360,16 @@ func (h *CollaborationHandler) GetCollaborators(c *fiber.Ctx) error {
 	for rows.Next() {
 		collab := CollaborationResponse{NoteID: noteID.String()}
 		var id, collaboratorID uuid.UUID
-		var publicKey, contactKey []byte
+		var publicKey, contactKey, proof []byte
 		var createdAt time.Time
-		if err := rows.Scan(&id, &collaboratorID, &collab.UserEmail, &collab.Permission, &publicKey, &createdAt, &contactKey); err != nil {
+		if err := rows.Scan(&id, &collaboratorID, &collab.UserEmail, &collab.Permission, &publicKey, &createdAt, &contactKey, &proof); err != nil {
 			return failed(err)
 		}
 		collab.ID = id.String()
 		collab.UserID = collaboratorID.String()
 		collab.PublicKey = encodeKey(publicKey)
 		collab.ContactKeyEncrypted = encodeKey(contactKey)
+		collab.AccessProof = encodeKey(proof)
 		collab.CreatedAt = createdAt.Format(time.RFC3339)
 		collaborators = append(collaborators, collab)
 	}

@@ -1,8 +1,13 @@
 import { contentService, socialService } from '@/services/api'
 import type { KeyRotationRequest, Note } from '@/services/api/types'
-import { DecryptionError, encryptContactKey, rotateNoteKey } from '@/lib/encryption-utils'
+import {
+  DecryptionError,
+  createAccessProof,
+  encryptContactKey,
+  rotateNoteKey,
+} from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
-import { confirmNewKeys, findNewKeys } from '@/stores/contactKeys'
+import { confirmPeople, findUnconfirmed } from '@/stores/contactKeys'
 import { useNotesStore } from '@/stores/notesStore'
 
 /**
@@ -31,8 +36,8 @@ export async function getOwnNote(noteId: string): Promise<Note> {
  * Takes away access with `send` and gives the note a new key, so whoever lost
  * access can't decrypt anything written later. Everyone else keeps access. If
  * the note can't be decrypted here (after a password reset), `send` runs
- * without a new key. Asks first when the server returns another public key than
- * before for someone who keeps access.
+ * without a new key. Asks first about people who keep access when nothing shows
+ * that the user gave it to them, or to the public key the server returns now.
  */
 export async function removeAccess(
   noteId: string,
@@ -65,25 +70,28 @@ export async function removeAccess(
       await send()
       return false
     }
-    const newKeys = await findNewKeys(staying)
-    await confirmNewKeys(newKeys.filter((key) => accepted.get(key.email) !== key.publicKey))
-    const contactKeys = new Map<string, string>()
-    for (const { email, publicKey } of newKeys) {
-      accepted.set(email, publicKey)
-      contactKeys.set(email, await encryptContactKey(email, publicKey))
-    }
-    const emails = new Map(staying.map(({ userId, email }) => [userId, email]))
+    const keyEpoch = note.keyEpoch ?? 0
+    const unconfirmed = await findUnconfirmed({ noteId, keyEpoch }, staying)
+    await confirmPeople(unconfirmed.filter((p) => accepted.get(p.email) !== p.publicKey))
+    unconfirmed.forEach(({ email, publicKey }) => accepted.set(email, publicKey))
+    // The server counts key_epoch up by one with the new key
+    const collaborators = await Promise.all(
+      staying.map(async ({ userId, email, publicKey }, i) => ({
+        user_id: userId,
+        key_encrypted: next.people[i].keyEncrypted,
+        access_proof: await createAccessProof({ noteId, keyEpoch: keyEpoch + 1, email }, publicKey),
+        contact_key_encrypted: accepted.has(email)
+          ? await encryptContactKey(email, publicKey)
+          : undefined,
+      }))
+    )
     await send({
       version: note.version ?? 0,
       title_encrypted: next.title,
       content_encrypted: next.content,
       key_encrypted: next.keyEncrypted,
       share_links: next.links.map(({ id, keyEncrypted }) => ({ id, key_encrypted: keyEncrypted })),
-      collaborators: next.people.map(({ userId, keyEncrypted }) => ({
-        user_id: userId,
-        key_encrypted: keyEncrypted,
-        contact_key_encrypted: contactKeys.get(emails.get(userId) ?? ''),
-      })),
+      collaborators,
       sender_public_key: next.senderPublicKey,
     })
     return true

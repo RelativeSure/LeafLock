@@ -1,81 +1,123 @@
 /**
- * Notices when the server returns another public key for someone than the one
- * the user shared with before (#1001). The remembered key is stored encrypted
- * with the account key (`contact_keys`).
+ * Asks before a note key goes to a public key the user hasn't confirmed (#1001).
+ * The server hands out public keys and the list of people, so the browser keeps
+ * two records of its own there, both encrypted with the account key:
+ * - `contact_keys`: the public key used for a person before
+ * - `collaborations.access_proof`: the user gave this person access to this note
  *
- * `confirmNewKeys()` opens the single `NewKeyPrompt` in the protected layout and
- * waits. It rejects with `NewKeyRefusedError` when the user cancels; callers
+ * `confirmPeople()` opens the single `PeoplePrompt` in the protected layout and
+ * waits. It rejects with `PeopleRefusedError` when the user cancels; callers
  * treat that as a quiet cancel.
  */
 import { create } from 'zustand'
 
-import { DecryptionError, EncryptionLockedError, openContactKey } from '@/lib/encryption-utils'
+import {
+  DecryptionError,
+  EncryptionLockedError,
+  openAccessProof,
+  openContactKey,
+} from '@/lib/encryption-utils'
+import type { Collaborator } from '@/services/api'
 
-export interface Contact {
+export interface PersonToConfirm {
   email: string
   publicKey: string
-  contactKeyEncrypted: string | null
-}
-
-export interface NewKey {
-  email: string
-  publicKey: string
-  /** Null when there is no remembered key, or it can't be decrypted. */
+  /**
+   * first: the user never shared with them.
+   * changed: the key is not the one used before.
+   * unlisted: nothing shows that the user gave them access to this note.
+   */
+  reason: 'first' | 'changed' | 'unlisted'
+  /** Null when there is none, or it can't be decrypted. */
   rememberedKey: string | null
 }
 
-/** The user did not accept another public key for someone. Nothing was sent. */
-export class NewKeyRefusedError extends Error {
+/** The user did not confirm someone. Nothing was sent. */
+export class PeopleRefusedError extends Error {
   constructor() {
-    super('The new key was not accepted')
-    this.name = 'NewKeyRefusedError'
+    super('The people were not confirmed')
+    this.name = 'PeopleRefusedError'
   }
 }
 
-/** The user closed the unlock prompt or refused a new key: no error to show. */
+/** The user closed the unlock prompt or did not confirm someone: no error to show. */
 export const isUserCancel = (error: unknown): boolean =>
-  error instanceof EncryptionLockedError || error instanceof NewKeyRefusedError
+  error instanceof EncryptionLockedError || error instanceof PeopleRefusedError
 
-/** The public key the user shared with before, or null when that isn't known. */
-export async function getRememberedKey(
-  contact: Pick<Contact, 'email' | 'contactKeyEncrypted'>
+/** Null instead of DecryptionError, and for a missing value. */
+async function openOrNull(
+  encrypted: string | null,
+  open: (encrypted: string) => Promise<string>
 ): Promise<string | null> {
-  if (!contact.contactKeyEncrypted) return null
+  if (!encrypted) return null
   try {
-    return await openContactKey(contact.email, contact.contactKeyEncrypted)
+    return await open(encrypted)
   } catch (error) {
     if (error instanceof DecryptionError) return null
     throw error
   }
 }
 
-/** Those whose public key is not the remembered one. */
-export async function findNewKeys(contacts: Contact[]): Promise<NewKey[]> {
-  const all = await Promise.all(
-    contacts.map(async (contact) => ({
-      email: contact.email,
-      publicKey: contact.publicKey,
-      rememberedKey: await getRememberedKey(contact),
-    }))
+const getRememberedKey = (email: string, encrypted: string | null) =>
+  openOrNull(encrypted, (value) => openContactKey(email, value))
+
+/** The public key this person's access was given to, or null when nothing shows that. */
+export const getKeyWithAccess = (
+  note: { noteId: string; keyEpoch: number },
+  person: Pick<Collaborator, 'email' | 'accessProof'>
+) =>
+  openOrNull(person.accessProof, (proof) =>
+    openAccessProof({ ...note, email: person.email }, proof)
   )
-  return all.filter(({ publicKey, rememberedKey }) => publicKey !== rememberedKey)
+
+/** What to ask before sharing with someone, or null if their key is the one used before. */
+export async function checkRecipient(
+  email: string,
+  publicKey: string,
+  contactKeyEncrypted: string | null
+): Promise<PersonToConfirm | null> {
+  const rememberedKey = await getRememberedKey(email, contactKeyEncrypted)
+  if (rememberedKey === publicKey) return null
+  return { email, publicKey, reason: contactKeyEncrypted ? 'changed' : 'first', rememberedKey }
+}
+
+/** Those who can't get a new key of this note without asking the user. */
+export async function findUnconfirmed(
+  note: { noteId: string; keyEpoch: number },
+  people: (Pick<Collaborator, 'email' | 'contactKeyEncrypted' | 'accessProof'> & {
+    publicKey: string
+  })[]
+): Promise<PersonToConfirm[]> {
+  const all = await Promise.all(
+    people.map(async (person): Promise<PersonToConfirm | null> => {
+      const { email, publicKey } = person
+      const given = await getKeyWithAccess(note, person)
+      if (given === publicKey) return null
+      if (given) return { email, publicKey, reason: 'changed', rememberedKey: given }
+      const rememberedKey = await getRememberedKey(email, person.contactKeyEncrypted)
+      return { email, publicKey, reason: 'unlisted', rememberedKey }
+    })
+  )
+  return all.filter((person) => person !== null)
 }
 
 interface Question {
-  people: NewKey[]
+  people: PersonToConfirm[]
   accept: () => void
   refuse: () => void
 }
 
-export const useNewKeyStore = create<{ question: Question | null }>(() => ({ question: null }))
+export const usePeoplePromptStore = create<{ question: Question | null }>(() => ({
+  question: null,
+}))
 
-/** Resolves when the user accepts these keys. */
-export function confirmNewKeys(people: NewKey[]): Promise<void> {
+/** Resolves when the user confirms these people. */
+export function confirmPeople(people: PersonToConfirm[]): Promise<void> {
   if (people.length === 0) return Promise.resolve()
-  useNewKeyStore.getState().question?.refuse()
+  usePeoplePromptStore.getState().question?.refuse()
   return new Promise((resolve, reject) => {
-    const close = () => useNewKeyStore.setState({ question: null })
-    useNewKeyStore.setState({
+    const close = () => usePeoplePromptStore.setState({ question: null })
+    usePeoplePromptStore.setState({
       question: {
         people,
         accept: () => {
@@ -84,7 +126,7 @@ export function confirmNewKeys(people: NewKey[]): Promise<void> {
         },
         refuse: () => {
           close()
-          reject(new NewKeyRefusedError())
+          reject(new PeopleRefusedError())
         },
       },
     })

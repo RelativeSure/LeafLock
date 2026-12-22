@@ -19,6 +19,7 @@ const encryptedKeySize = 24 + 32 + 16
 const (
 	errInvalidKey        = "key_encrypted is not a base64 encrypted key"
 	errInvalidContactKey = "contact_key_encrypted is not a base64 encrypted key"
+	errInvalidProof      = "access_proof is not a base64 encrypted key"
 )
 
 // decodeKey decodes an encrypted key and checks its size. The server can't
@@ -207,6 +208,8 @@ type KeyRotation struct {
 type CollaboratorKey struct {
 	UserID       uuid.UUID `json:"user_id"`
 	KeyEncrypted string    `json:"key_encrypted"`
+	// For the new note key; see collaborations.access_proof
+	AccessProof string `json:"access_proof"`
 	// Set when the owner accepted another public key for this person: that key,
 	// encrypted with the owner's account key
 	ContactKeyEncrypted string `json:"contact_key_encrypted,omitempty"`
@@ -224,6 +227,7 @@ type decodedRotation struct {
 	links               map[uuid.UUID][]byte
 	collaborators       map[uuid.UUID][]byte
 	contactKeys         map[uuid.UUID][]byte
+	proofs              map[uuid.UUID][]byte
 	senderKey           []byte
 }
 
@@ -231,6 +235,7 @@ func (r *KeyRotation) decode() (*decodedRotation, error) {
 	d := &decodedRotation{
 		version: r.Version, links: map[uuid.UUID][]byte{},
 		collaborators: map[uuid.UUID][]byte{}, contactKeys: map[uuid.UUID][]byte{},
+		proofs: map[uuid.UUID][]byte{},
 	}
 	var err error
 	if d.title, err = base64.StdEncoding.DecodeString(r.TitleEncrypted); err != nil || len(d.title) == 0 {
@@ -258,6 +263,9 @@ func (r *KeyRotation) decode() (*decodedRotation, error) {
 	for _, person := range r.Collaborators {
 		if d.collaborators[person.UserID], ok = decodeKey(person.KeyEncrypted); !ok {
 			return nil, errors.New(errInvalidKey)
+		}
+		if d.proofs[person.UserID], ok = decodeKey(person.AccessProof); !ok {
+			return nil, errors.New(errInvalidProof)
 		}
 		if person.ContactKeyEncrypted == "" {
 			continue
@@ -332,6 +340,11 @@ func rotateNoteKey(ctx context.Context, tx pgx.Tx, noteID, userID uuid.UUID, cur
 		}
 		if result.RowsAffected() == 0 {
 			return errNoteChanged
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE collaborations SET access_proof = $3
+			WHERE note_id = $1 AND user_id = $2`, noteID, id, r.proofs[id]); err != nil {
+			return err
 		}
 	}
 	// Every id is a collaborator: the loop above ran for the same people

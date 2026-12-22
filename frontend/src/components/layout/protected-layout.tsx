@@ -3,7 +3,7 @@ import { useAuthStore } from '@/stores/authStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { isOnAuthRoute, safeRedirectToLogin } from '@/lib/navigation'
 import AppLayout from './app-layout'
-import { NewKeyPrompt } from './new-key-prompt'
+import { PeoplePrompt } from './people-prompt'
 import { UnlockPrompt } from './unlock-prompt'
 
 export const ProtectedLayout: React.FC = () => {
@@ -61,7 +61,7 @@ export const ProtectedLayout: React.FC = () => {
       <AppLayout>{/* AppLayout contains the SidebarProvider and Outlet */}</AppLayout>
       {/* Every note-creation path waits on this one prompt (stores/unlockStore) */}
       <UnlockPrompt />
-      <NewKeyPrompt />
+      <PeoplePrompt />
     </>
   )
 }

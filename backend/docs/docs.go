@@ -4670,6 +4670,10 @@ const docTemplate = `{
         "handlers.CollaboratorKey": {
             "type": "object",
             "properties": {
+                "access_proof": {
+                    "description": "For the new note key; see collaborations.access_proof",
+                    "type": "string"
+                },
                 "contact_key_encrypted": {
                     "description": "Set when the owner accepted another public key for this person: that key,\nencrypted with the owner's account key",
                     "type": "string"
@@ -5161,6 +5165,7 @@ const docTemplate = `{
         "handlers.ShareNoteRequest": {
             "type": "object",
             "required": [
+                "access_proof",
                 "contact_key_encrypted",
                 "key_encrypted",
                 "key_epoch",
@@ -5170,6 +5175,10 @@ const docTemplate = `{
                 "user_email"
             ],
             "properties": {
+                "access_proof": {
+                    "description": "recipient_public_key again, encrypted for this note and note key; see collaborations.access_proof",
+                    "type": "string"
+                },
                 "contact_key_encrypted": {
                     "description": "recipient_public_key encrypted with the owner's account key, to compare next time",
                     "type": "string"
