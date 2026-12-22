@@ -41,6 +41,7 @@ vi.mock('@/services/api', () => ({
   },
   socialService: {
     togglePin: vi.fn(),
+    getSharedNotes: vi.fn(async () => []),
   },
   isPageUnloadAbort: (error: unknown) => (error as { code?: string })?.code === 'PAGE_UNLOAD',
 }))
@@ -55,13 +56,14 @@ vi.mock('@/lib/encryption-utils', async (importOriginal) => {
   return {
     ENCRYPTION_VERSION: 1,
     EncryptionLockedError: actual.EncryptionLockedError,
+    DecryptionError: actual.DecryptionError,
     encryptNewNote: async (note: { title: string; content: string }) => ({
       title: await encryptText(note.title),
       content: await encryptText(note.content),
       keyEncrypted: 'note-key',
     }),
     encryptNoteChanges: vi.fn(
-      async (_key: string | null | undefined, changes: { title?: string; content?: string }) => ({
+      async (_key: unknown, changes: { title?: string; content?: string }) => ({
         title: changes.title === undefined ? undefined : await encryptText(changes.title),
         content: changes.content === undefined ? undefined : await encryptText(changes.content),
       })
@@ -399,7 +401,8 @@ describe('notesStore', () => {
         )
         expect(contentService.updateNote).toHaveBeenCalledWith(
           mockNote.id,
-          expect.objectContaining({ title: 'enc(Second)', content: 'enc(more)' })
+          expect.objectContaining({ title: 'enc(Second)', content: 'enc(more)' }),
+          { keepReplaced: false }
         )
         expect(useNotesStore.getState().selectedNote?.id).toBe(mockNote.id)
         expect(useNotesStore.getState().notes.map((n) => n.id)).toEqual([mockNote.id])
@@ -509,11 +512,15 @@ describe('notesStore', () => {
 
       expect(encryptText).toHaveBeenCalledWith('Decrypted Title')
       expect(encryptText).toHaveBeenCalledWith('Decrypted Content')
-      expect(contentService.updateNote).toHaveBeenCalledWith(mockNote.id, {
-        title: 'encrypted-new-title',
-        content: 'encrypted-new-content',
-        encryptionVersion: 1,
-      })
+      expect(contentService.updateNote).toHaveBeenCalledWith(
+        mockNote.id,
+        {
+          title: 'encrypted-new-title',
+          content: 'encrypted-new-content',
+          encryptionVersion: 1,
+        },
+        { keepReplaced: false }
+      )
       // Pinning goes through POST /notes/:id/pin, not the note update
       expect(socialService.togglePin).toHaveBeenCalledWith(mockNote.id, true)
       expect(result).toEqual(updatedNote)
@@ -604,18 +611,27 @@ describe('notesStore', () => {
         content: 'enc(dec(old-content))',
       })
       // Encrypted again with the key the note has now, not the version's
-      expect(encryptionUtils.encryptNoteChanges).toHaveBeenCalledWith('note-key', {
-        title: 'dec(old-title)',
-        content: 'dec(old-content)',
-      })
+      expect(encryptionUtils.encryptNoteChanges).toHaveBeenCalledWith(
+        expect.objectContaining({ keyEncrypted: 'note-key' }),
+        {
+          title: 'dec(old-title)',
+          content: 'dec(old-content)',
+        }
+      )
 
       expect(useNotesStore.getState().notes[0].title).toBe('restored title')
       expect(useNotesStore.getState().selectedNote?.title).toBe('restored title')
     })
 
     it('saves again with the new key when the note key has changed (#837)', async () => {
-      const opened = { ...mockNote, keyEncrypted: 'old-key', keyEpoch: 1 }
-      const fresh = { ...opened, title: 'new-cipher', keyEncrypted: 'new-key', keyEpoch: 2 }
+      const opened = { ...mockNote, keyEncrypted: 'old-key', keyEpoch: 1, version: 1 }
+      const fresh = {
+        ...opened,
+        title: 'new-cipher',
+        keyEncrypted: 'new-key',
+        keyEpoch: 2,
+        version: 2,
+      }
       useNotesStore.setState({ notes: [opened], selectedNote: opened })
       vi.mocked(contentService.updateNote)
         .mockRejectedValueOnce(Object.assign(new Error('409'), { code: 'KEY_CHANGED' }))
@@ -625,13 +641,14 @@ describe('notesStore', () => {
       await useNotesStore.getState().updateNote(opened.id, { content: 'typed' })
 
       expect(encryptionUtils.encryptNoteChanges).toHaveBeenLastCalledWith(
-        'new-key',
+        expect.objectContaining({ keyEncrypted: 'new-key' }),
         expect.objectContaining({ content: 'typed' })
       )
       // The title wasn't edited, so its ciphertext under the new key is kept
       expect(contentService.updateNote).toHaveBeenLastCalledWith(
         opened.id,
-        expect.objectContaining({ title: 'new-cipher', keyEpoch: 2 })
+        expect.objectContaining({ title: 'new-cipher', keyEpoch: 2 }),
+        { keepReplaced: false }
       )
       const [note] = useNotesStore.getState().notes
       expect([note.keyEncrypted, note.keyEpoch]).toEqual(['new-key', 2])
@@ -844,15 +861,22 @@ describe('notesStore', () => {
 
       await useNotesStore.getState().updateNote('note-1', { title: 'Updated' })
 
-      expect(encryptionUtils.encryptNoteChanges).toHaveBeenCalledWith('note-key', {
-        title: 'Updated',
-        content: undefined,
-      })
-      expect(contentService.updateNote).toHaveBeenCalledWith('note-1', {
-        title: 'encrypted-updated-title',
-        content: 'encrypted-content',
-        encryptionVersion: 1,
-      })
+      expect(encryptionUtils.encryptNoteChanges).toHaveBeenCalledWith(
+        expect.objectContaining({ keyEncrypted: 'note-key' }),
+        {
+          title: 'Updated',
+          content: undefined,
+        }
+      )
+      expect(contentService.updateNote).toHaveBeenCalledWith(
+        'note-1',
+        {
+          title: 'encrypted-updated-title',
+          content: 'encrypted-content',
+          encryptionVersion: 1,
+        },
+        { keepReplaced: false }
+      )
     })
 
     it('pins the note in the store', async () => {

@@ -146,7 +146,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	foldersHandler := handlers.NewFoldersHandler(db, handlerCrypto)
 	templatesHandler := handlers.NewTemplatesHandler(db, handlerCrypto)
 	settingsHandler := handlers.NewSettingsHandler(db)
-	collabHandler := handlers.NewCollaborationHandler(db, handlerCrypto, notificationService)
+	collabHandler := handlers.NewCollaborationHandler(db, notificationService)
 	shareLinksHandler := handlers.NewShareLinksHandler(db, handlerCrypto, rdb)
 
 	auditLogHandler := handlers.NewAuditLogHandler(db)
@@ -238,7 +238,9 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	// Collaboration routes - Tier 4: Collaboration limits
 	protected.Post("/notes/:id/share", rateLimits.CollaborationLimiter, collabHandler.ShareNote)
 	protected.Get("/notes/:id/collaborators", rateLimits.CollaborationLimiter, collabHandler.GetCollaborators)
-	protected.Delete("/notes/:id/collaborators/:userId", rateLimits.CollaborationLimiter, collabHandler.RemoveCollaborator)
+	protected.Post("/notes/:id/share/recipient", rateLimits.CollaborationLimiter, collabHandler.FindRecipient)
+	protected.Put("/notes/:id/collaborators/:userId", rateLimits.CollaborationLimiter, collabHandler.UpdateCollaborator)
+	protected.Post("/notes/:id/collaborators/:userId/remove", rateLimits.CollaborationLimiter, collabHandler.RemoveCollaborator)
 	protected.Get("/collaborations", rateLimits.CollaborationLimiter, collabHandler.GetSharedNotes)
 
 	// Share link routes (protected) - Tier 2: Aggressive limiting for share link creation
@@ -275,6 +277,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	protected.Delete("/account", rateLimits.ImportExportLimiter, accountHandler.DeleteAccount)
 	protected.Get("/account/keys", rateLimits.LightweightLimiter, accountHandler.GetKeys)
 	protected.Put("/account/keys", rateLimits.StandardCRUDLimiter, accountHandler.SetKeys)
+	protected.Put("/account/key-pair", rateLimits.StandardCRUDLimiter, accountHandler.SetKeyPair)
 	protected.Get("/account/export", rateLimits.ImportExportLimiter, accountHandler.ExportData)
 
 	// Audit log routes - Tier 5: Lightweight (user's own logs)

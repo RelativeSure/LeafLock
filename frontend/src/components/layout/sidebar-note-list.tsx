@@ -38,11 +38,13 @@ import {
   Search,
   X,
   ListChecks,
+  Users,
 } from 'lucide-react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { BulkActionsBar } from './bulk-actions-bar'
 import { formatDistanceToNow } from 'date-fns'
 import { logger } from '@/lib/logger'
+import { isSharedWithMe } from '@/lib/note-access'
 import { toast } from 'sonner'
 import { moveToTrashWithUndo } from '@/stores/trashWithUndo'
 import { moveNoteToFolder } from '@/stores/moveToFolder'
@@ -56,6 +58,7 @@ export function SidebarNoteList() {
     selectedNote,
     selectedFolder,
     selectedTag,
+    sharedOnly,
     selectNote,
     updateNote,
   } = useNotesStore()
@@ -63,10 +66,18 @@ export function SidebarNoteList() {
   const [sortBy, setSortBy] = useState<SortOption>('updated')
   const [searchQuery, setSearchQuery] = useState('')
   const { isMobile, setOpenMobile } = useSidebar()
-  const [selecting, setSelecting] = useState(false)
+  const [selectMode, setSelecting] = useState(false)
+  // Bulk actions work on the user's own notes only
+  const selecting = selectMode && !sharedOnly
   const [picked, setPicked] = useState<string[]>([])
 
-  const activeNotes = useMemo(() => (notes || []).filter((note) => !note.isTrashed), [notes])
+  const activeNotes = useMemo(
+    () =>
+      (notes || []).filter(
+        (note) => !note.isTrashed && isSharedWithMe(note) === Boolean(sharedOnly)
+      ),
+    [notes, sharedOnly]
+  )
   const { decryptedNotes, isUnlocked, isDecrypting } = useDecryptedNotes(activeNotes)
 
   const handleTogglePin = async (noteId: string, currentlyPinned: boolean) => {
@@ -227,16 +238,18 @@ export function SidebarNoteList() {
             <DropdownMenuItem onClick={() => setSortBy('title')}>Title</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button
-          variant={selecting ? 'secondary' : 'ghost'}
-          size="sm"
-          className="h-7 gap-1 px-2 text-xs"
-          aria-pressed={selecting}
-          onClick={() => (selecting ? stopSelecting() : startSelecting())}
-        >
-          <ListChecks className="h-3 w-3" />
-          {selecting ? 'Done' : 'Select'}
-        </Button>
+        {!sharedOnly && (
+          <Button
+            variant={selecting ? 'secondary' : 'ghost'}
+            size="sm"
+            className="h-7 gap-1 px-2 text-xs"
+            aria-pressed={selecting}
+            onClick={() => (selecting ? stopSelecting() : startSelecting())}
+          >
+            <ListChecks className="h-3 w-3" />
+            {selecting ? 'Done' : 'Select'}
+          </Button>
+        )}
       </div>
 
       {selecting && (
@@ -328,10 +341,21 @@ export function SidebarNoteList() {
                               title
                             )}
                           </span>
+                          {note.isShared && !sharedOnly && (
+                            <Users
+                              className="h-3 w-3 text-muted-foreground shrink-0"
+                              aria-label="Shared with others"
+                            />
+                          )}
                           {note.encrypted && (
                             <Lock className="h-3 w-3 text-muted-foreground shrink-0" />
                           )}
                         </div>
+                        {note.ownerEmail && (
+                          <span className="w-full truncate text-xs text-muted-foreground">
+                            {note.ownerEmail}
+                          </span>
+                        )}
                         {timeAgo && (
                           <span className="text-[10px] text-muted-foreground">{timeAgo}</span>
                         )}
@@ -339,46 +363,50 @@ export function SidebarNoteList() {
                     </ContextMenuTrigger>
                     <ContextMenuContent>
                       <ContextMenuItem onClick={() => selectNote(note.id)}>Open</ContextMenuItem>
-                      {!selecting && (
-                        <ContextMenuItem onClick={() => startSelecting(note.id)}>
-                          <ListChecks className="h-4 w-4 mr-2" />
-                          Select
-                        </ContextMenuItem>
-                      )}
-                      <ContextMenuSeparator />
-                      <ContextMenuItem
-                        onClick={() => handleTogglePin(note.id, Boolean(note.pinned))}
-                      >
-                        <Pin className="h-4 w-4 mr-2" />
-                        {note.pinned ? 'Unpin' : 'Pin'}
-                      </ContextMenuItem>
-                      <ContextMenuSub>
-                        <ContextMenuSubTrigger>
-                          <FolderInput className="h-4 w-4 mr-2" />
-                          Move to folder
-                        </ContextMenuSubTrigger>
-                        <ContextMenuSubContent>
-                          <ContextMenuRadioGroup
-                            value={note.folderId ?? ''}
-                            onValueChange={(value) => moveNoteToFolder(note.id, value || null)}
+                      {!sharedOnly && (
+                        <>
+                          {!selecting && (
+                            <ContextMenuItem onClick={() => startSelecting(note.id)}>
+                              <ListChecks className="h-4 w-4 mr-2" />
+                              Select
+                            </ContextMenuItem>
+                          )}
+                          <ContextMenuSeparator />
+                          <ContextMenuItem
+                            onClick={() => handleTogglePin(note.id, Boolean(note.pinned))}
                           >
-                            <ContextMenuRadioItem value="">No folder</ContextMenuRadioItem>
-                            {folders.map((folder) => (
-                              <ContextMenuRadioItem key={folder.id} value={folder.id}>
-                                {folder.name}
-                              </ContextMenuRadioItem>
-                            ))}
-                          </ContextMenuRadioGroup>
-                        </ContextMenuSubContent>
-                      </ContextMenuSub>
-                      <ContextMenuSeparator />
-                      <ContextMenuItem
-                        className="text-destructive"
-                        onClick={() => handleDelete(note.id)}
-                      >
-                        <Trash2 className="h-4 w-4 mr-2" />
-                        Delete
-                      </ContextMenuItem>
+                            <Pin className="h-4 w-4 mr-2" />
+                            {note.pinned ? 'Unpin' : 'Pin'}
+                          </ContextMenuItem>
+                          <ContextMenuSub>
+                            <ContextMenuSubTrigger>
+                              <FolderInput className="h-4 w-4 mr-2" />
+                              Move to folder
+                            </ContextMenuSubTrigger>
+                            <ContextMenuSubContent>
+                              <ContextMenuRadioGroup
+                                value={note.folderId ?? ''}
+                                onValueChange={(value) => moveNoteToFolder(note.id, value || null)}
+                              >
+                                <ContextMenuRadioItem value="">No folder</ContextMenuRadioItem>
+                                {folders.map((folder) => (
+                                  <ContextMenuRadioItem key={folder.id} value={folder.id}>
+                                    {folder.name}
+                                  </ContextMenuRadioItem>
+                                ))}
+                              </ContextMenuRadioGroup>
+                            </ContextMenuSubContent>
+                          </ContextMenuSub>
+                          <ContextMenuSeparator />
+                          <ContextMenuItem
+                            className="text-destructive"
+                            onClick={() => handleDelete(note.id)}
+                          >
+                            <Trash2 className="h-4 w-4 mr-2" />
+                            Delete
+                          </ContextMenuItem>
+                        </>
+                      )}
                     </ContextMenuContent>
                   </ContextMenu>
                 </SidebarMenuItem>

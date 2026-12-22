@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { useNotesStore } from '@/stores/notesStore'
-import { contentService, organizationService, socialService } from '@/services/api'
+import { contentService, organizationService } from '@/services/api'
 import * as encryptionUtils from '@/lib/encryption-utils'
 import type { Note } from '@/types'
 
@@ -30,6 +30,7 @@ vi.mock('@/services/api', () => ({
   },
   socialService: {
     togglePin: vi.fn(),
+    getSharedNotes: vi.fn(async () => []),
     shareNote: vi.fn(),
     getCollaborators: vi.fn(),
   },
@@ -150,31 +151,7 @@ describe('Integration: Complete Note Lifecycle', () => {
       expect(organizationService.bulkUpdateNoteTags).toHaveBeenCalledWith(['note-1'], ['tag-1'], [])
       expect(useNotesStore.getState().notes[0].tags).toContain('important')
 
-      // Step 4: Share note
-      vi.mocked(socialService.shareNote).mockResolvedValue(undefined)
-      vi.mocked(socialService.getCollaborators).mockResolvedValue([
-        {
-          id: '1',
-          noteId: 'note-1',
-          userId: 'user-2',
-          email: 'collaborator@example.com',
-          permission: 'read',
-          canEdit: false,
-          canDelete: false,
-          canShare: false,
-          canComment: true,
-          createdAt: '2024-01-02',
-        },
-      ])
-
-      await socialService.shareNote('note-1', 'collaborator@example.com', 'read')
-
-      const collaborators = await socialService.getCollaborators('note-1')
-
-      expect(collaborators).toHaveLength(1)
-      expect(collaborators[0].email).toBe('collaborator@example.com')
-
-      // Step 5: Move to trash
+      // Step 4: Move to trash
       vi.mocked(contentService.deleteNote).mockResolvedValue(undefined)
 
       await useNotesStore.getState().moveToTrash('note-1')
@@ -182,14 +159,14 @@ describe('Integration: Complete Note Lifecycle', () => {
       expect(useNotesStore.getState().notes[0].isTrashed).toBe(true)
       expect(useNotesStore.getState().selectedNote).toBeNull()
 
-      // Step 6: Restore from trash
+      // Step 5: Restore from trash
       vi.mocked(contentService.restoreNote).mockResolvedValue(undefined)
 
       await useNotesStore.getState().restoreFromTrash('note-1')
 
       expect(useNotesStore.getState().notes[0].isTrashed).toBe(false)
 
-      // Step 7: Permanent delete
+      // Step 6: Permanent delete
       vi.mocked(contentService.permanentlyDeleteNote).mockResolvedValue(undefined)
 
       await contentService.permanentlyDeleteNote('note-1')

@@ -9,6 +9,11 @@ import {
   normalizeNoteVersion,
 } from './types'
 
+export interface SaveNoteOptions {
+  /** Always keep the replaced state in the version history. */
+  keepReplaced?: boolean
+}
+
 /**
  * Fields `POST /notes` and `PUT /notes/:id` accept. Folder and tag membership are
  * separate endpoints: `POST /notes/:id/folder` and `POST /notes/:id/tags`.
@@ -19,6 +24,7 @@ function buildNotePayload(note: Partial<Note>) {
     content_encrypted: note.content || '',
     ...(note.keyEncrypted ? { key_encrypted: note.keyEncrypted } : {}),
     ...(note.keyEpoch !== undefined ? { key_epoch: note.keyEpoch } : {}),
+    ...(note.version !== undefined ? { version: note.version } : {}),
     encryption_version: note.encryptionVersion,
     ...(note.pinned !== undefined ? { is_pinned: note.pinned } : {}),
     ...(note.pinnedOrder !== undefined ? { pinned_order: note.pinnedOrder } : {}),
@@ -73,10 +79,17 @@ class ContentService extends ApiClient {
   }
 
   /** `PUT /notes/:id` answers `{ note }`. */
-  async updateNote(id: string, note: Partial<Note>): Promise<Note> {
+  async updateNote(
+    id: string,
+    note: Partial<Note>,
+    { keepReplaced = false }: SaveNoteOptions = {}
+  ): Promise<Note> {
     const response = await this.request<{ note: ApiNote }>(`/notes/${id}`, {
       method: 'PUT',
-      body: JSON.stringify(buildNotePayload(note)),
+      body: JSON.stringify({
+        ...buildNotePayload(note),
+        ...(keepReplaced ? { keep_replaced: true } : {}),
+      }),
     })
     return normalizeNoteResponse(response.note)
   }

@@ -4,6 +4,8 @@ import sodium from 'libsodium-wrappers-sumo'
 export const ENCRYPTION_VERSION = 2
 export const ENCRYPTION_KEY_STORAGE_KEY = 'encryptionKey'
 export const ENCRYPTION_SALT_STORAGE_KEY = 'encryptionSalt'
+// Holds the private key as the server stores it: encrypted with the account key
+const PRIVATE_KEY_STORAGE_KEY = 'privateKeyEncrypted'
 
 // Key derivation settings. Never change them: other values derive a different
 // key from the same password, and every existing note stops decrypting. They
@@ -131,6 +133,7 @@ export async function deriveKey(password: string, saltInput: string): Promise<st
 const LABEL = {
   accountKey: 'leaflock:v2:account-key',
   noteKey: 'leaflock:v2:note-key',
+  privateKey: 'leaflock:v2:private-key',
   title: 'leaflock:v2:title',
   content: 'leaflock:v2:content',
   linkKey: 'leaflock:v2:link-key',
@@ -244,11 +247,98 @@ export async function openAccountKey(
   return openKey(accountKeyEncrypted, passwordKey, LABEL.accountKey)
 }
 
-/** A note or note version as stored: ciphertext, and the note key encrypted with the account key. */
-export interface EncryptedNote {
+/** An X25519 key pair, so that others can encrypt note keys for this user (#837). */
+export async function createKeyPair(
+  accountKey: string
+): Promise<{ publicKey: string; privateKeyEncrypted: string }> {
+  const s = await getSodium()
+  const { publicKey, privateKey } = s.crypto_box_keypair()
+  return {
+    publicKey: s.to_base64(publicKey, s.base64_variants.ORIGINAL),
+    privateKeyEncrypted: seal(s, privateKey, accountKey, LABEL.privateKey),
+  }
+}
+
+/** A short code for a public key. Two people compare it to see that the server gave them the right key. */
+export async function publicKeyCode(publicKey: string): Promise<string> {
+  const s = await getSodium()
+  const hash = s.crypto_generichash(10, s.from_base64(publicKey, s.base64_variants.ORIGINAL), null)
+  return (s.to_hex(hash).match(/.{4}/g) ?? []).join(' ')
+}
+
+/**
+ * A note's key as stored. The owner's copy is encrypted with their account key.
+ * A collaborator's copy is encrypted for their public key, and
+ * `senderPublicKey` is the key of the owner who made it.
+ */
+export interface EncryptedNoteKey {
+  keyEncrypted?: string | null
+  senderPublicKey?: string | null
+}
+
+/** A note or note version as stored. */
+export interface EncryptedNote extends EncryptedNoteKey {
   title: string
   content: string
-  keyEncrypted?: string | null
+}
+
+function openPrivateKey(s: typeof sodium, accountKey: string): Uint8Array {
+  const encrypted =
+    typeof window === 'undefined' ? null : window.sessionStorage.getItem(PRIVATE_KEY_STORAGE_KEY)
+  if (!encrypted) throw new DecryptionError('Sign in again to load your sharing key')
+  return open(s, encrypted, accountKey, LABEL.privateKey)
+}
+
+async function openNoteKey(stored: EncryptedNoteKey, accountKey: string): Promise<string> {
+  if (!stored.keyEncrypted) {
+    throw new DecryptionError('This note has no key')
+  }
+  if (!stored.senderPublicKey) return openKey(stored.keyEncrypted, accountKey, LABEL.noteKey)
+
+  const s = await getSodium()
+  const privateKey = openPrivateKey(s, accountKey)
+  try {
+    const box = s.from_base64(stored.keyEncrypted, s.base64_variants.ORIGINAL)
+    const noteKey = s.crypto_box_open_easy(
+      box.slice(s.crypto_box_NONCEBYTES),
+      box.slice(0, s.crypto_box_NONCEBYTES),
+      s.from_base64(stored.senderPublicKey, s.base64_variants.ORIGINAL),
+      privateKey
+    )
+    return s.to_base64(noteKey, s.base64_variants.ORIGINAL)
+  } catch {
+    throw new DecryptionError()
+  }
+}
+
+/** Encrypts a note key for someone's public key, from this user. */
+function sealForPerson(
+  s: typeof sodium,
+  noteKey: string,
+  publicKey: string,
+  accountKey: string
+): string {
+  const nonce = s.randombytes_buf(s.crypto_box_NONCEBYTES)
+  const box = s.crypto_box_easy(
+    s.from_base64(noteKey, s.base64_variants.ORIGINAL),
+    nonce,
+    s.from_base64(publicKey, s.base64_variants.ORIGINAL),
+    openPrivateKey(s, accountKey)
+  )
+  const combined = new Uint8Array(nonce.length + box.length)
+  combined.set(nonce)
+  combined.set(box, nonce.length)
+  return s.to_base64(combined, s.base64_variants.ORIGINAL)
+}
+
+/** The note's key, encrypted for the person with this public key. */
+export async function encryptNoteKeyFor(
+  note: EncryptedNoteKey,
+  publicKey: string
+): Promise<string> {
+  const accountKey = requireStoredKey()
+  const noteKey = await openNoteKey(note, accountKey)
+  return sealForPerson(await getSodium(), noteKey, publicKey, accountKey)
 }
 
 /** Decrypts a note's title and content, or throws DecryptionError. */
@@ -258,10 +348,7 @@ export async function decryptNoteWithKey(
 ): Promise<{ title: string; content: string }> {
   // An unsaved draft: nothing is encrypted yet
   if (!note.title && !note.content) return { title: '', content: '' }
-  if (!note.keyEncrypted) {
-    throw new DecryptionError('This note has no key')
-  }
-  const noteKey = await openKey(note.keyEncrypted, accountKey, LABEL.noteKey)
+  const noteKey = await openNoteKey(note, accountKey)
   return {
     title: note.title ? await decryptTextWithKey(note.title, noteKey, LABEL.title) : '',
     content: note.content ? await decryptTextWithKey(note.content, noteKey, LABEL.content) : '',
@@ -297,8 +384,14 @@ export function setStoredKey(keyBase64: string | null) {
     window.sessionStorage.setItem(ENCRYPTION_KEY_STORAGE_KEY, keyBase64)
   } else {
     window.sessionStorage.removeItem(ENCRYPTION_KEY_STORAGE_KEY)
+    window.sessionStorage.removeItem(PRIVATE_KEY_STORAGE_KEY)
   }
   window.dispatchEvent(new Event('encryption-key-updated'))
+}
+
+/** Keeps the encrypted private key for this tab. Dropping the account key drops it too. */
+export function setStoredPrivateKey(privateKeyEncrypted: string) {
+  window.sessionStorage.setItem(PRIVATE_KEY_STORAGE_KEY, privateKeyEncrypted)
 }
 
 export function getStoredSalt(): string | null {
@@ -432,14 +525,10 @@ export async function encryptNewNote(note: {
 
 /** Encrypts the given fields with an existing note's key. Fields left out stay undefined. */
 export async function encryptNoteChanges(
-  keyEncrypted: string | null | undefined,
+  storedKey: EncryptedNoteKey,
   changes: { title?: string; content?: string }
 ): Promise<{ title?: string; content?: string }> {
-  const accountKey = requireStoredKey()
-  if (!keyEncrypted) {
-    throw new DecryptionError('This note has no key')
-  }
-  const noteKey = await openKey(keyEncrypted, accountKey, LABEL.noteKey)
+  const noteKey = await openNoteKey(storedKey, requireStoredKey())
   const { title, content } = changes
   return {
     title: title === undefined ? undefined : await encryptTextWithKey(title, noteKey, LABEL.title),
@@ -528,16 +617,18 @@ export async function decryptSharedNote(
 
 /**
  * Gives a note a new key: encrypts it again, and encrypts the new key for the
- * owner and for each link that stays active.
+ * owner, for each link that stays active and for each person who keeps access.
  */
 export async function rotateNoteKey(
   note: EncryptedNote,
-  links: { id: string; ownerLinkEncrypted: string }[]
+  links: { id: string; ownerLinkEncrypted: string }[],
+  people: { userId: string; publicKey: string }[] = []
 ): Promise<{
   title: string
   content: string
   keyEncrypted: string
   links: { id: string; keyEncrypted: string }[]
+  people: { userId: string; keyEncrypted: string }[]
 }> {
   const accountKey = requireStoredKey()
   const plain = await decryptNoteWithKey(note, accountKey)
@@ -556,7 +647,14 @@ export async function rotateNoteKey(
       ),
     })
   }
-  return { ...encrypted, links: rotated }
+  return {
+    ...encrypted,
+    links: rotated,
+    people: people.map(({ userId, publicKey }) => ({
+      userId,
+      keyEncrypted: sealForPerson(s, noteKey, publicKey, accountKey),
+    })),
+  }
 }
 
 export async function decryptNoteWithStoredKey(

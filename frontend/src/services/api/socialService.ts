@@ -8,75 +8,73 @@ import {
   normalizeNoteResponse,
 } from './types'
 
-/** One entry of `GET /notes/:id/collaborators` (`{ collaborators: [...] }`). */
+export type SharePermission = 'read' | 'write'
+
+/** Someone the user shares a note with. */
 export interface Collaborator {
-  id: string
-  noteId: string
   userId: string
   email: string
-  permission: string
-  canEdit: boolean
-  canDelete: boolean
-  canShare: boolean
-  canComment: boolean
-  expiresAt?: string
-  createdAt: string
+  permission: SharePermission
+  publicKey: string | null
 }
 
 interface RawCollaborator {
-  id: string
-  note_id: string
   user_id: string
   user_email: string
-  permission: string
-  can_edit: boolean
-  can_delete: boolean
-  can_share: boolean
-  can_comment: boolean
-  expires_at?: string
-  created_at: string
+  permission: SharePermission
+  public_key: string | null
 }
 
-function normalizeCollaborator(raw: RawCollaborator): Collaborator {
-  return {
-    id: raw.id,
-    noteId: raw.note_id,
-    userId: raw.user_id,
-    email: raw.user_email,
-    permission: raw.permission,
-    canEdit: raw.can_edit,
-    canDelete: raw.can_delete,
-    canShare: raw.can_share,
-    canComment: raw.can_comment,
-    expiresAt: raw.expires_at,
-    createdAt: raw.created_at,
-  }
+export interface ShareNoteRequest {
+  user_email: string
+  permission: SharePermission
+  /** The note key, encrypted for `recipient_public_key`. */
+  key_encrypted: string
+  recipient_public_key: string
+  key_epoch: number
 }
 
 class SocialService extends ApiClient {
   // Collaboration methods
-  async shareNote(
-    noteId: string,
-    userEmail: string,
-    permission: 'read' | 'write' | 'admin' = 'read'
-  ): Promise<void> {
-    await this.request(`/notes/${noteId}/share`, {
-      method: 'POST',
-      body: JSON.stringify({ user_email: userEmail, permission }),
+  /** The public key of the account with this email address. */
+  async findRecipient(noteId: string, email: string): Promise<{ publicKey: string }> {
+    const found = await this.post<{ public_key: string }>(`/notes/${noteId}/share/recipient`, {
+      user_email: email,
     })
+    return { publicKey: found.public_key }
+  }
+
+  async shareNote(noteId: string, body: ShareNoteRequest): Promise<void> {
+    await this.post(`/notes/${noteId}/share`, body)
   }
 
   async getCollaborators(noteId: string): Promise<Collaborator[]> {
     const response = await this.request<{ collaborators?: RawCollaborator[] }>(
       `/notes/${noteId}/collaborators`
     )
-    return (response?.collaborators ?? []).map(normalizeCollaborator)
+    return (response?.collaborators ?? []).map((raw) => ({
+      userId: raw.user_id,
+      email: raw.user_email,
+      permission: raw.permission,
+      publicKey: raw.public_key,
+    }))
   }
 
-  async removeCollaborator(noteId: string, userId: string): Promise<void> {
-    await this.request(`/notes/${noteId}/collaborators/${userId}`, {
-      method: 'DELETE',
-    })
+  async updateCollaborator(
+    noteId: string,
+    userId: string,
+    permission: SharePermission
+  ): Promise<void> {
+    await this.put(`/notes/${noteId}/collaborators/${userId}`, { permission })
+  }
+
+  /** Takes away someone's access. Without a rotation the note keeps its key. */
+  async removeCollaborator(
+    noteId: string,
+    userId: string,
+    rotation?: KeyRotationRequest
+  ): Promise<void> {
+    await this.post(`/notes/${noteId}/collaborators/${userId}/remove`, { rotation })
   }
 
   /** Notes other users shared with the current user (`{ notes: [...] }`). */

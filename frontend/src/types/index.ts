@@ -31,6 +31,16 @@ export interface Note {
   keyEncrypted?: string | null
   /** Counts the note's keys. The server refuses a save made with an older one (409 KEY_CHANGED). */
   keyEpoch?: number
+  /** Goes up with every save. The server refuses a save made from an older version (409 NOTE_CHANGED). */
+  version?: number
+  /** Set on a note someone else shares with this user: the key that encrypted `keyEncrypted` for them. */
+  senderPublicKey?: string | null
+  /** What this user may do. Missing on their own notes in a list. */
+  permission?: 'owner' | 'read' | 'write'
+  /** Who shares this note with the user. */
+  ownerEmail?: string
+  /** Someone besides the owner has access to the note. */
+  isShared?: boolean
   folderId: string | null
   tags: string[]
   encrypted: boolean

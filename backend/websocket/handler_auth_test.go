@@ -130,8 +130,8 @@ func TestHandleWebSocketAccessAgainstDatabase(t *testing.T) {
 	require.NoError(t, err)
 	for user, permission := range map[uuid.UUID]string{reader: "read", writer: "write"} {
 		_, err = pool.Exec(ctx, `
-			INSERT INTO collaborations (note_id, user_id, permission, key_encrypted)
-			VALUES ($1, $2, $3, 'k')`, note, user, permission)
+			INSERT INTO collaborations (note_id, user_id, permission)
+			VALUES ($1, $2, $3)`, note, user, permission)
 		require.NoError(t, err)
 	}
 

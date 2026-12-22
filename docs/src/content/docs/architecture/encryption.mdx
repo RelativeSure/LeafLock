@@ -29,13 +29,26 @@ Code: `frontend/src/lib/encryption-utils.ts`.
 | Password key | `crypto_pwhash` on the password and `encryption_salt` (a salt of another length is first hashed down to 16 bytes with `crypto_generichash`) | Nowhere |
 | Account key | 32 random bytes, at the first login | `users.account_key_encrypted`, encrypted with the password key |
 | Note key | 32 random bytes, for each note | `note_keys.key_encrypted`, encrypted with the account key |
+| Key pair | X25519 (`crypto_box_keypair`), at the first login | `users.public_key`, and `users.private_key_encrypted`, encrypted with the account key |
 | Link secret | 32 random bytes, for each share link | In the link after `#`, and in `share_links.owner_link_encrypted`, encrypted with the account key |
 
 1. `POST /auth/login` returns `encryption_salt`, and `GET /account/keys` the encrypted account key. The browser derives the password key and opens the account key with it. At the first login there is no account key yet: the browser makes one and stores it with `PUT /account/keys`, which never replaces an existing key.
 2. Every note and version comes with its `key_encrypted`. The browser opens that with the account key, and the title and content with the note key.
 3. Unlocking opens the account key again, so a wrong password is reported as "Incorrect password".
 
-A password reset removes the account key, because the new password can't open it. The next login makes a new one, and notes written before the reset stay unreadable.
+A password reset removes the account key and the key pair, because the new password can't open them. The next login makes new ones, and notes written before the reset stay unreadable.
+
+### Sharing with another account
+
+- **Sharing** (`stores/collaborators.ts`): the owner enters an email address and the server returns that account's public key. The browser encrypts the note key for it with `crypto_box_easy` and the owner's private key. The result goes in `note_keys` as that person's copy, next to the public key of the owner.
+- **Opening**: the other person's browser opens the note key with their private key and the owner's public key.
+- **Permissions** (`read` or `write`) are checked by the server. Everyone with access has the same note key.
+- **Removing** someone gives the note a new key, as for share links: the browser encrypts it again for the owner, for everyone who keeps access and for every active link. Someone who leaves a note by themselves loses their copy of the key, but the note keeps it.
+- If the owner can't decrypt the note any more (after a password reset), removing someone works without a new key.
+
+The browser has to believe the server about whose public key it gets. A server that answers with a key of its own could read the note. To check, the share dialog shows a code for each person's key (the first 10 bytes of its BLAKE2b hash), and **Settings > Security** shows a user their own. Compare them outside LeafLock. The note is already shared when the code appears, and LeafLock doesn't remember codes: it won't warn if the server returns another key the next time the note gets a new key.
+
+Once a note is open, the browser refuses a note key that comes from someone other than before.
 
 ### Share links
 
@@ -53,8 +66,9 @@ If the owner can't decrypt the note any more (after a password reset), revoking 
 ### Ciphertext
 
 1. Encrypting: a random 24-byte nonce, then `crypto_aead_xchacha20poly1305_ietf_encrypt`. The stored value is base64 of nonce + ciphertext.
-2. A label goes in as associated data: `leaflock:v2:account-key`, `leaflock:v2:note-key`, `leaflock:v2:title`, `leaflock:v2:content`, `leaflock:v2:link-key` or `leaflock:v2:owner-link`. Decryption fails if the server returns one kind of value as another.
+2. A label goes in as associated data: `leaflock:v2:account-key`, `leaflock:v2:note-key`, `leaflock:v2:private-key`, `leaflock:v2:title`, `leaflock:v2:content`, `leaflock:v2:link-key` or `leaflock:v2:owner-link`. Decryption fails if the server returns one kind of value as another.
 3. Decrypting reverses this. A wrong key, altered data or anything that isn't ciphertext throws `DecryptionError`; the text is never shown as it is. The sidebar labels such a note "Can't decrypt".
+4. A note key for another account is a `crypto_box` instead (nonce, then ciphertext), which has no label.
 
 <Code code={`const nonce = s.randombytes_buf(s.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES)
 const ciphertext = s.crypto_aead_xchacha20poly1305_ietf_encrypt(message, label, null, nonce, key)
@@ -64,7 +78,7 @@ Without a key, the encryption helpers throw `EncryptionLockedError`; code that c
 
 ### Locking
 
-The account key lives only in the tab's `sessionStorage` (`frontend/src/lib/encryption-utils.ts`). It is dropped when:
+The account key lives only in the tab's `sessionStorage` (`frontend/src/lib/encryption-utils.ts`), next to the private key, which stays encrypted. Both are dropped when:
 
 - the tab closes,
 - the user signs out, or the API answers 401,
@@ -102,6 +116,7 @@ Sessions use opaque 256-bit tokens sent as `Authorization: Bearer <token>`; ther
 It does not protect against:
 
 - **Malicious JavaScript** (XSS, a compromised build, a hostile browser extension): the key is in `sessionStorage` while unlocked.
+- **A server that hands out false public keys** when a note is shared, unless the people compare codes.
 - **A server that records passwords**: login sends the password to the server, which hashes it to check it. An operator who changes the server to keep it can open that user's notes.
 - **Weak passwords**: Argon2id slows guessing but can't save a short password. Registration requires 12 characters.
 - **Phishing**, or a server that serves altered frontend code.
@@ -112,7 +127,8 @@ It does not protect against:
 | --- | --- |
 | Key derivation, account and note keys, note encryption | `frontend/src/lib/encryption-utils.ts` |
 | Loading the account key at login and unlock | `frontend/src/services/api/authService.ts` |
-| Account key endpoints | `backend/handlers/keys.go` |
+| Account key and key pair endpoints, new note keys | `backend/handlers/keys.go` |
+| Sharing with accounts | `frontend/src/stores/collaborators.ts`, `backend/handlers/collaboration.go` |
 | Unlock prompt and locking | `frontend/src/stores/unlockStore.ts` |
 | Password hashing | `backend/crypto/password.go` |
 | Server-side encryption | `backend/crypto/crypto.go` |

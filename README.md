@@ -21,14 +21,14 @@
 [![pnpm](https://img.shields.io/badge/pnpm-10.x-ffd831?logo=pnpm)](https://pnpm.io/)
 [![License: PolyForm Noncommercial](https://img.shields.io/badge/License-PolyForm_Noncommercial-blue.svg)](https://polyformproject.org/licenses/noncommercial/1.0.0)
 
-LeafLock is a privacy-first notes application with end-to-end encryption, real-time collaboration, and a Go backend. Everything can be self-hosted and kept under your control.
+LeafLock is a privacy-first notes application with end-to-end encryption, sharing, and a Go backend. Everything can be self-hosted and kept under your control.
 
 ## Features
 
 - **Local Authentication**: Argon2id passwords, Redis-backed sessions, TOTP MFA with backup codes
 - End-to-end encryption handled on the client
 - Zero-knowledge architecture for the backend
-- Real-time collaboration with WebSockets
+- Notes shared with other accounts, or through read-only links
 - Rich text editor with Markdown and code blocks
 - Offline support with automatic sync when connectivity returns
 

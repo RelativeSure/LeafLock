@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { NoteEditor } from '../note-editor'
-import { useNotesStore } from '@/stores/notesStore'
+import { NoteConflictError, useNotesStore } from '@/stores/notesStore'
 import { useEncryption } from '@/lib/encryption-context'
 import type { Note } from '@/types'
 
@@ -150,11 +150,15 @@ describe('NoteEditor', () => {
     await Promise.resolve()
 
     // Plaintext: the store encrypts it with the note's key
-    expect(mockUpdateNote).toHaveBeenCalledWith('note-1', {
-      title: 'Test Note',
-      content: 'Auto Save Test content',
-      tags: [],
-    })
+    expect(mockUpdateNote).toHaveBeenCalledWith(
+      'note-1',
+      {
+        title: 'Test Note',
+        content: 'Auto Save Test content',
+        tags: [],
+      },
+      { overwrite: false }
+    )
   })
 
   it('should render empty state when no note selected', async () => {
@@ -308,7 +312,8 @@ describe('NoteEditor', () => {
 
     expect(mockUpdateNote).toHaveBeenCalledWith(
       'note-1',
-      expect.objectContaining({ title: 'Renamed' })
+      expect.objectContaining({ title: 'Renamed' }),
+      { overwrite: false }
     )
   })
 
@@ -335,11 +340,6 @@ describe('NoteEditor', () => {
     it('disables Pin for a draft', async () => {
       await renderEditor({ expectDecrypt: false })
       expect(screen.getByRole('button', { name: /pin/i })).toBeDisabled()
-    })
-
-    it('offers no Share button while collaborators cannot get the note key (#837)', async () => {
-      await renderEditor({ expectDecrypt: false })
-      expect(screen.queryByRole('button', { name: /share/i })).not.toBeInTheDocument()
     })
 
     it('saves a draft through saveDraftNote, not updateNote', async () => {
@@ -413,10 +413,15 @@ describe('NoteEditor', () => {
       await waitFor(() =>
         expect(mockUpdateNote).toHaveBeenCalledWith(
           'note-1',
-          expect.objectContaining({ content: 'Last words' })
+          expect.objectContaining({ content: 'Last words' }),
+          { overwrite: false }
         )
       )
-      expect(mockUpdateNote).not.toHaveBeenCalledWith('note-2', expect.anything())
+      expect(mockUpdateNote).not.toHaveBeenCalledWith(
+        'note-2',
+        expect.anything(),
+        expect.anything()
+      )
     })
 
     it('saves the pending edit when the editor unmounts', async () => {
@@ -428,7 +433,8 @@ describe('NoteEditor', () => {
       await waitFor(() =>
         expect(mockUpdateNote).toHaveBeenCalledWith(
           'note-1',
-          expect.objectContaining({ content: 'Before leaving' })
+          expect.objectContaining({ content: 'Before leaving' }),
+          { overwrite: false }
         )
       )
     })
@@ -505,6 +511,68 @@ describe('NoteEditor', () => {
         expect(mockCreate).toHaveBeenCalledWith(
           expect.objectContaining({ title: 'Test Note (copy)', content: 'Test content' })
         )
+      )
+    })
+  })
+
+  describe('notes others can change (#837)', () => {
+    const storeWith = (note: Partial<Note>, extra: object = {}) =>
+      vi.mocked(useNotesStore).mockReturnValue({
+        selectedNote: { ...mockNote, ...note },
+        updateNote: mockUpdateNote,
+        selectNote: vi.fn(),
+        ...extra,
+      } as any)
+    const type = async (title: string) => {
+      fireEvent.change(screen.getByPlaceholderText('Add Title'), { target: { value: title } })
+      await act(() => vi.advanceTimersByTimeAsync(600))
+    }
+
+    beforeEach(() => {
+      mockUpdateNote.mockReset()
+      useNotesStore.getState = () => ({ refreshNote: async () => 'current' }) as any
+    })
+
+    it('shows a read-only note without the tools of its owner', async () => {
+      storeWith({ permission: 'read', ownerEmail: 'owner@example.com' })
+      await renderEditor()
+      expect(screen.getByText(/Shared by owner@example.com · read only/)).toBeInTheDocument()
+      expect(screen.getByPlaceholderText('Add Title')).toHaveAttribute('readonly')
+      expect(screen.queryByRole('button', { name: 'Pin' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Add Tag' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Leave note' })).toBeInTheDocument()
+    })
+
+    it('stops autosave on a conflict until the user chooses', async () => {
+      mockUpdateNote.mockRejectedValueOnce(new NoteConflictError()).mockResolvedValue(mockNote)
+      await renderEditor()
+      vi.useFakeTimers()
+      await type('Mine')
+      expect(screen.getByText('This note was changed somewhere else')).toBeInTheDocument()
+      await type('Mine, longer')
+      expect(mockUpdateNote).toHaveBeenCalledTimes(1)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }))
+      await act(() => vi.advanceTimersByTimeAsync(600))
+      expect(mockUpdateNote).toHaveBeenCalledTimes(2)
+      expect(mockUpdateNote).toHaveBeenLastCalledWith(
+        'note-1',
+        expect.objectContaining({ title: 'Mine, longer' }),
+        { overwrite: true }
+      )
+      expect(screen.queryByText('This note was changed somewhere else')).not.toBeInTheDocument()
+    })
+
+    it('saves the edit over the other text when the user leaves without choosing', async () => {
+      mockUpdateNote.mockRejectedValueOnce(new NoteConflictError()).mockResolvedValue(mockNote)
+      const { unmount } = await renderEditor()
+      vi.useFakeTimers()
+      await type('Mine')
+      unmount()
+      expect(mockUpdateNote).toHaveBeenLastCalledWith(
+        'note-1',
+        expect.objectContaining({ title: 'Mine' }),
+        { overwrite: true }
       )
     })
   })

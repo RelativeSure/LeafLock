@@ -5,14 +5,17 @@ import {
   DecryptionError,
   EncryptionLockedError,
   createAccountKey,
+  createKeyPair,
   createShareLinkKeys,
   decryptNoteWithKey,
   decryptNoteWithStoredKey,
   decryptSharedNote,
   encryptNewNote,
+  encryptNoteKeyFor,
   encryptNoteChanges,
   openAccountKey,
   openOwnerLink,
+  publicKeyCode,
   rotateNoteKey,
 } from '../encryption-utils'
 
@@ -25,6 +28,7 @@ describe('account and note keys', () => {
   let accountKey: string
   let accountKeyEncrypted: string
   let storedKey: string | null
+  let storedPrivateKey: string | null
 
   beforeAll(async () => {
     ;({ accountKey, accountKeyEncrypted } = await createAccountKey(passwordKey))
@@ -32,10 +36,13 @@ describe('account and note keys', () => {
 
   beforeEach(() => {
     storedKey = accountKey
+    storedPrivateKey = null
     const none = { getItem: () => null, removeItem: () => undefined }
     vi.stubGlobal('window', {
       localStorage: none,
-      sessionStorage: { getItem: () => storedKey },
+      sessionStorage: {
+        getItem: (name: string) => (name === 'encryptionKey' ? storedKey : storedPrivateKey),
+      },
     })
   })
 
@@ -74,7 +81,7 @@ describe('account and note keys', () => {
 
   it('keeps the note key when a field changes', async () => {
     const note = await encryptNewNote(plain)
-    const changes = await encryptNoteChanges(note.keyEncrypted, { title: 'New' })
+    const changes = await encryptNoteChanges(note, { title: 'New' })
     expect(changes.content).toBeUndefined()
     await expect(
       decryptNoteWithStoredKey({ ...note, title: changes.title ?? '' })
@@ -93,7 +100,9 @@ describe('account and note keys', () => {
     await expect(decryptNoteWithStoredKey({ ...note, keyEncrypted: null })).rejects.toBeInstanceOf(
       DecryptionError
     )
-    await expect(encryptNoteChanges(null, plain)).rejects.toBeInstanceOf(DecryptionError)
+    await expect(encryptNoteChanges({ keyEncrypted: null }, plain)).rejects.toBeInstanceOf(
+      DecryptionError
+    )
     await expect(decryptNoteWithStoredKey({ title: '', content: '' })).resolves.toEqual({
       title: '',
       content: '',
@@ -142,13 +151,87 @@ describe('account and note keys', () => {
     ).rejects.toBeInstanceOf(DecryptionError)
   })
 
+  /** Another account, and a way to become it. */
+  const person = async () => {
+    const own = await createAccountKey(otherKey)
+    const pair = await createKeyPair(own.accountKey)
+    return {
+      ...pair,
+      signIn: () => {
+        storedKey = own.accountKey
+        storedPrivateKey = pair.privateKeyEncrypted
+      },
+    }
+  }
+
+  it('shares a note key with one person only', async () => {
+    const [owner, friend, stranger] = [await person(), await person(), await person()]
+    expect(atob(owner.privateKeyEncrypted)).toHaveLength(72)
+    expect(atob(owner.publicKey)).toHaveLength(32)
+
+    owner.signIn()
+    const note = await encryptNewNote(plain)
+    const shared = {
+      ...note,
+      keyEncrypted: await encryptNoteKeyFor(note, friend.publicKey),
+      senderPublicKey: owner.publicKey,
+    }
+    expect(atob(shared.keyEncrypted)).toHaveLength(72)
+
+    friend.signIn()
+    await expect(decryptNoteWithStoredKey(shared)).resolves.toEqual(plain)
+    const edit = await encryptNoteChanges(shared, { content: 'from a friend' })
+    // Someone else can't pass for the owner
+    await expect(
+      decryptNoteWithStoredKey({ ...shared, senderPublicKey: stranger.publicKey })
+    ).rejects.toBeInstanceOf(DecryptionError)
+    storedPrivateKey = null
+    await expect(decryptNoteWithStoredKey(shared)).rejects.toBeInstanceOf(DecryptionError)
+
+    stranger.signIn()
+    await expect(decryptNoteWithStoredKey(shared)).rejects.toBeInstanceOf(DecryptionError)
+
+    owner.signIn()
+    await expect(
+      decryptNoteWithStoredKey({ ...note, content: edit.content ?? '' })
+    ).resolves.toEqual({ title: plain.title, content: 'from a friend' })
+  })
+
+  it('gives the new note key to the people who keep access', async () => {
+    const [owner, kept, removed] = [await person(), await person(), await person()]
+    owner.signIn()
+    const note = await encryptNewNote(plain)
+    const oldKey = await encryptNoteKeyFor(note, removed.publicKey)
+    const next = await rotateNoteKey(note, [], [{ userId: 'kept', publicKey: kept.publicKey }])
+    expect(next.people.map((p) => p.userId)).toEqual(['kept'])
+
+    kept.signIn()
+    const senderPublicKey = owner.publicKey
+    const keyEncrypted = next.people[0].keyEncrypted
+    await expect(
+      decryptNoteWithStoredKey({ ...next, keyEncrypted, senderPublicKey })
+    ).resolves.toEqual(plain)
+    removed.signIn()
+    for (const key of [oldKey, keyEncrypted]) {
+      await expect(
+        decryptNoteWithStoredKey({ ...next, keyEncrypted: key, senderPublicKey })
+      ).rejects.toBeInstanceOf(DecryptionError)
+    }
+  })
+
+  it('gives every public key its own code', async () => {
+    const [a, b] = [await person(), await person()]
+    const code = await publicKeyCode(a.publicKey)
+    expect(code).toMatch(/^([0-9a-f]{4} ){4}[0-9a-f]{4}$/)
+    await expect(publicKeyCode(a.publicKey)).resolves.toBe(code)
+    await expect(publicKeyCode(b.publicKey)).resolves.not.toBe(code)
+  })
+
   it('throws EncryptionLockedError while locked', async () => {
     const note = await encryptNewNote(plain)
     storedKey = null
     await expect(encryptNewNote(plain)).rejects.toBeInstanceOf(EncryptionLockedError)
-    await expect(encryptNoteChanges(note.keyEncrypted, plain)).rejects.toBeInstanceOf(
-      EncryptionLockedError
-    )
+    await expect(encryptNoteChanges(note, plain)).rejects.toBeInstanceOf(EncryptionLockedError)
     await expect(decryptNoteWithStoredKey(note)).rejects.toBeInstanceOf(EncryptionLockedError)
   })
 })

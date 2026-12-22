@@ -19,7 +19,7 @@ const refused = (code: string) => Object.assign(new Error(code), { code })
 
 const create = vi.spyOn(socialService, 'createShareLink')
 const revoke = vi.spyOn(socialService, 'revokeShareLink')
-const reloadNote = vi.fn()
+const adoptNewKey = vi.fn()
 
 describe('share links', () => {
   beforeEach(() => {
@@ -30,9 +30,12 @@ describe('share links', () => {
       link('a'),
       link('b'),
     ])
+    vi.spyOn(socialService, 'getCollaborators').mockResolvedValue([
+      { userId: 'u1', email: 'a@x.io', permission: 'read', publicKey: 'pk1' },
+    ])
     revoke.mockResolvedValue(undefined)
-    reloadNote.mockResolvedValue(undefined)
-    useNotesStore.setState({ reloadNote })
+    adoptNewKey.mockResolvedValue(undefined)
+    useNotesStore.setState({ adoptNewKey })
     vi.mocked(createShareLinkKeys).mockResolvedValue({
       token: 'tok',
       secret: 'the-secret',
@@ -44,6 +47,7 @@ describe('share links', () => {
       content: 'c2',
       keyEncrypted: 'k2',
       links: [{ id: 'b', keyEncrypted: 'b2' }],
+      people: [{ userId: 'u1', keyEncrypted: 'u1-key' }],
     })
   })
 
@@ -64,15 +68,20 @@ describe('share links', () => {
 
   it('revokes a link with a new note key for the links that stay', async () => {
     await revokeShareLink('n1', 'a')
-    expect(rotateNoteKey).toHaveBeenCalledWith(note, [{ id: 'b', ownerLinkEncrypted: 'owner-b' }])
+    expect(rotateNoteKey).toHaveBeenCalledWith(
+      note,
+      [{ id: 'b', ownerLinkEncrypted: 'owner-b' }],
+      [{ userId: 'u1', publicKey: 'pk1' }]
+    )
     expect(revoke).toHaveBeenCalledWith('a', {
       version: 7,
       title_encrypted: 't2',
       content_encrypted: 'c2',
       key_encrypted: 'k2',
       share_links: [{ id: 'b', key_encrypted: 'b2' }],
+      collaborators: [{ user_id: 'u1', key_encrypted: 'u1-key' }],
     })
-    expect(reloadNote).toHaveBeenCalledWith('n1')
+    expect(adoptNewKey).toHaveBeenCalledWith('n1')
   })
 
   it('reads the note again when it changed meanwhile, three attempts in all', async () => {
@@ -90,7 +99,7 @@ describe('share links', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     vi.mocked(rotateNoteKey).mockRejectedValue(new DecryptionError('no'))
     await revokeShareLink('n1', 'a')
-    expect(revoke).toHaveBeenCalledExactlyOnceWith('a')
-    expect(reloadNote).not.toHaveBeenCalled()
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('a', undefined)
+    expect(adoptNewKey).not.toHaveBeenCalled()
   })
 })

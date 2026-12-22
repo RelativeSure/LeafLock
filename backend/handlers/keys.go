@@ -39,15 +39,27 @@ type AccountKeysRequest struct {
 	AccountKeyEncrypted string `json:"account_key_encrypted" validate:"required"`
 }
 
-// AccountKeysResponse holds the account key, or null before the first login.
+// publicKeySize is an X25519 public key.
+const publicKeySize = 32
+
+// AccountKeysResponse holds the user's keys, each null until the browser has
+// made it.
 type AccountKeysResponse struct {
 	AccountKeyEncrypted *string `json:"account_key_encrypted"`
+	PublicKey           *string `json:"public_key"`
+	PrivateKeyEncrypted *string `json:"private_key_encrypted"`
+}
+
+// KeyPairRequest sets the key pair others use to share notes with the user.
+type KeyPairRequest struct {
+	PublicKey           string `json:"public_key" validate:"required"`            // X25519
+	PrivateKeyEncrypted string `json:"private_key_encrypted" validate:"required"` // encrypted with the account key
 }
 
 // GetKeys returns the account key, encrypted with the user's password-derived
-// key. The browser needs it to unlock.
+// key, and the key pair. The browser needs them to unlock.
 //
-// @Summary Get the encrypted account key
+// @Summary Get the account key and key pair
 // @Tags Account
 // @Security BearerAuth
 // @Produce json
@@ -57,9 +69,10 @@ type AccountKeysResponse struct {
 // @Router /account/keys [get]
 func (h *AccountHandler) GetKeys(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
-	var key []byte
+	var key, publicKey, privateKey []byte
 	err := h.db.QueryRow(context.Background(),
-		`SELECT account_key_encrypted FROM users WHERE id = $1`, userID).Scan(&key)
+		`SELECT account_key_encrypted, public_key, private_key_encrypted FROM users WHERE id = $1`, userID).
+		Scan(&key, &publicKey, &privateKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c.Status(401).JSON(fiber.Map{"error": "Unauthorized"})
 	}
@@ -67,7 +80,11 @@ func (h *AccountHandler) GetKeys(c *fiber.Ctx) error {
 		utils.LogRequestError(c, "GetKeys: failed to read the account key", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to read the account key"})
 	}
-	return c.JSON(AccountKeysResponse{AccountKeyEncrypted: encodeKey(key)})
+	return c.JSON(AccountKeysResponse{
+		AccountKeyEncrypted: encodeKey(key),
+		PublicKey:           encodeKey(publicKey),
+		PrivateKeyEncrypted: encodeKey(privateKey),
+	})
 }
 
 // SetKeys stores the account key the browser made at the first login. It never
@@ -111,23 +128,81 @@ func (h *AccountHandler) SetKeys(c *fiber.Ctx) error {
 	return c.Status(201).JSON(AccountKeysResponse{AccountKeyEncrypted: &req.AccountKeyEncrypted})
 }
 
+// SetKeyPair stores the key pair the browser made at login. Like the account
+// key it is never replaced: notes already shared with the user need it.
+//
+// @Summary Set the key pair for shared notes
+// @Description Stores the key pair once; 409 if the account already has one, or has no account key yet
+// @Tags Account
+// @Security BearerAuth
+// @Accept json
+// @Produce json
+// @Param request body KeyPairRequest true "Public key, and private key encrypted in the browser"
+// @Success 201 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{} "Invalid request"
+// @Failure 401 {object} map[string]interface{} "Unauthorized"
+// @Failure 409 {object} map[string]interface{} "The account already has a key pair"
+// @Failure 500 {object} map[string]interface{} "Server error"
+// @Router /account/key-pair [put]
+func (h *AccountHandler) SetKeyPair(c *fiber.Ctx) error {
+	userID := c.Locals("user_id").(uuid.UUID)
+	var req KeyPairRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
+	}
+	publicKey, err := base64.StdEncoding.DecodeString(req.PublicKey)
+	if err != nil || len(publicKey) != publicKeySize {
+		return c.Status(400).JSON(fiber.Map{"error": "public_key is not a base64 public key"})
+	}
+	privateKey, ok := decodeKey(req.PrivateKeyEncrypted)
+	if !ok {
+		return c.Status(400).JSON(fiber.Map{"error": "private_key_encrypted is not a base64 encrypted key"})
+	}
+
+	result, err := h.db.Exec(context.Background(), `
+		UPDATE users SET public_key = $1, private_key_encrypted = $2, updated_at = NOW()
+		WHERE id = $3 AND public_key IS NULL AND account_key_encrypted IS NOT NULL`, publicKey, privateKey, userID)
+	if err != nil {
+		utils.LogRequestError(c, "SetKeyPair: failed to store the key pair", err)
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to store the key pair"})
+	}
+	if result.RowsAffected() == 0 {
+		return c.Status(409).JSON(fiber.Map{"error": "The account already has a key pair"})
+	}
+	return c.Status(201).JSON(fiber.Map{"message": "Key pair stored"})
+}
+
 // keyChanged answers a save encrypted with a key the note no longer uses. The
 // browser fetches the note, encrypts with the new key and tries again.
 func keyChanged(c *fiber.Ctx) error {
 	return c.Status(409).JSON(fiber.Map{"error": "The note has a new key", "code": "KEY_CHANGED"})
 }
 
-// errNoteChanged means the note or its links changed after the browser read them.
-var errNoteChanged = errors.New("the note or its share links changed")
+// errNoteChanged means the note, its links or its collaborators changed after
+// the browser read them.
+var errNoteChanged = errors.New("the note or who it is shared with changed")
+
+// noteChanged answers a request based on an older state of the note.
+func noteChanged(c *fiber.Ctx) error {
+	return c.Status(409).JSON(fiber.Map{"error": "The note has changed", "code": "NOTE_CHANGED"})
+}
 
 // KeyRotation gives a note a new key: the note encrypted again, the new key for
-// its owner, and the new key for every link that stays active.
+// its owner, and the new key for every link and collaborator that stays.
 type KeyRotation struct {
 	Version          int                `json:"version" validate:"required"` // the note's version when the browser read it
 	TitleEncrypted   string             `json:"title_encrypted" validate:"required"`
 	ContentEncrypted string             `json:"content_encrypted" validate:"required"`
 	KeyEncrypted     string             `json:"key_encrypted" validate:"required"`
 	ShareLinks       []RotatedShareLink `json:"share_links"`
+	Collaborators    []CollaboratorKey  `json:"collaborators"`
+}
+
+// CollaboratorKey is a note key, encrypted by the owner for one collaborator
+// (crypto_box with the owner's private and the collaborator's public key).
+type CollaboratorKey struct {
+	UserID       uuid.UUID `json:"user_id"`
+	KeyEncrypted string    `json:"key_encrypted"`
 }
 
 // RotatedShareLink is the new note key, encrypted with one link's secret.
@@ -140,10 +215,11 @@ type decodedRotation struct {
 	version             int
 	title, content, key []byte
 	links               map[uuid.UUID][]byte
+	collaborators       map[uuid.UUID][]byte
 }
 
 func (r *KeyRotation) decode() (*decodedRotation, error) {
-	d := &decodedRotation{version: r.Version, links: map[uuid.UUID][]byte{}}
+	d := &decodedRotation{version: r.Version, links: map[uuid.UUID][]byte{}, collaborators: map[uuid.UUID][]byte{}}
 	var err error
 	if d.title, err = base64.StdEncoding.DecodeString(r.TitleEncrypted); err != nil || len(d.title) == 0 {
 		return nil, errors.New("title_encrypted is not valid base64")
@@ -160,13 +236,18 @@ func (r *KeyRotation) decode() (*decodedRotation, error) {
 			return nil, errors.New(errInvalidKey)
 		}
 	}
+	for _, person := range r.Collaborators {
+		if d.collaborators[person.UserID], ok = decodeKey(person.KeyEncrypted); !ok {
+			return nil, errors.New(errInvalidKey)
+		}
+	}
 	return d, nil
 }
 
 // rotateNoteKey applies a rotation. The caller has locked the note row and
 // passes its current version. Versions keep their old key. It returns
 // errNoteChanged, and the caller must roll back, when the browser worked from an
-// older note or a different set of links.
+// older note or a different set of links or collaborators.
 func rotateNoteKey(ctx context.Context, tx pgx.Tx, noteID, userID uuid.UUID, currentVersion int, r *decodedRotation) error {
 	if r.version != currentVersion {
 		return errNoteChanged
@@ -197,6 +278,29 @@ func rotateNoteKey(ctx context.Context, tx pgx.Tx, noteID, userID uuid.UUID, cur
 		result, err := tx.Exec(ctx, `
 			UPDATE share_links SET key_encrypted = $3
 			WHERE id = $1 AND note_id = $2 AND is_active`, id, noteID, key)
+		if err != nil {
+			return err
+		}
+		if result.RowsAffected() == 0 {
+			return errNoteChanged
+		}
+	}
+
+	var collaborators int
+	if err := tx.QueryRow(ctx,
+		`SELECT COUNT(*) FROM collaborations WHERE note_id = $1`, noteID).Scan(&collaborators); err != nil {
+		return err
+	}
+	if collaborators != len(r.collaborators) {
+		return errNoteChanged
+	}
+	for id, key := range r.collaborators {
+		result, err := tx.Exec(ctx, `
+			INSERT INTO note_keys (note_id, user_id, key_epoch, key_encrypted, sender_public_key)
+			SELECT n.id, c.user_id, n.key_epoch, $3, (SELECT public_key FROM users WHERE id = $4)
+			FROM notes n
+			JOIN collaborations c ON c.note_id = n.id
+			WHERE n.id = $1 AND c.user_id = $2`, noteID, id, key, userID)
 		if err != nil {
 			return err
 		}

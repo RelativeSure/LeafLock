@@ -34,8 +34,16 @@ export interface Note {
   keyEncrypted?: string | null
   /** Counts the note's keys. The server refuses a save made with an older one (409 KEY_CHANGED). */
   keyEpoch?: number
-  /** Goes up with every save. Only `GET /notes/:id` returns it. */
+  /** Goes up with every save. The server refuses a save made from an older version (409 NOTE_CHANGED). */
   version?: number
+  /** Set on a note someone else shares with this user: the key that encrypted `keyEncrypted` for them. */
+  senderPublicKey?: string | null
+  /** What this user may do. Missing on their own notes in a list. */
+  permission?: 'owner' | 'read' | 'write'
+  /** Who shares this note with the user. */
+  ownerEmail?: string
+  /** Someone besides the owner has access to the note. */
+  isShared?: boolean
   folderId: string | null
   tags: string[]
   encrypted: boolean
@@ -127,6 +135,10 @@ export interface ApiNote {
   key_encrypted?: string | null
   key_epoch?: number
   version?: number
+  sender_public_key?: string | null
+  permission?: 'owner' | 'read' | 'write'
+  owner_email?: string
+  is_shared?: boolean
   folder_id?: string | null
   folderId?: string | null
   tags?: string[]
@@ -174,6 +186,7 @@ export interface KeyRotationRequest {
   content_encrypted: string
   key_encrypted: string
   share_links: { id: string; key_encrypted: string }[]
+  collaborators: { user_id: string; key_encrypted: string }[]
 }
 
 export interface ShareLink {
@@ -232,6 +245,10 @@ export function normalizeNoteResponse(raw: unknown): Note {
     keyEncrypted: note.key_encrypted ?? null,
     keyEpoch: note.key_epoch,
     version: note.version,
+    senderPublicKey: note.sender_public_key ?? null,
+    permission: note.permission,
+    ownerEmail: note.owner_email,
+    isShared: note.is_shared,
     folderId: note.folder_id ?? note.folderId ?? DEFAULT_NOTE_FIELDS.folderId,
     tags,
     encrypted: true,

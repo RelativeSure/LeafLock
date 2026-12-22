@@ -440,7 +440,7 @@ func (h *ShareLinksHandler) RevokeShareLink(c *fiber.Ctx) error {
 	if rotation != nil {
 		err := rotateNoteKey(ctx, tx, noteID, userID, version, rotation)
 		if errors.Is(err, errNoteChanged) {
-			return c.Status(409).JSON(fiber.Map{"error": "The note changed, try again", "code": "NOTE_CHANGED"})
+			return noteChanged(c)
 		}
 		if err != nil {
 			return failed(err)

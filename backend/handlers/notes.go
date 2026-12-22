@@ -46,6 +46,8 @@ type UpdateNoteRequest struct {
 	TitleEncrypted    string `json:"title_encrypted" validate:"required"`
 	ContentEncrypted  string `json:"content_encrypted" validate:"required"`
 	KeyEpoch          int    `json:"key_epoch" validate:"required"` // which note key encrypted this; 409 KEY_CHANGED if it isn't the current one
+	Version           int    `json:"version" validate:"required"`   // the note's version this edit started from; 409 NOTE_CHANGED if there is a newer one
+	KeepReplaced      bool   `json:"keep_replaced,omitempty"`       // always keep the replaced state in the history
 	EncryptionVersion int    `json:"encryption_version"`
 	IsPinned          *bool  `json:"is_pinned,omitempty"`
 	PinnedOrder       *int   `json:"pinned_order,omitempty"`
@@ -58,6 +60,10 @@ type RestoreNoteVersionRequest struct {
 	ContentEncrypted string `json:"content_encrypted" validate:"required"`
 	KeyEpoch         int    `json:"key_epoch" validate:"required"` // as in UpdateNoteRequest
 }
+
+// notePermission is what the user ($2) may do with note n in workspace w, with
+// their collaborations row, if any, joined as c.
+const notePermission = `CASE WHEN w.owner_id = $2 THEN 'owner' ELSE c.permission END`
 
 // GetNotes godoc
 // @Summary List all notes
@@ -84,7 +90,8 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 	// Get notes from workspace (pinned notes first, then by update time)
 	rows, err := h.db.Query(ctx, `
 		SELECT n.id, n.title_encrypted, n.content_encrypted, n.created_at, n.updated_at,
-		       n.is_pinned, n.is_locked, n.locked_by, n.pinned_order, n.folder_id, k.key_encrypted, n.key_epoch
+		       n.is_pinned, n.is_locked, n.locked_by, n.pinned_order, n.folder_id, k.key_encrypted, n.key_epoch, n.version,
+		       EXISTS(SELECT 1 FROM collaborations c WHERE c.note_id = n.id)
 		FROM notes n
 		LEFT JOIN note_keys k ON k.note_id = n.id AND k.user_id = $2 AND k.key_epoch = n.key_epoch
 		WHERE n.workspace_id = $1 AND n.deleted_at IS NULL
@@ -103,12 +110,12 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 		var id uuid.UUID
 		var titleEnc, contentEnc, keyEnc []byte
 		var createdAt, updatedAt time.Time
-		var isPinned, isLocked bool
+		var isPinned, isLocked, isShared bool
 		var lockedBy *uuid.UUID
-		var pinnedOrder, keyEpoch int
+		var pinnedOrder, keyEpoch, version int
 		var folderID *uuid.UUID
 
-		if err := rows.Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt, &isPinned, &isLocked, &lockedBy, &pinnedOrder, &folderID, &keyEnc, &keyEpoch); err != nil {
+		if err := rows.Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt, &isPinned, &isLocked, &lockedBy, &pinnedOrder, &folderID, &keyEnc, &keyEpoch, &version, &isShared); err != nil {
 			continue
 		}
 
@@ -118,6 +125,8 @@ func (h *NotesHandler) GetNotes(c *fiber.Ctx) error {
 			"content_encrypted":  base64.StdEncoding.EncodeToString(contentEnc),
 			"key_encrypted":      encodeKey(keyEnc),
 			"key_epoch":          keyEpoch,
+			"version":            version,
+			"is_shared":          isShared,
 			"created_at":         createdAt,
 			"updated_at":         updatedAt,
 			"encryption_version": defaultEncryptionVersion,
@@ -202,17 +211,20 @@ func (h *NotesHandler) GetNote(c *fiber.Ctx) error {
 
 	ctx := context.Background()
 	var id uuid.UUID
-	var titleEnc, contentEnc, keyEnc []byte
+	var titleEnc, contentEnc, keyEnc, senderKey []byte
+	var permission string
 	var keyEpoch, version int
 	var createdAt, updatedAt time.Time
 
 	err = h.db.QueryRow(ctx, `
-		SELECT n.id, n.title_encrypted, n.content_encrypted, n.created_at, n.updated_at, k.key_encrypted, n.key_epoch, n.version
+		SELECT n.id, n.title_encrypted, n.content_encrypted, n.created_at, n.updated_at, k.key_encrypted, n.key_epoch, n.version,
+		       k.sender_public_key, `+notePermission+`
 		FROM notes n
 		JOIN workspaces w ON n.workspace_id = w.id
-		LEFT JOIN note_keys k ON k.note_id = n.id AND k.user_id = w.owner_id AND k.key_epoch = n.key_epoch
-		WHERE n.id = $1 AND w.owner_id = $2 AND n.deleted_at IS NULL`,
-		noteID, userID).Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt, &keyEnc, &keyEpoch, &version)
+		LEFT JOIN collaborations c ON c.note_id = n.id AND c.user_id = $2
+		LEFT JOIN note_keys k ON k.note_id = n.id AND k.user_id = $2 AND k.key_epoch = n.key_epoch
+		WHERE n.id = $1 AND (w.owner_id = $2 OR c.id IS NOT NULL) AND n.deleted_at IS NULL`,
+		noteID, userID).Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt, &keyEnc, &keyEpoch, &version, &senderKey, &permission)
 
 	if err != nil {
 		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
@@ -225,6 +237,8 @@ func (h *NotesHandler) GetNote(c *fiber.Ctx) error {
 		"key_encrypted":      encodeKey(keyEnc),
 		"key_epoch":          keyEpoch,
 		"version":            version,
+		"sender_public_key":  encodeKey(senderKey),
+		"permission":         permission,
 		"created_at":         createdAt,
 		"updated_at":         updatedAt,
 		"encryption_version": defaultEncryptionVersion,
@@ -287,6 +301,7 @@ func (h *NotesHandler) CreateNote(c *fiber.Ctx) error {
 	var (
 		noteID    uuid.UUID
 		keyEpoch  int
+		noteVer   int
 		createdAt time.Time
 		updatedAt time.Time
 	)
@@ -295,13 +310,13 @@ func (h *NotesHandler) CreateNote(c *fiber.Ctx) error {
         WITH note AS (
             INSERT INTO notes (workspace_id, title_encrypted, content_encrypted, content_hash, created_by, is_pinned, pinned_order)
             VALUES ($1, $2, $3, $4, $5, $6, $7)
-            RETURNING id, key_epoch, created_at, updated_at
+            RETURNING id, key_epoch, version, created_at, updated_at
         ), note_key AS (
             INSERT INTO note_keys (note_id, user_id, key_epoch, key_encrypted)
             SELECT id, $5, key_epoch, $8 FROM note
         )
-        SELECT id, created_at, updated_at, key_epoch FROM note`,
-		workspaceID, titleEnc, contentEnc, contentHash, userID, req.IsPinned, req.PinnedOrder, keyEnc).Scan(&noteID, &createdAt, &updatedAt, &keyEpoch)
+        SELECT id, created_at, updated_at, key_epoch, version FROM note`,
+		workspaceID, titleEnc, contentEnc, contentHash, userID, req.IsPinned, req.PinnedOrder, keyEnc).Scan(&noteID, &createdAt, &updatedAt, &keyEpoch, &noteVer)
 
 	if err != nil {
 		utils.LogRequestError(c, "CreateNote: failed to create note", err)
@@ -325,6 +340,7 @@ func (h *NotesHandler) CreateNote(c *fiber.Ctx) error {
 		"encryption_version": version,
 		"key_encrypted":      encodeKey(keyEnc),
 		"key_epoch":          keyEpoch,
+		"version":            noteVer,
 		"is_pinned":          req.IsPinned,
 		"pinned_order":       req.PinnedOrder,
 		"is_locked":          false,
@@ -348,7 +364,8 @@ func (h *NotesHandler) CreateNote(c *fiber.Ctx) error {
 // @Success 200 {object} map[string]interface{} "Note updated successfully"
 // @Failure 400 {object} map[string]interface{} "Invalid request"
 // @Failure 404 {object} map[string]interface{} "Note not found"
-// @Failure 409 {object} map[string]interface{} "The note has a new key (code KEY_CHANGED)"
+// @Failure 403 {object} map[string]interface{} "Shared read-only (code READ_ONLY), or locked"
+// @Failure 409 {object} map[string]interface{} "The note has a new key (code KEY_CHANGED) or a newer version (code NOTE_CHANGED)"
 // @Failure 500 {object} map[string]interface{} "Internal server error"
 // @Router /notes/{id} [put]
 func (h *NotesHandler) UpdateNote(c *fiber.Ctx) error {
@@ -398,17 +415,23 @@ func (h *NotesHandler) UpdateNote(c *fiber.Ctx) error {
 		createdAt      time.Time
 		isLocked       bool
 		keyEpoch       int
+		permission     string
 	)
 	err = tx.QueryRow(ctx, `
-        SELECT n.version, n.title_encrypted, n.content_encrypted, n.content_hash, n.created_at, n.is_locked, n.key_epoch
+        SELECT n.version, n.title_encrypted, n.content_encrypted, n.content_hash, n.created_at, n.is_locked, n.key_epoch, `+notePermission+`
         FROM notes n
         JOIN workspaces w ON n.workspace_id = w.id
-        WHERE n.id = $1 AND w.owner_id = $2 AND n.deleted_at IS NULL
+        LEFT JOIN collaborations c ON c.note_id = n.id AND c.user_id = $2
+        WHERE n.id = $1 AND (w.owner_id = $2 OR c.id IS NOT NULL) AND n.deleted_at IS NULL
         FOR UPDATE OF n`,
-		noteID, userID).Scan(&currentVersion, &currentTitle, &currentContent, &currentHash, &createdAt, &isLocked, &keyEpoch)
+		noteID, userID).Scan(&currentVersion, &currentTitle, &currentContent, &currentHash, &createdAt, &isLocked, &keyEpoch, &permission)
 
 	if err != nil {
 		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
+	}
+
+	if permission == "read" {
+		return c.Status(403).JSON(fiber.Map{"error": "You can only read this note", "code": "READ_ONLY"})
 	}
 
 	// Prevent editing locked notes
@@ -419,10 +442,14 @@ func (h *NotesHandler) UpdateNote(c *fiber.Ctx) error {
 		return keyChanged(c)
 	}
 
+	if req.Version != currentVersion {
+		return noteChanged(c)
+	}
+
 	// Keep the state before this save as a version, unless one was taken in
 	// the last versionSnapshotInterval: autosave sends a save every few
 	// seconds, and one checkpoint per burst of editing keeps history useful.
-	if err := snapshotNoteVersion(ctx, tx, noteID, userID, currentVersion, currentTitle, currentContent, currentHash, false); err != nil {
+	if err := snapshotNoteVersion(ctx, tx, noteID, userID, currentVersion, currentTitle, currentContent, currentHash, req.KeepReplaced); err != nil {
 		utils.LogRequestError(c, "UpdateNote: failed to save version history", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to save version history"})
 	}
@@ -432,22 +459,23 @@ func (h *NotesHandler) UpdateNote(c *fiber.Ctx) error {
 	queryArgs := []interface{}{titleEnc, contentEnc, contentHash}
 	argIndex := 4
 
-	if req.IsPinned != nil {
+	// Pins belong to the owner's list
+	isOwner := permission == "owner"
+	if isOwner && req.IsPinned != nil {
 		updateQuery += ", is_pinned = $" + strconv.Itoa(argIndex)
 		queryArgs = append(queryArgs, *req.IsPinned)
 		argIndex++
 	}
 
-	if req.PinnedOrder != nil {
+	if isOwner && req.PinnedOrder != nil {
 		updateQuery += ", pinned_order = $" + strconv.Itoa(argIndex)
 		queryArgs = append(queryArgs, *req.PinnedOrder)
 		argIndex++
 	}
 
-	updateQuery += ` FROM workspaces w WHERE notes.id = $` + strconv.Itoa(argIndex) +
-		` AND notes.workspace_id = w.id AND w.owner_id = $` + strconv.Itoa(argIndex+1) +
-		` AND notes.deleted_at IS NULL RETURNING notes.updated_at`
-	queryArgs = append(queryArgs, noteID, userID)
+	// Access was checked when the row was locked
+	updateQuery += ` WHERE id = $` + strconv.Itoa(argIndex) + ` RETURNING updated_at`
+	queryArgs = append(queryArgs, noteID)
 
 	var updatedAt time.Time
 	err = tx.QueryRow(ctx, updateQuery, queryArgs...).Scan(&updatedAt)
@@ -483,6 +511,7 @@ func (h *NotesHandler) UpdateNote(c *fiber.Ctx) error {
 		"updated_at":         updatedAt,
 		"encryption_version": version,
 		"key_epoch":          keyEpoch,
+		"version":            currentVersion + 1,
 	}
 
 	return c.JSON(fiber.Map{"note": noteResponse})
@@ -657,11 +686,11 @@ func (h *NotesHandler) GetNoteVersions(c *fiber.Ctx) error {
 
 	// Get all versions for the note
 	rows, err := h.db.Query(ctx, `
-		SELECT nv.id, nv.version_number, nv.created_at, u.email_plaintext as created_by_email
+		SELECT nv.id, nv.version_number, nv.created_at, COALESCE(u.email_plaintext, '') as created_by_email
 		FROM note_versions nv
 		JOIN notes n ON nv.note_id = n.id
 		JOIN workspaces w ON n.workspace_id = w.id
-		JOIN users u ON nv.created_by = u.id
+		LEFT JOIN users u ON nv.created_by = u.id
 		WHERE n.id = $1 AND w.owner_id = $2 AND n.deleted_at IS NULL
 		ORDER BY nv.version_number DESC`,
 		noteID, userID)

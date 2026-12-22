@@ -2,25 +2,26 @@ package handlers
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"regexp"
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
-	"leaflock/crypto"
 	"leaflock/database"
 	"leaflock/metrics"
 	"leaflock/utils"
 )
 
-// Collaboration Handler
+// CollaborationHandler shares notes with other accounts. The owner's browser
+// encrypts the note key for the other person's public key (#837).
 type CollaborationHandler struct {
 	db                  database.Database
-	crypto              *crypto.CryptoService
 	notificationService ShareNotificationService
 }
 
@@ -31,41 +32,121 @@ type ShareNotificationService interface {
 }
 
 // NewCollaborationHandler creates a new collaboration handler.
-func NewCollaborationHandler(db database.Database, cryptoService *crypto.CryptoService, notificationService ShareNotificationService) *CollaborationHandler {
-	return &CollaborationHandler{
-		db:                  db,
-		crypto:              cryptoService,
-		notificationService: notificationService,
-	}
+func NewCollaborationHandler(db database.Database, notificationService ShareNotificationService) *CollaborationHandler {
+	return &CollaborationHandler{db: db, notificationService: notificationService}
 }
 
+// RecipientRequest names the person to share a note with.
+type RecipientRequest struct {
+	UserEmail string `json:"user_email" validate:"required,email"`
+}
+
+// RecipientResponse holds what the owner's browser needs to encrypt a note key
+// for someone.
+type RecipientResponse struct {
+	UserID    string `json:"user_id"`
+	UserEmail string `json:"user_email"`
+	PublicKey string `json:"public_key"`
+}
+
+// ShareNoteRequest gives someone access to a note.
 type ShareNoteRequest struct {
-	UserEmail  string  `json:"user_email" validate:"required,email"`
-	Permission string  `json:"permission" validate:"required,oneof=read write admin"`
-	CanEdit    *bool   `json:"can_edit,omitempty"`
-	CanDelete  *bool   `json:"can_delete,omitempty"`
-	CanShare   *bool   `json:"can_share,omitempty"`
-	CanComment *bool   `json:"can_comment,omitempty"`
-	ExpiresAt  *string `json:"expires_at,omitempty"` // ISO 8601 format
+	UserEmail          string `json:"user_email" validate:"required,email"`
+	Permission         string `json:"permission" validate:"required,oneof=read write"`
+	KeyEncrypted       string `json:"key_encrypted" validate:"required"`        // the note key, encrypted for the recipient's public key
+	RecipientPublicKey string `json:"recipient_public_key" validate:"required"` // the public key it was encrypted for
+	KeyEpoch           int    `json:"key_epoch" validate:"required"`            // which note key
 }
 
+// CollaborationResponse is a person the owner shares a note with.
 type CollaborationResponse struct {
 	ID         string  `json:"id"`
 	NoteID     string  `json:"note_id"`
 	UserID     string  `json:"user_id"`
 	UserEmail  string  `json:"user_email"`
 	Permission string  `json:"permission"`
-	CanEdit    bool    `json:"can_edit"`
-	CanDelete  bool    `json:"can_delete"`
-	CanShare   bool    `json:"can_share"`
-	CanComment bool    `json:"can_comment"`
-	ExpiresAt  *string `json:"expires_at,omitempty"`
+	PublicKey  *string `json:"public_key"`
 	CreatedAt  string  `json:"created_at"`
 }
 
-// ShareNote godoc
+func validPermission(permission string) bool { return permission == "read" || permission == "write" }
+
+func (h *CollaborationHandler) ownsNote(ctx context.Context, noteID, userID uuid.UUID) bool {
+	var owns bool
+	err := h.db.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM notes n
+			JOIN workspaces w ON n.workspace_id = w.id
+			WHERE n.id = $1 AND w.owner_id = $2 AND n.deleted_at IS NULL
+		)`, noteID, userID).Scan(&owns)
+	return err == nil && owns
+}
+
+// findRecipient looks up the account to share with. When it returns no error
+// but sent is true, it has already answered the request.
+func (h *CollaborationHandler) findRecipient(c *fiber.Ctx, ctx context.Context, email string, userID uuid.UUID) (id uuid.UUID, publicKey []byte, sent bool, err error) {
+	lookup := h.db.QueryRow(ctx, `
+		SELECT id, public_key FROM users
+		WHERE lower(email_plaintext) = lower(trim($1)) AND deleted_at IS NULL`, email).Scan(&id, &publicKey)
+	switch {
+	case errors.Is(lookup, pgx.ErrNoRows):
+		return id, nil, true, c.Status(404).JSON(fiber.Map{"error": "No account with that email address", "code": "USER_NOT_FOUND"})
+	case lookup != nil:
+		utils.LogRequestError(c, "findRecipient: lookup failed", lookup)
+		return id, nil, true, c.Status(500).JSON(fiber.Map{"error": "Failed to look up the account"})
+	case id == userID:
+		return id, nil, true, c.Status(400).JSON(fiber.Map{"error": "Cannot share note with yourself"})
+	case len(publicKey) == 0:
+		return id, nil, true, c.Status(409).JSON(fiber.Map{"error": "This person has to sign in once before you can share with them", "code": "NO_KEYS"})
+	}
+	return id, publicKey, false, nil
+}
+
+// FindRecipient returns the public key of the account with an email address.
+// This tells a signed-in user whether the address has an account; sharing can't
+// work without that, and CollaborationLimiter slows down guessing (#837).
+//
+// @Summary Find the person to share a note with
+// @Tags Collaboration
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Note ID"
+// @Param request body RecipientRequest true "Email address"
+// @Success 200 {object} RecipientResponse
+// @Failure 400 {object} map[string]interface{} "Invalid request"
+// @Failure 404 {object} map[string]interface{} "Note not found, or no account (code USER_NOT_FOUND)"
+// @Failure 409 {object} map[string]interface{} "The person has no keys yet (code NO_KEYS)"
+// @Router /notes/{id}/share/recipient [post]
+func (h *CollaborationHandler) FindRecipient(c *fiber.Ctx) error {
+	userID := c.Locals("user_id").(uuid.UUID)
+	noteID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "Invalid note ID"})
+	}
+	var req RecipientRequest
+	if err := c.BodyParser(&req); err != nil || strings.TrimSpace(req.UserEmail) == "" {
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
+	}
+	ctx := context.Background()
+	if !h.ownsNote(ctx, noteID, userID) {
+		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
+	}
+	id, publicKey, sent, err := h.findRecipient(c, ctx, req.UserEmail, userID)
+	if sent {
+		return err
+	}
+	return c.JSON(RecipientResponse{
+		UserID:    id.String(),
+		UserEmail: strings.TrimSpace(req.UserEmail),
+		PublicKey: base64.StdEncoding.EncodeToString(publicKey),
+	})
+}
+
+// ShareNote gives another account access to a note the user owns.
+//
 // @Summary Share a note with another user
-// @Description Share a note with another user by email and set permission level
+// @Description Share a note by email. The browser encrypts the note key for the public key from /notes/{id}/share/recipient.
 // @Tags Collaboration
 // @Accept json
 // @Produce json
@@ -74,8 +155,8 @@ type CollaborationResponse struct {
 // @Param request body ShareNoteRequest true "Share request data"
 // @Success 201 {object} map[string]interface{} "Note shared successfully"
 // @Failure 400 {object} map[string]interface{} "Invalid request"
-// @Failure 404 {object} map[string]interface{} "Note or user not found"
-// @Failure 409 {object} map[string]interface{} "Note already shared with user"
+// @Failure 404 {object} map[string]interface{} "Note not found, or no account (code USER_NOT_FOUND)"
+// @Failure 409 {object} map[string]interface{} "Already shared (code ALREADY_SHARED), or the note or the person has a new key (code KEY_CHANGED)"
 // @Router /notes/{id}/share [post]
 func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
@@ -84,117 +165,58 @@ func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid note ID"})
 	}
 
-	ctx := context.Background()
-
 	var req ShareNoteRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
 	}
-
-	// Validate email format
-	emailRegex := regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$`)
-	if !emailRegex.MatchString(req.UserEmail) {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid email format"})
-	}
-
-	// Validate permission
-	validPermissions := map[string]bool{"read": true, "write": true, "admin": true}
-	if !validPermissions[req.Permission] {
+	if !validPermission(req.Permission) {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid permission"})
 	}
-
-	// Prevent self-sharing
-	var userEmail string
-	err = h.db.QueryRow(ctx, `SELECT email_plaintext FROM users WHERE id = $1`, userID).Scan(&userEmail)
-	if err == nil && userEmail == req.UserEmail {
-		return c.Status(400).JSON(fiber.Map{"error": "Cannot share note with yourself"})
+	key, ok := decodeKey(req.KeyEncrypted)
+	if !ok {
+		return c.Status(400).JSON(fiber.Map{"error": errInvalidKey})
+	}
+	recipientKey, err := base64.StdEncoding.DecodeString(req.RecipientPublicKey)
+	if err != nil || len(recipientKey) != publicKeySize {
+		return c.Status(400).JSON(fiber.Map{"error": "recipient_public_key is not a base64 public key"})
 	}
 
-	// Verify user owns the note
-	var ownerCheck bool
-	err = h.db.QueryRow(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM notes n
-			JOIN workspaces w ON n.workspace_id = w.id
-			WHERE n.id = $1 AND w.owner_id = $2 AND n.deleted_at IS NULL
-		)`, noteID, userID).Scan(&ownerCheck)
-
-	if err != nil || !ownerCheck {
+	ctx := context.Background()
+	if !h.ownsNote(ctx, noteID, userID) {
 		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
 	}
-
-	// Find the user to share with
-	var targetUserID uuid.UUID
-	err = h.db.QueryRow(ctx, `SELECT id FROM users WHERE lower(email_plaintext) = lower(trim($1)) AND deleted_at IS NULL`, req.UserEmail).Scan(&targetUserID)
-	if err != nil {
-		utils.LogRequestError(c, "ShareNote: user not found", err, "target_email", req.UserEmail)
-		return c.Status(404).JSON(fiber.Map{"error": "User not found"})
+	targetUserID, _, sent, err := h.findRecipient(c, ctx, req.UserEmail, userID)
+	if sent {
+		return err
 	}
 
-	// Check if already shared
-	var existingID uuid.UUID
-	err = h.db.QueryRow(ctx, `
-		SELECT id FROM collaborations
-		WHERE note_id = $1 AND user_id = $2`, noteID, targetUserID).Scan(&existingID)
-
-	if err == nil {
-		return c.Status(409).JSON(fiber.Map{"error": "Note already shared with this user"})
-	}
-
-	// Generate a note encryption key for the collaboration
-	noteKey := make([]byte, 32)
-	if _, err := rand.Read(noteKey); err != nil {
-		utils.LogRequestError(c, "ShareNote: failed to generate encryption key", err)
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to generate encryption key"})
-	}
-
-	// In a real implementation, we would encrypt the note key with the target user's public key
-	// For now, we'll store it encrypted with server's key as a placeholder
-	encryptedKey, err := h.crypto.Encrypt(noteKey)
-	if err != nil {
-		utils.LogRequestError(c, "ShareNote: failed to encrypt key", err)
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to encrypt key"})
-	}
-
-	// Set defaults based on permission level if not explicitly provided
-	canEdit := true
-	if req.CanEdit != nil {
-		canEdit = *req.CanEdit
-	}
-	canDelete := false
-	if req.CanDelete != nil {
-		canDelete = *req.CanDelete
-	} else if req.Permission == "admin" {
-		canDelete = true
-	}
-	canShare := false
-	if req.CanShare != nil {
-		canShare = *req.CanShare
-	} else if req.Permission == "admin" {
-		canShare = true
-	}
-	canComment := true
-	if req.CanComment != nil {
-		canComment = *req.CanComment
-	}
-
-	var expiresAt *time.Time
-	if req.ExpiresAt != nil {
-		parsed, err := time.Parse(time.RFC3339, *req.ExpiresAt)
-		if err == nil {
-			expiresAt = &parsed
-		}
-	}
-
-	// Create collaboration record
+	// One statement, so nobody gets access without the key. FOR SHARE waits for
+	// a key change in progress and then compares with its result.
 	var collaborationID uuid.UUID
 	err = h.db.QueryRow(ctx, `
-		INSERT INTO collaborations (note_id, user_id, permission, key_encrypted, can_edit, can_delete, can_share, can_comment, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		RETURNING id`, noteID, targetUserID, req.Permission, encryptedKey, canEdit, canDelete, canShare, canComment, expiresAt).Scan(&collaborationID)
+		WITH note AS (
+			SELECT n.id, n.key_epoch FROM notes n
+			WHERE n.id = $1 AND n.key_epoch = $2 AND n.deleted_at IS NULL
+			  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $3 AND u.public_key = $4)
+			FOR SHARE OF n
+		), note_key AS (
+			INSERT INTO note_keys (note_id, user_id, key_epoch, key_encrypted, sender_public_key)
+			SELECT id, $3, key_epoch, $5, (SELECT public_key FROM users WHERE id = $6) FROM note
+			ON CONFLICT (note_id, user_id, key_epoch) DO UPDATE
+			SET key_encrypted = EXCLUDED.key_encrypted, sender_public_key = EXCLUDED.sender_public_key
+		)
+		INSERT INTO collaborations (note_id, user_id, permission)
+		SELECT id, $3, $7 FROM note
+		RETURNING id`, noteID, req.KeyEpoch, targetUserID, recipientKey, key, userID, req.Permission).Scan(&collaborationID)
 
-	if err != nil {
-		utils.LogRequestError(c, "ShareNote: failed to create collaboration record", err, "target_user_id", targetUserID)
+	var pgErr *pgconn.PgError
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return keyChanged(c)
+	case errors.As(err, &pgErr) && pgErr.Code == "23505":
+		return c.Status(409).JSON(fiber.Map{"error": "Note already shared with this user", "code": "ALREADY_SHARED"})
+	case err != nil:
+		utils.LogRequestError(c, "ShareNote: failed to share the note", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to share note"})
 	}
 
@@ -245,9 +267,11 @@ func (h *CollaborationHandler) sendShareNotification(ctx context.Context, req Sh
 	)
 }
 
-// GetCollaborators godoc
+// GetCollaborators lists the people a note is shared with, for its owner. Their
+// public keys let the browser encrypt a new note key for them.
+//
 // @Summary Get note collaborators
-// @Description Get list of users who have access to a note
+// @Description Get the users the owner has shared a note with
 // @Tags Collaboration
 // @Produce json
 // @Security BearerAuth
@@ -264,122 +288,216 @@ func (h *CollaborationHandler) GetCollaborators(c *fiber.Ctx) error {
 	}
 
 	ctx := context.Background()
-
-	// Verify user has access to the note (owner or collaborator)
-	var hasAccess bool
-	err = h.db.QueryRow(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM notes n
-			JOIN workspaces w ON n.workspace_id = w.id
-			WHERE n.id = $1 AND w.owner_id = $2 AND n.deleted_at IS NULL
-		) OR EXISTS(
-			SELECT 1 FROM collaborations c
-			WHERE c.note_id = $1 AND c.user_id = $2
-		)`, noteID, userID).Scan(&hasAccess)
-
-	if err != nil || !hasAccess {
+	if !h.ownsNote(ctx, noteID, userID) {
 		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
 	}
 
-	// Get collaborators
+	failed := func(err error) error {
+		utils.LogRequestError(c, "GetCollaborators: failed to fetch collaborators", err)
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch collaborators"})
+	}
 	rows, err := h.db.Query(ctx, `
-		SELECT c.id, c.user_id, u.email_plaintext, c.permission, c.can_edit, c.can_delete, c.can_share, c.can_comment, c.expires_at, c.created_at
+		SELECT c.id, c.user_id, u.email_plaintext, c.permission, u.public_key, c.created_at
 		FROM collaborations c
 		JOIN users u ON c.user_id = u.id
 		WHERE c.note_id = $1
 		ORDER BY c.created_at ASC`, noteID)
-
 	if err != nil {
-		utils.LogRequestError(c, "GetCollaborators: failed to fetch collaborators", err)
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch collaborators"})
+		return failed(err)
 	}
 	defer rows.Close()
 
 	collaborators := []CollaborationResponse{}
 	for rows.Next() {
-		var collab CollaborationResponse
-		var collaborationID, collaboratorUserID uuid.UUID
+		collab := CollaborationResponse{NoteID: noteID.String()}
+		var id, collaboratorID uuid.UUID
+		var publicKey []byte
 		var createdAt time.Time
-		var expiresAt *time.Time
-
-		if err := rows.Scan(&collaborationID, &collaboratorUserID, &collab.UserEmail, &collab.Permission,
-			&collab.CanEdit, &collab.CanDelete, &collab.CanShare, &collab.CanComment, &expiresAt, &createdAt); err != nil {
-			continue
+		if err := rows.Scan(&id, &collaboratorID, &collab.UserEmail, &collab.Permission, &publicKey, &createdAt); err != nil {
+			return failed(err)
 		}
-
-		collab.ID = collaborationID.String()
-		collab.NoteID = noteID.String()
-		collab.UserID = collaboratorUserID.String()
+		collab.ID = id.String()
+		collab.UserID = collaboratorID.String()
+		collab.PublicKey = encodeKey(publicKey)
 		collab.CreatedAt = createdAt.Format(time.RFC3339)
-		if expiresAt != nil {
-			expiresAtStr := expiresAt.Format(time.RFC3339)
-			collab.ExpiresAt = &expiresAtStr
-		}
-
 		collaborators = append(collaborators, collab)
+	}
+	if err := rows.Err(); err != nil {
+		return failed(err)
 	}
 
 	return c.JSON(fiber.Map{"collaborators": collaborators})
 }
 
-// RemoveCollaborator godoc
-// @Summary Remove collaborator from note
-// @Description Remove a user's access to a shared note
+// UpdateCollaboratorRequest changes what a collaborator may do.
+type UpdateCollaboratorRequest struct {
+	Permission string `json:"permission" validate:"required,oneof=read write"`
+}
+
+// UpdateCollaborator changes a collaborator's permission. The key stays the
+// same: both permissions can read the note.
+//
+// @Summary Change a collaborator's permission
 // @Tags Collaboration
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path string true "Note ID"
+// @Param userId path string true "User ID"
+// @Param request body UpdateCollaboratorRequest true "New permission"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} map[string]interface{} "Invalid request"
+// @Failure 404 {object} map[string]interface{} "Note or collaborator not found"
+// @Router /notes/{id}/collaborators/{userId} [put]
+func (h *CollaborationHandler) UpdateCollaborator(c *fiber.Ctx) error {
+	userID := c.Locals("user_id").(uuid.UUID)
+	noteID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "Invalid note ID"})
+	}
+	collaboratorID, err := uuid.Parse(c.Params("userId"))
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "Invalid user ID"})
+	}
+	var req UpdateCollaboratorRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
+	}
+	if !validPermission(req.Permission) {
+		return c.Status(400).JSON(fiber.Map{"error": "Invalid permission"})
+	}
+
+	ctx := context.Background()
+	if !h.ownsNote(ctx, noteID, userID) {
+		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
+	}
+	result, err := h.db.Exec(ctx, `
+		UPDATE collaborations SET permission = $3
+		WHERE note_id = $1 AND user_id = $2`, noteID, collaboratorID, req.Permission)
+	if err != nil {
+		utils.LogRequestError(c, "UpdateCollaborator: failed to change the permission", err)
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to change the permission"})
+	}
+	if result.RowsAffected() == 0 {
+		return c.Status(404).JSON(fiber.Map{"error": "Collaborator not found"})
+	}
+
+	h.auditLog(userID, "update_collaborator", fiber.Map{
+		"note_id":     noteID,
+		"target_user": collaboratorID,
+		"permission":  req.Permission,
+	})
+	return c.JSON(fiber.Map{"message": "Permission changed"})
+}
+
+// RemoveCollaboratorRequest may carry a new key for the note, so that the
+// removed person can't decrypt what is written later.
+type RemoveCollaboratorRequest struct {
+	Rotation *KeyRotation `json:"rotation,omitempty"`
+}
+
+// RemoveCollaborator takes away someone's access and, when the owner's browser
+// sends a rotation, gives the note a new key in the same transaction. A
+// collaborator may remove themselves, without a rotation.
+//
+// @Summary Remove collaborator from note
+// @Description The owner removes a user, optionally with a new note key, or a user leaves a note shared with them
+// @Tags Collaboration
+// @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "Note ID"
 // @Param userId path string true "User ID to remove"
+// @Param request body RemoveCollaboratorRequest false "New key for the note"
 // @Success 200 {object} map[string]interface{} "Collaborator removed successfully"
-// @Failure 400 {object} map[string]interface{} "Invalid note ID or user ID"
-// @Failure 404 {object} map[string]interface{} "Note not found or collaboration not found"
+// @Failure 400 {object} map[string]interface{} "Invalid request"
+// @Failure 404 {object} map[string]interface{} "Note or collaborator not found"
+// @Failure 409 {object} map[string]interface{} "The note or who it is shared with changed (code NOTE_CHANGED); nobody was removed"
 // @Failure 500 {object} map[string]interface{} "Internal server error"
-// @Router /notes/{id}/collaborators/{userId} [delete]
+// @Router /notes/{id}/collaborators/{userId}/remove [post]
 func (h *CollaborationHandler) RemoveCollaborator(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 	noteID, err := uuid.Parse(c.Params("id"))
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid note ID"})
 	}
-
-	collaboratorUserID, err := uuid.Parse(c.Params("userId"))
+	collaboratorID, err := uuid.Parse(c.Params("userId"))
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid user ID"})
 	}
-
-	ctx := context.Background()
-
-	// Verify user owns the note
-	var ownerCheck bool
-	err = h.db.QueryRow(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM notes n
-			JOIN workspaces w ON n.workspace_id = w.id
-			WHERE n.id = $1 AND w.owner_id = $2 AND n.deleted_at IS NULL
-		)`, noteID, userID).Scan(&ownerCheck)
-
-	if err != nil || !ownerCheck {
-		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
+	var req RemoveCollaboratorRequest
+	if len(c.Body()) > 0 {
+		if err := c.BodyParser(&req); err != nil {
+			return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
+		}
+	}
+	leaving := collaboratorID == userID
+	var rotation *decodedRotation
+	if req.Rotation != nil {
+		if leaving {
+			return c.Status(400).JSON(fiber.Map{"error": "Only the owner can change the note key"})
+		}
+		if rotation, err = req.Rotation.decode(); err != nil {
+			return c.Status(400).JSON(fiber.Map{"error": err.Error()})
+		}
 	}
 
-	// Remove collaboration
-	result, err := h.db.Exec(ctx, `
-		DELETE FROM collaborations
-		WHERE note_id = $1 AND user_id = $2`, noteID, collaboratorUserID)
-
-	if err != nil {
+	ctx := context.Background()
+	failed := func(err error) error {
 		utils.LogRequestError(c, "RemoveCollaborator: failed to remove collaborator", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to remove collaborator"})
 	}
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		return failed(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 
+	var version int
+	err = tx.QueryRow(ctx, `
+		SELECT n.version FROM notes n
+		JOIN workspaces w ON n.workspace_id = w.id
+		WHERE n.id = $1 AND (w.owner_id = $2 OR $3)
+		FOR UPDATE OF n`, noteID, userID, leaving).Scan(&version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
+	}
+	if err != nil {
+		return failed(err)
+	}
+
+	result, err := tx.Exec(ctx, `
+		DELETE FROM collaborations
+		WHERE note_id = $1 AND user_id = $2`, noteID, collaboratorID)
+	if err != nil {
+		return failed(err)
+	}
 	if result.RowsAffected() == 0 {
 		return c.Status(404).JSON(fiber.Map{"error": "Collaboration not found"})
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM note_keys
+		WHERE note_id = $1 AND user_id = $2`, noteID, collaboratorID); err != nil {
+		return failed(err)
+	}
+
+	if rotation != nil {
+		err := rotateNoteKey(ctx, tx, noteID, userID, version, rotation)
+		if errors.Is(err, errNoteChanged) {
+			return noteChanged(c)
+		}
+		if err != nil {
+			return failed(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return failed(err)
 	}
 
 	// Log the action
 	h.auditLog(userID, "remove_collaborator", fiber.Map{
 		"note_id":     noteID,
-		"target_user": collaboratorUserID,
+		"target_user": collaboratorID,
 	})
 
 	return c.JSON(fiber.Map{"message": "Collaborator removed successfully"})
@@ -396,46 +514,57 @@ func (h *CollaborationHandler) RemoveCollaborator(c *fiber.Ctx) error {
 // @Router /collaborations [get]
 func (h *CollaborationHandler) GetSharedNotes(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
-	ctx := context.Background()
 
-	// Get notes shared with the user
-	rows, err := h.db.Query(ctx, `
-		SELECT n.id, n.title_encrypted, n.content_encrypted, n.created_at, n.updated_at,
-			   c.permission, u.email_plaintext as owner_email
-		FROM notes n
-		JOIN collaborations c ON n.id = c.note_id
-		JOIN workspaces w ON n.workspace_id = w.id
-		JOIN users u ON w.owner_id = u.id
-		WHERE c.user_id = $1 AND n.deleted_at IS NULL
-		ORDER BY n.updated_at DESC`, userID)
-
-	if err != nil {
+	failed := func(err error) error {
 		utils.LogRequestError(c, "GetSharedNotes: failed to fetch shared notes", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch shared notes"})
+	}
+	rows, err := h.db.Query(context.Background(), `
+		SELECT n.id, n.title_encrypted, n.content_encrypted, n.created_at, n.updated_at, n.version, n.key_epoch,
+		       k.key_encrypted, k.sender_public_key, c.permission, u.email_plaintext
+		FROM collaborations c
+		JOIN notes n ON n.id = c.note_id
+		JOIN workspaces w ON n.workspace_id = w.id
+		JOIN users u ON w.owner_id = u.id
+		LEFT JOIN note_keys k ON k.note_id = n.id AND k.user_id = c.user_id AND k.key_epoch = n.key_epoch
+		WHERE c.user_id = $1 AND n.deleted_at IS NULL
+		ORDER BY n.updated_at DESC`, userID)
+	if err != nil {
+		return failed(err)
 	}
 	defer rows.Close()
 
 	notes := []fiber.Map{}
 	for rows.Next() {
 		var id uuid.UUID
-		var titleEnc, contentEnc []byte
+		var titleEnc, contentEnc, keyEnc, senderKey []byte
 		var createdAt, updatedAt time.Time
+		var version, keyEpoch int
 		var permission, ownerEmail string
 
-		if err := rows.Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt, &permission, &ownerEmail); err != nil {
-			continue
+		if err := rows.Scan(&id, &titleEnc, &contentEnc, &createdAt, &updatedAt, &version, &keyEpoch,
+			&keyEnc, &senderKey, &permission, &ownerEmail); err != nil {
+			return failed(err)
 		}
 
 		notes = append(notes, fiber.Map{
-			"id":                id,
-			"title_encrypted":   base64.StdEncoding.EncodeToString(titleEnc),
-			"content_encrypted": base64.StdEncoding.EncodeToString(contentEnc),
-			"created_at":        createdAt,
-			"updated_at":        updatedAt,
-			"permission":        permission,
-			"owner_email":       ownerEmail,
-			"is_shared":         true,
+			"id":                 id,
+			"title_encrypted":    base64.StdEncoding.EncodeToString(titleEnc),
+			"content_encrypted":  base64.StdEncoding.EncodeToString(contentEnc),
+			"key_encrypted":      encodeKey(keyEnc),
+			"sender_public_key":  encodeKey(senderKey),
+			"key_epoch":          keyEpoch,
+			"version":            version,
+			"created_at":         createdAt,
+			"updated_at":         updatedAt,
+			"encryption_version": defaultEncryptionVersion,
+			"permission":         permission,
+			"owner_email":        ownerEmail,
+			"is_shared":          true,
 		})
+	}
+	if err := rows.Err(); err != nil {
+		return failed(err)
 	}
 
 	return c.JSON(fiber.Map{"notes": notes})

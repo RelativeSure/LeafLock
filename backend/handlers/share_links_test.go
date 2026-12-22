@@ -270,7 +270,7 @@ func TestRevokeShareLinkGivesTheNoteANewKey(t *testing.T) {
 	require.Equal(t, testEncryptedKey, oldKey)
 
 	// A save with the old key is refused, one with the new key works
-	save := fiber.Map{"title_encrypted": b64([]byte("t3")), "content_encrypted": b64([]byte("c3")), "key_epoch": 1}
+	save := fiber.Map{"title_encrypted": b64([]byte("t3")), "content_encrypted": b64([]byte("c3")), "key_epoch": 1, "version": 2}
 	status, body = s.call("PUT", s.notePath(), save)
 	require.Equal(t, 409, status)
 	require.Equal(t, "KEY_CHANGED", body["code"])

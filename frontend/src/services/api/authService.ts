@@ -6,7 +6,9 @@ import {
   deriveKey,
   getStoredSalt,
   openAccountKey,
+  createKeyPair,
   setStoredKey,
+  setStoredPrivateKey,
   setStoredSalt,
 } from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
@@ -47,6 +49,8 @@ export interface AccountActivityPage {
 
 interface AccountKeysResponse {
   account_key_encrypted: string | null
+  public_key?: string | null
+  private_key_encrypted?: string | null
 }
 
 interface ProfileResponse {
@@ -224,13 +228,55 @@ class AuthService extends ApiClient {
 
   /** Decrypts the account key with the password-derived key. A wrong password throws DecryptionError. */
   async unlockAccountKey(passwordKey: string): Promise<string> {
-    const { account_key_encrypted } = await this.get<AccountKeysResponse>('/account/keys')
-    if (!account_key_encrypted) {
+    const stored = await this.get<AccountKeysResponse>('/account/keys')
+    if (!stored.account_key_encrypted) {
       // Only a login may create the key: here nothing has checked the password,
       // and a key encrypted with a mistyped one could never be opened again
       throw new Error('Sign out and sign in again to set up encryption')
     }
-    return openAccountKey(account_key_encrypted, passwordKey)
+    const accountKey = await openAccountKey(stored.account_key_encrypted, passwordKey)
+    const privateKey = await this.loadPrivateKey(stored, accountKey)
+    if (privateKey) setStoredPrivateKey(privateKey)
+    return accountKey
+  }
+
+  /** This user's public key, or null before their first sign-in made one. */
+  async getPublicKey(): Promise<string | null> {
+    return (await this.get<AccountKeysResponse>('/account/keys')).public_key ?? null
+  }
+
+  /**
+   * The encrypted private key, made now if the account has none. Notes of the
+   * user's own don't need it, so a failure is logged and unlocking goes on.
+   */
+  private async loadPrivateKey(
+    stored: AccountKeysResponse,
+    accountKey: string,
+    headers?: Record<string, string>
+  ): Promise<string | null> {
+    if (stored.private_key_encrypted) return stored.private_key_encrypted
+    try {
+      const { publicKey, privateKeyEncrypted } = await createKeyPair(accountKey)
+      try {
+        await this.request('/account/key-pair', {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({
+            public_key: publicKey,
+            private_key_encrypted: privateKeyEncrypted,
+          }),
+        })
+        return privateKeyEncrypted
+      } catch (error) {
+        // Another tab or device made it first: use that one
+        if (!(error instanceof ApiError && error.status === 409)) throw error
+        const now = await this.request<AccountKeysResponse>('/account/keys', { headers })
+        return now.private_key_encrypted ?? null
+      }
+    } catch (error) {
+      logger.error('Failed to set up the sharing key:', error)
+      return null
+    }
   }
 
   /**
@@ -238,12 +284,15 @@ class AuthService extends ApiClient {
    * before the session is stored, so the app never renders signed in but locked
    * in between; that is why it passes the token itself.
    */
-  private async loadAccountKey(token: string, passwordKey: string): Promise<string> {
+  private async loadAccountKey(
+    token: string,
+    passwordKey: string
+  ): Promise<{ accountKey: string; privateKey: string | null }> {
     const headers = { Authorization: `Bearer ${token}` }
     const load = () => this.request<AccountKeysResponse>('/account/keys', { headers })
 
-    let stored = (await load()).account_key_encrypted
-    if (!stored) {
+    let stored = await load()
+    if (!stored.account_key_encrypted) {
       const { accountKey, accountKeyEncrypted } = await createAccountKey(passwordKey)
       try {
         await this.request('/account/keys', {
@@ -251,15 +300,16 @@ class AuthService extends ApiClient {
           headers,
           body: JSON.stringify({ account_key_encrypted: accountKeyEncrypted }),
         })
-        return accountKey
+        return { accountKey, privateKey: await this.loadPrivateKey(stored, accountKey, headers) }
       } catch (error) {
         // Another tab or device created it first: use that one
         if (!(error instanceof ApiError && error.status === 409)) throw error
-        stored = (await load()).account_key_encrypted
+        stored = await load()
       }
     }
-    if (!stored) throw new Error('The account has no key')
-    return openAccountKey(stored, passwordKey)
+    if (!stored.account_key_encrypted) throw new Error('The account has no key')
+    const accountKey = await openAccountKey(stored.account_key_encrypted, passwordKey)
+    return { accountKey, privateKey: await this.loadPrivateKey(stored, accountKey, headers) }
   }
 
   private async completeLogin(
@@ -271,10 +321,10 @@ class AuthService extends ApiClient {
       void setStoredSalt(response.encryption_salt)
     }
 
-    let accountKey: string | null = null
+    let keys: Awaited<ReturnType<typeof this.loadAccountKey>> | null = null
     if (passwordKey) {
       try {
-        accountKey = await this.loadAccountKey(response.token, passwordKey)
+        keys = await this.loadAccountKey(response.token, passwordKey)
       } catch (error) {
         // Login still succeeds; the unlock dialog tries again
         logger.error('Failed to load the account key:', error)
@@ -292,8 +342,9 @@ class AuthService extends ApiClient {
       user,
       expiresAt: response.expires_at ?? null,
     })
-    if (accountKey) {
-      setStoredKey(accountKey)
+    if (keys) {
+      if (keys.privateKey) setStoredPrivateKey(keys.privateKey)
+      setStoredKey(keys.accountKey)
     }
     void this.refreshProfile()
   }

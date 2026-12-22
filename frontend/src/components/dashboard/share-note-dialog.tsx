@@ -1,161 +1,300 @@
-/**
- * Share a note by email, remove people from it, and list who has it open
- * (useCollaboration). Errors show the server's message. Nothing mounts this
- * dialog yet: nothing gives a collaborator the note's key (#837).
- */
-
-'use client'
-
-import { useState } from 'react'
-import { useCollaboration } from '@/lib/collaboration-context'
+import { useCallback, useEffect, useState } from 'react'
+import { Trash2, Users } from 'lucide-react'
+import { toast } from 'sonner'
+import { KeyCode } from '@/components/key-code'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
-import { Share2, UserPlus, X, Mail, Users } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { usePublicKey } from '@/hooks/use-public-key'
+import { EncryptionLockedError } from '@/lib/encryption-utils'
+import { logger } from '@/lib/logger'
+import { socialService, type Collaborator, type SharePermission } from '@/services/api'
+import { removeCollaborator, shareNoteWith } from '@/stores/collaborators'
+import { useNotesStore } from '@/stores/notesStore'
 
-interface ShareNoteDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  noteId: string
+const PERMISSIONS: { value: SharePermission; label: string }[] = [
+  { value: 'read', label: 'Can read' },
+  { value: 'write', label: 'Can edit' },
+]
+
+/** What the server answers when it can't share with this address. */
+const REFUSED: Record<string, string> = {
+  USER_NOT_FOUND: 'Nobody on this server has that email address.',
+  NO_KEYS: 'This person has to sign in once before you can share with them.',
+  ALREADY_SHARED: 'You already share this note with them.',
 }
 
-export function ShareNoteDialog({ open, onOpenChange, noteId }: ShareNoteDialogProps) {
-  const { shareNote, unshareNote, getSharedUsers, getSessionUsers } = useCollaboration()
+function PermissionSelect({
+  id,
+  label,
+  value,
+  disabled,
+  onChange,
+}: {
+  id?: string
+  label?: string
+  value: SharePermission
+  disabled?: boolean
+  onChange: (value: SharePermission) => void
+}) {
+  return (
+    <Select
+      value={value}
+      disabled={disabled}
+      onValueChange={(next) => onChange(next as SharePermission)}
+    >
+      <SelectTrigger id={id} aria-label={label} className="h-9 w-32 shrink-0">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {PERMISSIONS.map((permission) => (
+          <SelectItem key={permission.value} value={permission.value}>
+            {permission.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+interface ShareNoteDialogProps {
+  noteId: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}
+
+/** Shares a note with other accounts, and changes or takes away their access. */
+export function ShareNoteDialog({ noteId, open, onOpenChange }: ShareNoteDialogProps) {
+  const [people, setPeople] = useState<Collaborator[]>([])
   const [email, setEmail] = useState('')
+  const [permission, setPermission] = useState<SharePermission>('read')
   const [error, setError] = useState('')
-  const [isLoading, setIsLoading] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [removing, setRemoving] = useState<Collaborator | null>(null)
+  const ownKey = usePublicKey(open)
 
-  const sharedUsers = getSharedUsers(noteId)
-  const activeUsers = getSessionUsers(noteId)
-
-  const handleShare = async () => {
-    if (!email.trim()) return
-
-    setError('')
-    setIsLoading(true)
-
+  const load = useCallback(async () => {
     try {
-      await shareNote(noteId, email)
-      setEmail('')
+      const all = await socialService.getCollaborators(noteId)
+      setPeople(all)
+      useNotesStore.getState().setNoteShared(noteId, all.length > 0)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to share note')
+      logger.error('Failed to load collaborators:', err)
+      toast.error('Could not load who has access to this note')
+    }
+  }, [noteId])
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- state is set after the request
+    if (open) void load()
+  }, [open, load])
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      setEmail('')
+      setError('')
+    }
+    onOpenChange(next)
+  }
+
+  const run = async (action: () => Promise<void>, failed: (err: unknown) => void) => {
+    setBusy(true)
+    try {
+      await action()
+    } catch (err) {
+      if (!(err instanceof EncryptionLockedError)) failed(err)
     } finally {
-      setIsLoading(false)
+      setBusy(false)
     }
   }
 
-  const handleUnshare = (userId: string) => {
-    unshareNote(noteId, userId)
+  const failWith = (message: string) => (err: unknown) => {
+    logger.error(`${message}:`, err)
+    toast.error(message)
   }
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Share2 className="h-5 w-5" />
-            Share Note
-          </DialogTitle>
-        </DialogHeader>
+  const handleShare = (e: React.FormEvent) => {
+    e.preventDefault()
+    setError('')
+    const address = email.trim()
+    void run(
+      async () => {
+        await shareNoteWith(noteId, address, permission)
+        setEmail('')
+        toast.success(`Shared with ${address}`)
+        await load()
+      },
+      (err) => {
+        const { code, status, message } = err as {
+          code?: string
+          status?: number
+          message?: string
+        }
+        const known = REFUSED[code ?? ''] ?? (status === 400 ? message : undefined)
+        if (!known) logger.error('Failed to share the note:', err)
+        setError(known ?? 'Could not share the note. Try again.')
+      }
+    )
+  }
 
-        <div className="space-y-4">
-          {/* Share with new user */}
-          <div className="space-y-2">
-            <Label htmlFor="share-email">Share with</Label>
-            <div className="flex gap-2">
-              <div className="relative flex-1">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+  const handlePermission = (person: Collaborator, next: SharePermission) =>
+    run(async () => {
+      await socialService.updateCollaborator(noteId, person.userId, next)
+      await load()
+    }, failWith('Could not change what they can do'))
+
+  const handleRemove = (person: Collaborator) =>
+    run(async () => {
+      await removeCollaborator(noteId, person.userId)
+      toast.success(`${person.email} no longer has access`)
+      await load()
+    }, failWith('Could not take away their access. Try again.'))
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Users className="h-5 w-5" aria-hidden />
+              Share with people
+            </DialogTitle>
+            <DialogDescription>
+              Your browser encrypts the note's key for each person. They need an account on this
+              server.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleShare} className="space-y-3">
+            <div className="space-y-2">
+              <Label htmlFor="share-email">Email address</Label>
+              <div className="flex flex-wrap gap-2">
                 <Input
                   id="share-email"
                   type="email"
-                  placeholder="user@example.com"
+                  autoComplete="off"
+                  required
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      handleShare()
-                    }
+                  aria-invalid={error !== ''}
+                  aria-describedby={error ? 'share-error' : undefined}
+                  onChange={(e) => {
+                    setEmail(e.target.value)
+                    setError('')
                   }}
-                  className="pl-10"
+                  className="min-w-48 flex-1"
                 />
-              </div>
-              <Button onClick={handleShare} disabled={isLoading || !email.trim()}>
-                <UserPlus className="h-4 w-4" />
-              </Button>
-            </div>
-            {error && <p className="text-sm text-destructive">{error}</p>}
-          </div>
-
-          {/* Active collaborators */}
-          {activeUsers.length > 1 && (
-            <div className="space-y-2">
-              <Label className="flex items-center gap-2">
-                <Users className="h-4 w-4" />
-                Active Now ({activeUsers.length})
-              </Label>
-              <div className="space-y-2">
-                {activeUsers.map((user) => (
-                  <div key={user.id} className="flex items-center gap-3 p-2 rounded-lg bg-muted">
-                    <Avatar className="h-8 w-8" style={{ backgroundColor: user.color }}>
-                      <AvatarFallback className="text-white">
-                        {user.name.charAt(0).toUpperCase()}
-                      </AvatarFallback>
-                    </Avatar>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium truncate">{user.name}</p>
-                      <Badge variant="secondary" className="text-xs">
-                        Editing
-                      </Badge>
-                    </div>
-                  </div>
-                ))}
+                <PermissionSelect
+                  label="What they can do"
+                  value={permission}
+                  onChange={setPermission}
+                />
+                <Button type="submit" disabled={busy || !email.trim()}>
+                  Share
+                </Button>
               </div>
             </div>
-          )}
+            {error && (
+              <p id="share-error" role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+          </form>
 
-          {/* Shared with */}
-          {sharedUsers.length > 0 && (
-            <div className="space-y-2">
-              <Label>Shared with ({sharedUsers.length})</Label>
-              <div className="space-y-2 max-h-48 overflow-y-auto">
-                {sharedUsers.map((user) => (
-                  <div
-                    key={user.id}
-                    className="flex items-center gap-3 p-2 rounded-lg bg-muted group"
+          {people.length > 0 && (
+            <div className="min-w-0 space-y-2">
+              <h3 className="text-sm font-medium">People with access</h3>
+              <ul className="space-y-2" aria-label="People with access">
+                {people.map((person) => (
+                  <li
+                    key={person.userId}
+                    className="flex flex-wrap items-center gap-2 rounded-md border p-2 pl-3"
                   >
-                    <Avatar className="h-8 w-8">
-                      <AvatarFallback>{user.name.charAt(0).toUpperCase()}</AvatarFallback>
-                    </Avatar>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium truncate">{user.name}</p>
-                      <p className="text-xs text-muted-foreground truncate">{user.email}</p>
+                    <div className="min-w-40 flex-1 text-sm">
+                      <p className="break-all">{person.email}</p>
+                      {person.publicKey && (
+                        <p className="text-xs text-muted-foreground">
+                          <KeyCode publicKey={person.publicKey} />
+                        </p>
+                      )}
                     </div>
+                    <PermissionSelect
+                      label={`What ${person.email} can do`}
+                      value={person.permission}
+                      disabled={busy}
+                      onChange={(next) => void handlePermission(person, next)}
+                    />
                     <Button
                       variant="ghost"
-                      size="sm"
-                      onClick={() => handleUnshare(user.id)}
-                      className="opacity-0 group-hover:opacity-100 transition-opacity"
+                      size="icon"
+                      aria-label={`Remove ${person.email}`}
+                      disabled={busy}
+                      onClick={() => setRemoving(person)}
                     >
-                      <X className="h-4 w-4" />
+                      <Trash2 className="h-4 w-4" aria-hidden />
                     </Button>
-                  </div>
+                  </li>
                 ))}
-              </div>
+              </ul>
+              <p className="text-xs text-muted-foreground">
+                The code under each address belongs to that person's key. Ask them, outside
+                LeafLock, whether Settings &gt; Security shows them the same code. If it doesn't,
+                remove them: someone else may be able to read the note.
+              </p>
             </div>
           )}
 
-          {sharedUsers.length === 0 && activeUsers.length <= 1 && (
-            <div className="text-center py-8 text-muted-foreground">
-              <Users className="h-12 w-12 mx-auto mb-2 opacity-50" />
-              <p className="text-sm">Not shared with anyone yet</p>
-              <p className="text-xs mt-1">Enter an email above to start collaborating</p>
-            </div>
+          {ownKey && (
+            <p className="text-xs text-muted-foreground">
+              Your own code: <KeyCode publicKey={ownKey} />
+            </p>
           )}
-        </div>
-      </DialogContent>
-    </Dialog>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={removing !== null} onOpenChange={(o) => !o && setRemoving(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Take away access?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {removing?.email} can no longer open this note, and it gets a new key. They may have
+              kept a copy of what they have already read.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              onClick={() => removing && void handleRemove(removing)}
+            >
+              Remove
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   )
 }
