@@ -89,7 +89,7 @@ A share link opens one note, read-only, without an account. [Encryption](/archit
 | Endpoint | What it does |
 | --- | --- |
 | `POST /notes/:id/share/recipient` | `{user_email}`; returns that account's `public_key`. 404 `USER_NOT_FOUND`, or 409 `NO_KEYS` if they haven't signed in yet |
-| `POST /notes/:id/share` | `{user_email, permission, key_encrypted, key_epoch, recipient_public_key}`. `permission` is `read` or `write`. 409 `ALREADY_SHARED`, or `KEY_CHANGED` if the note or the person has a new key |
+| `POST /notes/:id/share` | `{user_email, permission, key_encrypted, key_epoch, recipient_public_key, sender_public_key}`. `permission` is `read` or `write`. 409 `ALREADY_SHARED`, or `KEY_CHANGED` if the note, the person or the owner has a new key |
 | `GET /notes/:id/collaborators` | Who has access, with their permission and public key |
 | `PUT /notes/:id/collaborators/:userId` | Changes `permission` |
 | `POST /notes/:id/collaborators/:userId/remove` | Takes away access. The optional `rotation` works as for share links. A collaborator can remove themselves, without a rotation |

@@ -196,6 +196,7 @@ type KeyRotation struct {
 	KeyEncrypted     string             `json:"key_encrypted" validate:"required"`
 	ShareLinks       []RotatedShareLink `json:"share_links"`
 	Collaborators    []CollaboratorKey  `json:"collaborators"`
+	SenderPublicKey  string             `json:"sender_public_key,omitempty"` // the owner's; needed with collaborators
 }
 
 // CollaboratorKey is a note key, encrypted by the owner for one collaborator
@@ -216,6 +217,7 @@ type decodedRotation struct {
 	title, content, key []byte
 	links               map[uuid.UUID][]byte
 	collaborators       map[uuid.UUID][]byte
+	senderKey           []byte
 }
 
 func (r *KeyRotation) decode() (*decodedRotation, error) {
@@ -235,6 +237,13 @@ func (r *KeyRotation) decode() (*decodedRotation, error) {
 		if d.links[link.ID], ok = decodeKey(link.KeyEncrypted); !ok {
 			return nil, errors.New(errInvalidKey)
 		}
+	}
+	if len(r.Collaborators) > 0 {
+		key, err := base64.StdEncoding.DecodeString(r.SenderPublicKey)
+		if err != nil || len(key) != publicKeySize {
+			return nil, errors.New("sender_public_key is not a base64 public key")
+		}
+		d.senderKey = key
 	}
 	for _, person := range r.Collaborators {
 		if d.collaborators[person.UserID], ok = decodeKey(person.KeyEncrypted); !ok {
@@ -297,10 +306,11 @@ func rotateNoteKey(ctx context.Context, tx pgx.Tx, noteID, userID uuid.UUID, cur
 	for id, key := range r.collaborators {
 		result, err := tx.Exec(ctx, `
 			INSERT INTO note_keys (note_id, user_id, key_epoch, key_encrypted, sender_public_key)
-			SELECT n.id, c.user_id, n.key_epoch, $3, (SELECT public_key FROM users WHERE id = $4)
+			SELECT n.id, c.user_id, n.key_epoch, $3, owner.public_key
 			FROM notes n
 			JOIN collaborations c ON c.note_id = n.id
-			WHERE n.id = $1 AND c.user_id = $2`, noteID, id, key, userID)
+			JOIN users owner ON owner.id = $4 AND owner.public_key = $5
+			WHERE n.id = $1 AND c.user_id = $2`, noteID, id, key, userID, r.senderKey)
 		if err != nil {
 			return err
 		}

@@ -71,6 +71,7 @@ export async function removeAccess(
         user_id: userId,
         key_encrypted: keyEncrypted,
       })),
+      sender_public_key: next.senderPublicKey,
     })
     return true
   })

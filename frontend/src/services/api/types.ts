@@ -187,6 +187,8 @@ export interface KeyRotationRequest {
   key_encrypted: string
   share_links: { id: string; key_encrypted: string }[]
   collaborators: { user_id: string; key_encrypted: string }[]
+  /** The owner's public key; needed when there are collaborators. */
+  sender_public_key?: string
 }
 
 export interface ShareLink {

@@ -98,6 +98,7 @@ func (s *collabTest) shareBody(permission string, extra fiber.Map) fiber.Map {
 	body := fiber.Map{
 		"user_email": s.email(s.friend), "permission": permission, "key_epoch": 1,
 		"key_encrypted": b64(friendsKey), "recipient_public_key": b64(testPublicKey(2)),
+		"sender_public_key": b64(testPublicKey(1)),
 	}
 	for k, v := range extra {
 		body[k] = v
@@ -155,6 +156,8 @@ func TestShareNoteValidation(t *testing.T) {
 		"unknown person":           {fiber.Map{"user_email": "nobody@example.invalid"}, 404},
 		"old note key":             {fiber.Map{"key_epoch": 2}, 409},
 		"person's key has changed": {fiber.Map{"recipient_public_key": b64(testPublicKey(9))}, 409},
+		"no sender key":            {fiber.Map{"sender_public_key": ""}, 400},
+		"own key has changed":      {fiber.Map{"sender_public_key": b64(testPublicKey(9))}, 409},
 		"with oneself":             {fiber.Map{"user_email": s.email(s.owner)}, 400},
 	} {
 		status, body := s.call(s.owner, "POST", "/share", s.shareBody("read", tc.extra))
@@ -264,6 +267,7 @@ func TestRemoveCollaboratorGivesTheNoteANewKey(t *testing.T) {
 			keys = append(keys, fiber.Map{"user_id": id, "key_encrypted": b64(othersKey)})
 		}
 		body["rotation"].(fiber.Map)["collaborators"] = keys
+		body["rotation"].(fiber.Map)["sender_public_key"] = b64(testPublicKey(1))
 		return body
 	}
 	remove := "/collaborators/" + s.friend.String() + "/remove"
@@ -277,6 +281,11 @@ func TestRemoveCollaboratorGivesTheNoteANewKey(t *testing.T) {
 		require.Equal(t, 409, status, name)
 		require.Equal(t, "NOTE_CHANGED", out["code"], name)
 	}
+	// A tab from before the owner's password reset has an old private key
+	stale := with(other)
+	stale["rotation"].(fiber.Map)["sender_public_key"] = b64(testPublicKey(9))
+	status, _ = s.call(s.owner, "POST", remove, stale)
+	require.Equal(t, 409, status)
 	status, _ = s.call(other, "POST", remove, nil)
 	require.Equal(t, 404, status, "a collaborator can't remove someone else")
 	status, _ = s.call(s.friend, "GET", "", nil)

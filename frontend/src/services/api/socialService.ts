@@ -31,6 +31,7 @@ export interface ShareNoteRequest {
   /** The note key, encrypted for `recipient_public_key`. */
   key_encrypted: string
   recipient_public_key: string
+  sender_public_key: string
   key_epoch: number
 }
 

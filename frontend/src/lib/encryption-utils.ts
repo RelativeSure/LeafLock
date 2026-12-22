@@ -331,14 +331,26 @@ function sealForPerson(
   return s.to_base64(combined, s.base64_variants.ORIGINAL)
 }
 
+/** The public key of the private key this tab holds. The server refuses it once it is replaced. */
+function ownPublicKey(s: typeof sodium, accountKey: string): string {
+  return s.to_base64(
+    s.crypto_scalarmult_base(openPrivateKey(s, accountKey)),
+    s.base64_variants.ORIGINAL
+  )
+}
+
 /** The note's key, encrypted for the person with this public key. */
 export async function encryptNoteKeyFor(
   note: EncryptedNoteKey,
   publicKey: string
-): Promise<string> {
+): Promise<{ keyEncrypted: string; senderPublicKey: string }> {
   const accountKey = requireStoredKey()
   const noteKey = await openNoteKey(note, accountKey)
-  return sealForPerson(await getSodium(), noteKey, publicKey, accountKey)
+  const s = await getSodium()
+  return {
+    keyEncrypted: sealForPerson(s, noteKey, publicKey, accountKey),
+    senderPublicKey: ownPublicKey(s, accountKey),
+  }
 }
 
 /** Decrypts a note's title and content, or throws DecryptionError. */
@@ -629,6 +641,7 @@ export async function rotateNoteKey(
   keyEncrypted: string
   links: { id: string; keyEncrypted: string }[]
   people: { userId: string; keyEncrypted: string }[]
+  senderPublicKey?: string
 }> {
   const accountKey = requireStoredKey()
   const plain = await decryptNoteWithKey(note, accountKey)
@@ -654,6 +667,7 @@ export async function rotateNoteKey(
       userId,
       keyEncrypted: sealForPerson(s, noteKey, publicKey, accountKey),
     })),
+    senderPublicKey: people.length > 0 ? ownPublicKey(s, accountKey) : undefined,
   }
 }
 

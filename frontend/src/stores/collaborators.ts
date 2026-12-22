@@ -17,11 +17,13 @@ export async function shareNoteWith(
       getOwnNote(noteId),
       socialService.findRecipient(noteId, email),
     ])
+    const { keyEncrypted, senderPublicKey } = await encryptNoteKeyFor(note, publicKey)
     await socialService.shareNote(noteId, {
       user_email: email,
       permission,
-      key_encrypted: await encryptNoteKeyFor(note, publicKey),
+      key_encrypted: keyEncrypted,
       recipient_public_key: publicKey,
+      sender_public_key: senderPublicKey,
       key_epoch: note.keyEpoch ?? 0,
     })
   })

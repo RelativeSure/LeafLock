@@ -55,6 +55,7 @@ type ShareNoteRequest struct {
 	Permission         string `json:"permission" validate:"required,oneof=read write"`
 	KeyEncrypted       string `json:"key_encrypted" validate:"required"`        // the note key, encrypted for the recipient's public key
 	RecipientPublicKey string `json:"recipient_public_key" validate:"required"` // the public key it was encrypted for
+	SenderPublicKey    string `json:"sender_public_key" validate:"required"`    // the owner's public key, whose private key encrypted it
 	KeyEpoch           int    `json:"key_epoch" validate:"required"`            // which note key
 }
 
@@ -180,6 +181,10 @@ func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
 	if err != nil || len(recipientKey) != publicKeySize {
 		return c.Status(400).JSON(fiber.Map{"error": "recipient_public_key is not a base64 public key"})
 	}
+	senderKey, err := base64.StdEncoding.DecodeString(req.SenderPublicKey)
+	if err != nil || len(senderKey) != publicKeySize {
+		return c.Status(400).JSON(fiber.Map{"error": "sender_public_key is not a base64 public key"})
+	}
 
 	ctx := context.Background()
 	if !h.ownsNote(ctx, noteID, userID) {
@@ -191,23 +196,25 @@ func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
 	}
 
 	// One statement, so nobody gets access without the key. FOR SHARE waits for
-	// a key change in progress and then compares with its result.
+	// a key change in progress and then compares with its result. The owner's
+	// key can be outdated too: a tab from before a password reset.
 	var collaborationID uuid.UUID
 	err = h.db.QueryRow(ctx, `
 		WITH note AS (
 			SELECT n.id, n.key_epoch FROM notes n
 			WHERE n.id = $1 AND n.key_epoch = $2 AND n.deleted_at IS NULL
 			  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $3 AND u.public_key = $4)
+			  AND EXISTS (SELECT 1 FROM users u WHERE u.id = $6 AND u.public_key = $8)
 			FOR SHARE OF n
 		), note_key AS (
 			INSERT INTO note_keys (note_id, user_id, key_epoch, key_encrypted, sender_public_key)
-			SELECT id, $3, key_epoch, $5, (SELECT public_key FROM users WHERE id = $6) FROM note
+			SELECT id, $3, key_epoch, $5, $8 FROM note
 			ON CONFLICT (note_id, user_id, key_epoch) DO UPDATE
 			SET key_encrypted = EXCLUDED.key_encrypted, sender_public_key = EXCLUDED.sender_public_key
 		)
 		INSERT INTO collaborations (note_id, user_id, permission)
 		SELECT id, $3, $7 FROM note
-		RETURNING id`, noteID, req.KeyEpoch, targetUserID, recipientKey, key, userID, req.Permission).Scan(&collaborationID)
+		RETURNING id`, noteID, req.KeyEpoch, targetUserID, recipientKey, key, userID, req.Permission, senderKey).Scan(&collaborationID)
 
 	var pgErr *pgconn.PgError
 	switch {

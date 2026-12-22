@@ -4866,6 +4866,10 @@ const docTemplate = `{
                 "key_encrypted": {
                     "type": "string"
                 },
+                "sender_public_key": {
+                    "description": "the owner's; needed with collaborators",
+                    "type": "string"
+                },
                 "share_links": {
                     "type": "array",
                     "items": {
@@ -5072,6 +5076,7 @@ const docTemplate = `{
                 "key_epoch",
                 "permission",
                 "recipient_public_key",
+                "sender_public_key",
                 "user_email"
             ],
             "properties": {
@@ -5092,6 +5097,10 @@ const docTemplate = `{
                 },
                 "recipient_public_key": {
                     "description": "the public key it was encrypted for",
+                    "type": "string"
+                },
+                "sender_public_key": {
+                    "description": "the owner's public key, whose private key encrypted it",
                     "type": "string"
                 },
                 "user_email": {

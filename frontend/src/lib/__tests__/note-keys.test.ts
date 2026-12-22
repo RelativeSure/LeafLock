@@ -173,9 +173,9 @@ describe('account and note keys', () => {
     const note = await encryptNewNote(plain)
     const shared = {
       ...note,
-      keyEncrypted: await encryptNoteKeyFor(note, friend.publicKey),
-      senderPublicKey: owner.publicKey,
+      ...(await encryptNoteKeyFor(note, friend.publicKey)),
     }
+    expect(shared.senderPublicKey).toBe(owner.publicKey)
     expect(atob(shared.keyEncrypted)).toHaveLength(72)
 
     friend.signIn()
@@ -201,9 +201,10 @@ describe('account and note keys', () => {
     const [owner, kept, removed] = [await person(), await person(), await person()]
     owner.signIn()
     const note = await encryptNewNote(plain)
-    const oldKey = await encryptNoteKeyFor(note, removed.publicKey)
+    const { keyEncrypted: oldKey } = await encryptNoteKeyFor(note, removed.publicKey)
     const next = await rotateNoteKey(note, [], [{ userId: 'kept', publicKey: kept.publicKey }])
     expect(next.people.map((p) => p.userId)).toEqual(['kept'])
+    expect(next.senderPublicKey).toBe(owner.publicKey)
 
     kept.signIn()
     const senderPublicKey = owner.publicKey
