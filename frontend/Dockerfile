@@ -37,7 +37,7 @@ RUN addgroup -g 1001 -S caddy-user \
     && chown -R caddy-user:caddy-user /usr/share/caddy /etc/caddy /config /data \
     && chown caddy-user:caddy-user /usr/bin/caddy
 
-USER caddy-user
+USER 1001:1001
 
 ENV PORT=80
 

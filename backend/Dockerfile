@@ -36,7 +36,7 @@ RUN addgroup -g 1001 -S app && \
     adduser -S -D -H -u 1001 -s /sbin/nologin -G app app && \
     chown -R app:app /app
 
-USER app
+USER 1001:1001
 
 EXPOSE 8080
 
