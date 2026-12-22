@@ -81,7 +81,7 @@ func (suite *NotesHandlerTestSuite) TestGetNotesSuccess() {
 	now := time.Now()
 
 	// First note scan
-	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID1
 		}
@@ -110,7 +110,7 @@ func (suite *NotesHandlerTestSuite) TestGetNotesSuccess() {
 	}).Return(nil).Once()
 
 	// Second note scan
-	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID2
 		}
@@ -180,7 +180,7 @@ func (suite *NotesHandlerTestSuite) TestGetNoteSuccess() {
 	// Mock note lookup
 	mockRow := &MockRow{}
 	suite.mockDB.On("QueryRow", mock.Anything, mock.AnythingOfType("string"), noteID, suite.userID).Return(mockRow)
-	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID
 		}
@@ -225,7 +225,7 @@ func (suite *NotesHandlerTestSuite) TestGetNoteNotFound() {
 	// Mock note not found
 	mockRow := &MockRow{}
 	suite.mockDB.On("QueryRow", mock.Anything, mock.AnythingOfType("string"), noteID, suite.userID).Return(mockRow)
-	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(assert.AnError)
+	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(assert.AnError)
 
 	app.Get("/notes/:id", func(c *fiber.Ctx) error {
 		c.Locals("user_id", suite.userID)
@@ -257,7 +257,7 @@ func (suite *NotesHandlerTestSuite) TestCreateNoteSuccess() {
 	// Mock note creation
 	mockRow2 := &MockRow{}
 	suite.mockDB.On("QueryRow", mock.Anything, mock.AnythingOfType("string"), mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(mockRow2)
-	mockRow2.On("Scan", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockRow2.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if nid, ok := args[0].(*uuid.UUID); ok {
 			*nid = noteID
 		}
@@ -352,7 +352,7 @@ func (suite *NotesHandlerTestSuite) TestUpdateNoteSuccess() {
 	currentTitle := []byte("current-title")
 	currentContent := []byte("current-content")
 	currentHash := []byte("current-hash")
-	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if version, ok := args[0].(*int); ok {
 			*version = currentVersion
 		}
@@ -444,7 +444,7 @@ func (suite *NotesHandlerTestSuite) TestUpdateNoteNotFound() {
 	currentTitle := []byte("existing-title")
 	currentContent := []byte("existing-content")
 	currentHash := []byte("existing-hash")
-	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if version, ok := args[0].(*int); ok {
 			*version = currentVersion
 		}

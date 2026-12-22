@@ -284,7 +284,7 @@ frontend:
 
 ### Secrets
 
-Keep `AUTH_SECRET` and the database and SMTP passwords out of values files. Create a Kubernetes Secret yourself, or with a tool that writes one (External Secrets, Sealed Secrets), and set `secrets.existingSecret`. `secrets.existingSecretKey` names the key that holds `AUTH_SECRET` (default `auth-secret`). Changing `AUTH_SECRET` signs everyone out and makes share links and templates unreadable.
+Keep `AUTH_SECRET` and the database and SMTP passwords out of values files. Create a Kubernetes Secret yourself, or with a tool that writes one (External Secrets, Sealed Secrets), and set `secrets.existingSecret`. `secrets.existingSecretKey` names the key that holds `AUTH_SECRET` (default `auth-secret`). Changing `AUTH_SECRET` signs everyone out and makes templates unreadable.
 
 ### Network
 

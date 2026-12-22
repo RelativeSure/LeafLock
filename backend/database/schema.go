@@ -452,7 +452,8 @@ CREATE TABLE IF NOT EXISTS share_links (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
     note_id UUID REFERENCES notes(id) ON DELETE CASCADE NOT NULL,
     token_hash TEXT NOT NULL, -- hex SHA-256 of the URL token (unique index below); the token itself is never stored
-    permission TEXT CHECK (permission IN ('read', 'write')) NOT NULL,
+    key_encrypted BYTEA, -- the note key, encrypted with the secret in the link's #fragment; NULL once revoked
+    owner_link_encrypted BYTEA, -- token and secret, encrypted with the owner's account key; NULL once revoked
     password_hash TEXT, -- Optional password protection (Argon2id)
     expires_at TIMESTAMPTZ, -- NULL for never expires
     max_uses INT, -- NULL for unlimited
@@ -482,6 +483,12 @@ BEGIN
 END $$;
 ALTER TABLE share_links ALTER COLUMN token_hash SET NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_share_links_token_hash ON share_links(token_hash);
+-- Links only read (#837). One made before links carried the note key can't be
+-- decrypted by anyone, so it is revoked.
+ALTER TABLE share_links ADD COLUMN IF NOT EXISTS key_encrypted BYTEA;
+ALTER TABLE share_links ADD COLUMN IF NOT EXISTS owner_link_encrypted BYTEA;
+ALTER TABLE share_links DROP COLUMN IF EXISTS permission;
+UPDATE share_links SET is_active = false WHERE is_active AND key_encrypted IS NULL;
 CREATE INDEX IF NOT EXISTS idx_share_links_note ON share_links(note_id);
 CREATE INDEX IF NOT EXISTS idx_share_links_created_by ON share_links(created_by);
 CREATE INDEX IF NOT EXISTS idx_share_links_expires ON share_links(expires_at) WHERE expires_at IS NOT NULL AND is_active = true;

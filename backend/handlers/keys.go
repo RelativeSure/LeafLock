@@ -110,3 +110,99 @@ func (h *AccountHandler) SetKeys(c *fiber.Ctx) error {
 	}
 	return c.Status(201).JSON(AccountKeysResponse{AccountKeyEncrypted: &req.AccountKeyEncrypted})
 }
+
+// keyChanged answers a save encrypted with a key the note no longer uses. The
+// browser fetches the note, encrypts with the new key and tries again.
+func keyChanged(c *fiber.Ctx) error {
+	return c.Status(409).JSON(fiber.Map{"error": "The note has a new key", "code": "KEY_CHANGED"})
+}
+
+// errNoteChanged means the note or its links changed after the browser read them.
+var errNoteChanged = errors.New("the note or its share links changed")
+
+// KeyRotation gives a note a new key: the note encrypted again, the new key for
+// its owner, and the new key for every link that stays active.
+type KeyRotation struct {
+	Version          int                `json:"version" validate:"required"` // the note's version when the browser read it
+	TitleEncrypted   string             `json:"title_encrypted" validate:"required"`
+	ContentEncrypted string             `json:"content_encrypted" validate:"required"`
+	KeyEncrypted     string             `json:"key_encrypted" validate:"required"`
+	ShareLinks       []RotatedShareLink `json:"share_links"`
+}
+
+// RotatedShareLink is the new note key, encrypted with one link's secret.
+type RotatedShareLink struct {
+	ID           uuid.UUID `json:"id"`
+	KeyEncrypted string    `json:"key_encrypted"`
+}
+
+type decodedRotation struct {
+	version             int
+	title, content, key []byte
+	links               map[uuid.UUID][]byte
+}
+
+func (r *KeyRotation) decode() (*decodedRotation, error) {
+	d := &decodedRotation{version: r.Version, links: map[uuid.UUID][]byte{}}
+	var err error
+	if d.title, err = base64.StdEncoding.DecodeString(r.TitleEncrypted); err != nil || len(d.title) == 0 {
+		return nil, errors.New("title_encrypted is not valid base64")
+	}
+	if d.content, err = base64.StdEncoding.DecodeString(r.ContentEncrypted); err != nil || len(d.content) == 0 {
+		return nil, errors.New("content_encrypted is not valid base64")
+	}
+	var ok bool
+	if d.key, ok = decodeKey(r.KeyEncrypted); !ok {
+		return nil, errors.New(errInvalidKey)
+	}
+	for _, link := range r.ShareLinks {
+		if d.links[link.ID], ok = decodeKey(link.KeyEncrypted); !ok {
+			return nil, errors.New(errInvalidKey)
+		}
+	}
+	return d, nil
+}
+
+// rotateNoteKey applies a rotation. The caller has locked the note row and
+// passes its current version. Versions keep their old key. It returns
+// errNoteChanged, and the caller must roll back, when the browser worked from an
+// older note or a different set of links.
+func rotateNoteKey(ctx context.Context, tx pgx.Tx, noteID, userID uuid.UUID, currentVersion int, r *decodedRotation) error {
+	if r.version != currentVersion {
+		return errNoteChanged
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE notes
+		SET title_encrypted = $2, content_encrypted = $3, content_hash = $4,
+		    key_epoch = key_epoch + 1, version = version + 1
+		WHERE id = $1`, noteID, r.title, r.content, contentDigest(r.content)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO note_keys (note_id, user_id, key_epoch, key_encrypted)
+		SELECT id, $2, key_epoch, $3 FROM notes WHERE id = $1`, noteID, userID, r.key); err != nil {
+		return err
+	}
+
+	// Expired links count too: their expiry can be extended
+	var active int
+	if err := tx.QueryRow(ctx,
+		`SELECT COUNT(*) FROM share_links WHERE note_id = $1 AND is_active`, noteID).Scan(&active); err != nil {
+		return err
+	}
+	if active != len(r.links) {
+		return errNoteChanged
+	}
+	for id, key := range r.links {
+		result, err := tx.Exec(ctx, `
+			UPDATE share_links SET key_encrypted = $3
+			WHERE id = $1 AND note_id = $2 AND is_active`, id, noteID, key)
+		if err != nil {
+			return err
+		}
+		if result.RowsAffected() == 0 {
+			return errNoteChanged
+		}
+	}
+	return nil
+}

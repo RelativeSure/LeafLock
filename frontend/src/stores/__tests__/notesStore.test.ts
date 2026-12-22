@@ -613,6 +613,30 @@ describe('notesStore', () => {
       expect(useNotesStore.getState().selectedNote?.title).toBe('restored title')
     })
 
+    it('saves again with the new key when the note key has changed (#837)', async () => {
+      const opened = { ...mockNote, keyEncrypted: 'old-key', keyEpoch: 1 }
+      const fresh = { ...opened, title: 'new-cipher', keyEncrypted: 'new-key', keyEpoch: 2 }
+      useNotesStore.setState({ notes: [opened], selectedNote: opened })
+      vi.mocked(contentService.updateNote)
+        .mockRejectedValueOnce(Object.assign(new Error('409'), { code: 'KEY_CHANGED' }))
+        .mockImplementationOnce(async (_id, note) => ({ ...fresh, ...note }))
+      vi.mocked(contentService.getNote).mockResolvedValue(fresh)
+
+      await useNotesStore.getState().updateNote(opened.id, { content: 'typed' })
+
+      expect(encryptionUtils.encryptNoteChanges).toHaveBeenLastCalledWith(
+        'new-key',
+        expect.objectContaining({ content: 'typed' })
+      )
+      // The title wasn't edited, so its ciphertext under the new key is kept
+      expect(contentService.updateNote).toHaveBeenLastCalledWith(
+        opened.id,
+        expect.objectContaining({ title: 'new-cipher', keyEpoch: 2 })
+      )
+      const [note] = useNotesStore.getState().notes
+      expect([note.keyEncrypted, note.keyEpoch]).toEqual(['new-key', 2])
+    })
+
     it('makes the editor decrypt again after restoring the open note', async () => {
       useNotesStore.setState({ selectedNote: mockNote, noteReloadToken: 4 })
       vi.mocked(contentService.restoreNoteVersion).mockResolvedValue('Note restored')

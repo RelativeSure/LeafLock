@@ -133,6 +133,8 @@ const LABEL = {
   noteKey: 'leaflock:v2:note-key',
   title: 'leaflock:v2:title',
   content: 'leaflock:v2:content',
+  linkKey: 'leaflock:v2:link-key',
+  ownerLink: 'leaflock:v2:owner-link',
 } as const
 
 /** Returns base64(nonce || ciphertext). */
@@ -444,6 +446,117 @@ export async function encryptNoteChanges(
     content:
       content === undefined ? undefined : await encryptTextWithKey(content, noteKey, LABEL.content),
   }
+}
+
+/** What a share link's URL holds: /share/<token>#<secret>, both 32 bytes of base64url. */
+export interface ShareLinkParts {
+  token: string
+  secret: string
+}
+
+/** Encrypts a note key with a link secret, so the link can open the note. */
+function sealForLink(s: typeof sodium, noteKey: string, secret: Uint8Array): string {
+  return seal(
+    s,
+    s.from_base64(noteKey, s.base64_variants.ORIGINAL),
+    s.to_base64(secret, s.base64_variants.ORIGINAL),
+    LABEL.linkKey
+  )
+}
+
+/**
+ * Makes a share link for the note with this key. `ownerLinkEncrypted` is the
+ * link itself, encrypted with the account key, so the owner can copy it later.
+ */
+export async function createShareLinkKeys(
+  noteKeyEncrypted: string | null | undefined
+): Promise<ShareLinkParts & { keyEncrypted: string; ownerLinkEncrypted: string }> {
+  const accountKey = requireStoredKey()
+  if (!noteKeyEncrypted) {
+    throw new DecryptionError('This note has no key')
+  }
+  const noteKey = await openKey(noteKeyEncrypted, accountKey, LABEL.noteKey)
+  const s = await getSodium()
+  const token = s.randombytes_buf(32)
+  const secret = s.randombytes_buf(32)
+  const both = new Uint8Array(64)
+  both.set(token)
+  both.set(secret, 32)
+  return {
+    token: s.to_base64(token, s.base64_variants.URLSAFE_NO_PADDING),
+    secret: s.to_base64(secret, s.base64_variants.URLSAFE_NO_PADDING),
+    keyEncrypted: sealForLink(s, noteKey, secret),
+    ownerLinkEncrypted: seal(s, both, accountKey, LABEL.ownerLink),
+  }
+}
+
+/** Reads a link the user made earlier. */
+export async function openOwnerLink(ownerLinkEncrypted: string): Promise<ShareLinkParts> {
+  const s = await getSodium()
+  const both = open(s, ownerLinkEncrypted, requireStoredKey(), LABEL.ownerLink)
+  return {
+    token: s.to_base64(both.slice(0, 32), s.base64_variants.URLSAFE_NO_PADDING),
+    secret: s.to_base64(both.slice(32), s.base64_variants.URLSAFE_NO_PADDING),
+  }
+}
+
+/** Decrypts a note opened through a share link, or throws DecryptionError. */
+export async function decryptSharedNote(
+  note: EncryptedNote,
+  secret: string
+): Promise<{ title: string; content: string }> {
+  const s = await getSodium()
+  let key: Uint8Array
+  try {
+    key = s.from_base64(secret, s.base64_variants.URLSAFE_NO_PADDING)
+  } catch {
+    throw new DecryptionError('The link is damaged')
+  }
+  if (key.length !== 32 || !note.keyEncrypted) {
+    throw new DecryptionError('The link is damaged')
+  }
+  const noteKey = await openKey(
+    note.keyEncrypted,
+    s.to_base64(key, s.base64_variants.ORIGINAL),
+    LABEL.linkKey
+  )
+  return {
+    title: await decryptTextWithKey(note.title, noteKey, LABEL.title),
+    content: await decryptTextWithKey(note.content, noteKey, LABEL.content),
+  }
+}
+
+/**
+ * Gives a note a new key: encrypts it again, and encrypts the new key for the
+ * owner and for each link that stays active.
+ */
+export async function rotateNoteKey(
+  note: EncryptedNote,
+  links: { id: string; ownerLinkEncrypted: string }[]
+): Promise<{
+  title: string
+  content: string
+  keyEncrypted: string
+  links: { id: string; keyEncrypted: string }[]
+}> {
+  const accountKey = requireStoredKey()
+  const plain = await decryptNoteWithKey(note, accountKey)
+  const encrypted = await encryptNewNote(plain)
+  const noteKey = await openKey(encrypted.keyEncrypted, accountKey, LABEL.noteKey)
+  const s = await getSodium()
+  const rotated = []
+  for (const link of links) {
+    const { secret } = await openOwnerLink(link.ownerLinkEncrypted)
+    rotated.push({
+      id: link.id,
+      keyEncrypted: sealForLink(
+        s,
+        noteKey,
+        s.from_base64(secret, s.base64_variants.URLSAFE_NO_PADDING)
+      ),
+    })
+  }
+  return { ...encrypted, links: rotated }
 }
 
 export async function decryptNoteWithStoredKey(

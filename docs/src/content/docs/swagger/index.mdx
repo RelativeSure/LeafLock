@@ -136,18 +136,18 @@ Each endpoint includes:
     - `POST /notes/bulk-import` - Bulk import notes
     - `POST /notes/{id}/export` - Export note
 </TabItem>
-  <TabItem label="Share Links (5 endpoints)">
+  <TabItem label="Share Links (6 endpoints)">
     **Tag**: `Share Links`
 
     **Protected Endpoints**:
     - `POST /notes/{id}/share-links` - Create share link
     - `GET /notes/{id}/share-links` - Get note share links
     - `GET /share-links` - Get all user share links
-    - `PUT /share-links/{id}` - Update share link
-    - `DELETE /share-links/{id}` - Revoke share link
+    - `PUT /share-links/{id}` - Change when a link expires
+    - `POST /share-links/{id}/revoke` - Revoke share link
 
     **Public Endpoint**:
-    - `GET /share/{token}` - Access shared note via token
+    - `GET /share/{token}` - Access shared note via token (`POST` to send a password)
 </TabItem>
   <TabItem label="Settings & Account (4 endpoints)">
     **Tags**: `Settings`, `Account`

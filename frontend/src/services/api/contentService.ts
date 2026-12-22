@@ -18,6 +18,7 @@ function buildNotePayload(note: Partial<Note>) {
     title_encrypted: note.title || '',
     content_encrypted: note.content || '',
     ...(note.keyEncrypted ? { key_encrypted: note.keyEncrypted } : {}),
+    ...(note.keyEpoch !== undefined ? { key_epoch: note.keyEpoch } : {}),
     encryption_version: note.encryptionVersion,
     ...(note.pinned !== undefined ? { is_pinned: note.pinned } : {}),
     ...(note.pinnedOrder !== undefined ? { pinned_order: note.pinnedOrder } : {}),
@@ -240,7 +241,7 @@ class ContentService extends ApiClient {
   async restoreNoteVersion(
     noteId: string,
     versionNumber: number,
-    encrypted: { title: string; content: string }
+    encrypted: { title: string; content: string; keyEpoch?: number }
   ): Promise<string> {
     const response = await this.request<{ message?: string }>(
       `/notes/${noteId}/versions/${versionNumber}`,
@@ -249,6 +250,7 @@ class ContentService extends ApiClient {
         body: JSON.stringify({
           title_encrypted: encrypted.title,
           content_encrypted: encrypted.content,
+          key_epoch: encrypted.keyEpoch,
         }),
       }
     )

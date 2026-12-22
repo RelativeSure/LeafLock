@@ -245,11 +245,14 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	protected.Post("/notes/:id/share-links", rateLimits.ShareLinkCreateLimiter, shareLinksHandler.CreateShareLink)
 	protected.Get("/notes/:id/share-links", rateLimits.StandardCRUDLimiter, shareLinksHandler.GetNoteShareLinks)
 	protected.Get("/share-links", rateLimits.StandardCRUDLimiter, shareLinksHandler.GetAllUserShareLinks)
-	protected.Delete("/share-links/:id", rateLimits.StandardCRUDLimiter, shareLinksHandler.RevokeShareLink)
+	protected.Post("/share-links/:id/revoke", rateLimits.StandardCRUDLimiter, shareLinksHandler.RevokeShareLink)
 	protected.Put("/share-links/:id", rateLimits.StandardCRUDLimiter, shareLinksHandler.UpdateShareLink)
 
 	// Public share link route (no authentication required) - Tier 2: Aggressive limiting
-	api.Get("/share/:token", rateLimits.ShareLinkPublicLimiter, middleware.ShareLinkMiddleware(db, handlerCrypto, rdb), shareLinksHandler.GetSharedNote)
+	shareLinkAccess := middleware.ShareLinkMiddleware(db, handlerCrypto, rdb)
+	api.Get("/share/:token", rateLimits.ShareLinkPublicLimiter, shareLinkAccess, shareLinksHandler.GetSharedNote)
+	// POST carries the password of a protected link in its body
+	api.Post("/share/:token", rateLimits.ShareLinkPublicLimiter, shareLinkAccess, shareLinksHandler.GetSharedNote)
 
 	// Settings routes - Tier 5: Lightweight
 	protected.Get("/settings", rateLimits.LightweightLimiter, settingsHandler.GetSettings)

@@ -82,6 +82,9 @@ interface NotesState {
   /** Takes plaintext. Encrypts a new title or content with the note's key, saves it and updates the note in the store. */
   updateNote: (id: string, updates: Partial<Note>) => Promise<Note>
 
+  /** Fetches a note's ciphertext and key again. The open editor keeps what it shows. */
+  reloadNote: (noteId: string) => Promise<void>
+
   /** Permanently deletes one note. */
   deleteNote: (id: string) => Promise<void>
 
@@ -210,6 +213,9 @@ async function resolveTagIds(
   }
   return ids
 }
+
+/** The save was encrypted with a key the note no longer uses (#837). */
+const isKeyChanged = (error: unknown) => (error as { code?: string })?.code === 'KEY_CHANGED'
 
 export const useNotesStore = create<NotesState>((set, get) => ({
   notes: [],
@@ -367,19 +373,34 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
     // PUT /notes/:id takes only the encrypted title/content; it also records a version.
     if (updates.title !== undefined || updates.content !== undefined) {
-      const encrypted = await encryptNoteChanges(currentNote.keyEncrypted, {
-        title: updates.title,
-        content: updates.content,
-      })
-      const saved = await contentService.updateNote(id, {
-        title: encrypted.title ?? currentNote.title,
-        content: encrypted.content ?? currentNote.content,
-        encryptionVersion: ENCRYPTION_VERSION,
-      })
+      const save = async (base: Note) => {
+        const encrypted = await encryptNoteChanges(base.keyEncrypted, {
+          title: updates.title,
+          content: updates.content,
+        })
+        return contentService.updateNote(id, {
+          title: encrypted.title ?? base.title,
+          content: encrypted.content ?? base.content,
+          keyEpoch: base.keyEpoch,
+          encryptionVersion: ENCRYPTION_VERSION,
+        })
+      }
+      let base = currentNote
+      let saved: Note
+      try {
+        saved = await save(base)
+      } catch (error) {
+        if (!isKeyChanged(error)) throw error
+        // Another tab or device gave the note a new key: save with that one
+        base = await contentService.getNote(id)
+        saved = await save(base)
+      }
       updatedNote = {
         ...updatedNote,
         title: saved.title,
         content: saved.content,
+        keyEncrypted: base.keyEncrypted,
+        keyEpoch: base.keyEpoch,
         updatedAt: saved.updatedAt || currentNote.updatedAt,
         encryptionVersion: ENCRYPTION_VERSION,
       }
@@ -657,6 +678,19 @@ export const useNotesStore = create<NotesState>((set, get) => ({
   getNoteVersion: (noteId: string, versionNumber: number) =>
     contentService.getNoteVersion(noteId, versionNumber),
 
+  reloadNote: async (noteId: string) => {
+    const { title, content, keyEncrypted, keyEpoch, updatedAt } =
+      await contentService.getNote(noteId)
+    const stored = { title, content, keyEncrypted, keyEpoch, updatedAt }
+    set((state) => ({
+      notes: state.notes.map((note) => (note.id === noteId ? { ...note, ...stored } : note)),
+      selectedNote:
+        state.selectedNote?.id === noteId
+          ? { ...state.selectedNote, ...stored }
+          : state.selectedNote,
+    }))
+  },
+
   restoreNoteVersion: async (noteId: string, versionNumber: number) => {
     try {
       await ensureUnlocked()
@@ -668,33 +702,17 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       ])
       const plain = await decryptNoteWithStoredKey(version)
       const { title = '', content = '' } = await encryptNoteChanges(current.keyEncrypted, plain)
-      await contentService.restoreNoteVersion(noteId, versionNumber, { title, content })
+      await contentService.restoreNoteVersion(noteId, versionNumber, {
+        title,
+        content,
+        keyEpoch: current.keyEpoch,
+      })
       // The server answers { message }; reload the note to pick up the restored content.
-      const restored = await contentService.getNote(noteId)
-
-      set((state) => ({
-        notes: state.notes.map((note) =>
-          note.id === noteId
-            ? {
-                ...note,
-                title: restored.title,
-                content: restored.content,
-                updatedAt: restored.updatedAt,
-              }
-            : note
-        ),
-        selectedNote:
-          state.selectedNote?.id === noteId
-            ? {
-                ...state.selectedNote,
-                title: restored.title,
-                content: restored.content,
-                updatedAt: restored.updatedAt,
-              }
-            : state.selectedNote,
-        noteReloadToken:
-          state.selectedNote?.id === noteId ? state.noteReloadToken + 1 : state.noteReloadToken,
-      }))
+      await get().reloadNote(noteId)
+      // The open editor has to decrypt again
+      if (get().selectedNote?.id === noteId) {
+        set((state) => ({ noteReloadToken: state.noteReloadToken + 1 }))
+      }
     } catch (error) {
       logger.error('Failed to restore note version:', error)
       throw error

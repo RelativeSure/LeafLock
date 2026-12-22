@@ -283,7 +283,7 @@ func (suite *NotesHandlerTestSuite) TestGetNotesSuccess() {
 	now := time.Now()
 
 	mockRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID
 		}
@@ -359,7 +359,7 @@ func (suite *NotesHandlerTestSuite) TestCreateNoteSuccess() {
 	}), mock.Anything, mock.Anything, mock.Anything, mock.Anything, suite.userID, mock.Anything, mock.Anything, mock.Anything).Return(mockNoteRow)
 
 	noteID := uuid.New()
-	mockNoteRow.On("Scan", mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockNoteRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if nid, ok := args[0].(*uuid.UUID); ok {
 			*nid = noteID
 		}
@@ -436,7 +436,7 @@ func (suite *NotesHandlerTestSuite) TestGetNoteSuccess() {
 		return contains(sql, "SELECT n.id")
 	}), noteID, suite.userID).Return(mockRow)
 
-	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID
 		}

@@ -1,16 +1,11 @@
 'use client'
 
 import { useEditor, useEditorState, EditorContent, type Editor } from '@tiptap/react'
-import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
-import Link from '@tiptap/extension-link'
-import Highlight from '@tiptap/extension-highlight'
-import Typography from '@tiptap/extension-typography'
-import TaskList from '@tiptap/extension-task-list'
-import TaskItem from '@tiptap/extension-task-item'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { noteFormatting } from './note-formatting'
 import { LinkDialog } from './link-dialog'
 import {
   Bold,
@@ -198,24 +193,9 @@ interface RichTextEditorProps {
 export function RichTextEditor({ content, onChange, placeholder, disabled }: RichTextEditorProps) {
   const editor = useEditor({
     extensions: [
-      // StarterKit 3 bundles Link; it's configured below instead.
-      StarterKit.configure({ link: false }),
+      ...noteFormatting,
       Placeholder.configure({
         placeholder: placeholder || 'Start writing...',
-      }),
-      Link.configure({
-        openOnClick: false,
-        HTMLAttributes: {
-          class: 'text-primary underline cursor-pointer',
-        },
-      }),
-      Highlight.configure({
-        multicolor: true,
-      }),
-      Typography,
-      TaskList,
-      TaskItem.configure({
-        nested: true,
       }),
       NoteLink,
     ],

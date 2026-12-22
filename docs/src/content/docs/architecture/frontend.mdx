@@ -19,12 +19,13 @@ The web app in `frontend/` is a React 19 single-page app in TypeScript, built wi
 | --- | --- | --- |
 | `/login`, `/register` | `components/auth/*-form.tsx` | Redirect to `/` when signed in |
 | `/forgot`, `/reset-password` | password reset forms | |
+| `/share/:token#secret` | `components/share/shared-note-page.tsx` | A shared note, open to anyone with the link |
 | `/` | `components/dashboard/dashboard-view.tsx` | Notes list and editor |
 | `/settings?tab=` | `components/settings/settings-page-new.tsx` | All settings on one page |
 | `/account` | | Redirects to `/settings` |
 | `/manage` | `components/management/folders-tags-page.tsx` | Folders and tags |
 
-The last four sit under `protected-layout.tsx`, which redirects to `/login` without a session and mounts the one `UnlockPrompt`. There is no page for opening a share link yet (#837).
+The last four sit under `protected-layout.tsx`, which redirects to `/login` without a session and mounts the one `UnlockPrompt`.
 
 ## Layout
 

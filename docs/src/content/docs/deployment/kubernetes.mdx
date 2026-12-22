@@ -24,7 +24,7 @@ The chart lives in `helm/leaflock`. It runs the backend and the Caddy frontend, 
 
 ## AUTH_SECRET
 
-`AUTH_SECRET` keys sessions, MFA secrets, share links and templates. Pick one source under `secrets`:
+`AUTH_SECRET` keys sessions, MFA secrets and templates. Pick one source under `secrets`:
 
 | Value | Effect |
 | --- | --- |
@@ -33,7 +33,7 @@ The chart lives in `helm/leaflock`. It runs the backend and the Caddy frontend, 
 | `secrets.autoGenerate: true` (default) | Generate 64 random characters on first install and keep them on upgrade |
 
 <Aside type="caution">
-Don't change `AUTH_SECRET` after users have signed up: everyone is logged out, and MFA secrets, share links and templates become unreadable. Back the Secret up with the database.
+Don't change `AUTH_SECRET` after users have signed up: everyone is logged out, and MFA secrets and templates become unreadable. Back the Secret up with the database.
 </Aside>
 
 ## Database and Redis

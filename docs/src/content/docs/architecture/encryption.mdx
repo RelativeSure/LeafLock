@@ -29,6 +29,7 @@ Code: `frontend/src/lib/encryption-utils.ts`.
 | Password key | `crypto_pwhash` on the password and `encryption_salt` (a salt of another length is first hashed down to 16 bytes with `crypto_generichash`) | Nowhere |
 | Account key | 32 random bytes, at the first login | `users.account_key_encrypted`, encrypted with the password key |
 | Note key | 32 random bytes, for each note | `note_keys.key_encrypted`, encrypted with the account key |
+| Link secret | 32 random bytes, for each share link | In the link after `#`, and in `share_links.owner_link_encrypted`, encrypted with the account key |
 
 1. `POST /auth/login` returns `encryption_salt`, and `GET /account/keys` the encrypted account key. The browser derives the password key and opens the account key with it. At the first login there is no account key yet: the browser makes one and stores it with `PUT /account/keys`, which never replaces an existing key.
 2. Every note and version comes with its `key_encrypted`. The browser opens that with the account key, and the title and content with the note key.
@@ -36,10 +37,23 @@ Code: `frontend/src/lib/encryption-utils.ts`.
 
 A password reset removes the account key, because the new password can't open it. The next login makes a new one, and notes written before the reset stay unreadable.
 
+### Share links
+
+A link is `https://<host>/share/<token>#<link secret>`. Browsers don't send the part after `#`, so the server never receives the secret.
+
+- **Creating** (`stores/shareLinks.ts`): the browser makes the token and the secret, and encrypts the note key with the secret (`share_links.key_encrypted`). The server stores a SHA-256 of the token. It also stores the token and secret encrypted with the account key, so the owner can copy the link again.
+- **Opening** (`components/share/shared-note-page.tsx`): the browser fetches the note with the token, opens the note key with the secret and decrypts the note. The page is read-only and always shows the note as last saved.
+- **Revoking** gives the note a new key: the browser encrypts the note again, and encrypts the new key for the owner and for every link that stays active. Someone with the old link and a copy of the database can't decrypt what is written afterwards. They may have kept what they already read. Earlier versions keep their old key.
+- **Expiring** or reaching the use limit only stops the server from handing out the note. The key stays the same.
+
+The optional password is checked by the server and isn't part of the encryption.
+
+If the owner can't decrypt the note any more (after a password reset), revoking stops the link without a new key.
+
 ### Ciphertext
 
 1. Encrypting: a random 24-byte nonce, then `crypto_aead_xchacha20poly1305_ietf_encrypt`. The stored value is base64 of nonce + ciphertext.
-2. A label goes in as associated data: `leaflock:v2:account-key`, `leaflock:v2:note-key`, `leaflock:v2:title` or `leaflock:v2:content`. Decryption fails if the server returns one kind of value as another.
+2. A label goes in as associated data: `leaflock:v2:account-key`, `leaflock:v2:note-key`, `leaflock:v2:title`, `leaflock:v2:content`, `leaflock:v2:link-key` or `leaflock:v2:owner-link`. Decryption fails if the server returns one kind of value as another.
 3. Decrypting reverses this. A wrong key, altered data or anything that isn't ciphertext throws `DecryptionError`; the text is never shown as it is. The sidebar labels such a note "Can't decrypt".
 
 <Code code={`const nonce = s.randombytes_buf(s.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES)
@@ -66,13 +80,14 @@ The account key lives only in the tab's `sessionStorage` (`frontend/src/lib/encr
 | --- | --- |
 | Sessions | Encrypted in Redis at `session:v2:<base64url of SHA-256(token)>`, 24 hours |
 | MFA secrets | Encrypted with the MFA key |
-| Share-link metadata, templates, tag and folder names | Encrypted with the handler key |
-| Share-link tokens | SHA-256 only |
+| Templates, tag and folder names, IP address of a share link's last visitor | Encrypted with the handler key |
+| Share-link tokens | SHA-256, plus a copy encrypted in the owner's browser |
+| Share-link passwords | Argon2id |
 | Email address | Plaintext (`users.email_plaintext`), plus `email_hash` for lookups |
 | Audit-log IP and user agent | SHA-256 |
 
 <Aside type="caution">
-Changing `AUTH_SECRET` logs everyone out and makes MFA secrets, share links and templates unreadable. Note content is unaffected: it depends on the user's password, not on `AUTH_SECRET`.
+Changing `AUTH_SECRET` logs everyone out and makes MFA secrets and templates unreadable. Note content and share links are unaffected: their keys are made in the browser.
 </Aside>
 
 ## Authentication

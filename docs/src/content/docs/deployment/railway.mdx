@@ -37,7 +37,7 @@ ENABLE_REGISTRATION=true`}
   language="bash"
 />
 
-- With `APP_ENV=production`, the backend exits at startup unless `AUTH_SECRET` is at least 32 characters. Don't change it later: that logs everyone out and makes share links, templates and MFA secrets unreadable.
+- With `APP_ENV=production`, the backend exits at startup unless `AUTH_SECRET` is at least 32 characters. Don't change it later: that logs everyone out and makes templates and MFA secrets unreadable.
 - `REDIS_URL` takes `host:port` or a `redis://` URL; a password in the URL is used when `REDIS_PASSWORD` is unset.
 - Set `ENABLE_REGISTRATION=false` once your accounts exist.
 - Requests reach the backend through Caddy, so without `TRUSTED_PROXIES` every user shares Caddy's rate-limit counters. See [Environment Variables](/getting-started/environment-variables/#client-ip-and-proxies).

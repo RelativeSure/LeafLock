@@ -44,7 +44,7 @@ func TestShareLinkMiddlewareSuccessWithCache(t *testing.T) {
 	ctx := context.Background()
 
 	noteID := uuid.New()
-	cache := services.ShareLinkCache{NoteID: noteID.String(), Permission: "read"}
+	cache := services.ShareLinkCache{NoteID: noteID.String()}
 	service := services.NewShareLinkService(redisClient)
 	// The cache is keyed by the token's hash, never the token (#874)
 	if err := service.CacheShareLink(ctx, services.HashToken("token123"), cache); err != nil {
@@ -56,7 +56,7 @@ func TestShareLinkMiddlewareSuccessWithCache(t *testing.T) {
 	app.Get("/share/:token", ShareLinkMiddleware(db, crypto, redisClient), func(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{
 			"note_id":    c.Locals("share_link_note_id").(uuid.UUID).String(),
-			"permission": c.Locals("share_link_permission"),
+			"token_hash": c.Locals("share_link_token_hash"),
 			"is_share":   c.Locals("is_share_link_access"),
 		})
 	})
@@ -75,7 +75,7 @@ func TestShareLinkMiddlewareSuccessWithCache(t *testing.T) {
 	}
 	require.NoError(t, resp.Body.Close())
 
-	if body["note_id"] != noteID.String() || body["permission"] != "read" || body["is_share"].(bool) != true {
+	if body["note_id"] != noteID.String() || body["token_hash"] != services.HashToken("token123") || body["is_share"].(bool) != true {
 		t.Fatalf("unexpected locals in response: %#v", body)
 	}
 	if !db.execCalled {
@@ -94,7 +94,6 @@ type shareLinkStubDB struct {
 	isActive         bool
 	passwordHash     *string
 	noteID           uuid.UUID
-	permission       string
 	expiresAt        *time.Time
 	maxUses          *int
 	useCount         int
@@ -108,9 +107,9 @@ func (db *shareLinkStubDB) QueryRow(ctx context.Context, sql string, args ...int
 	db.args = append(db.args, args...)
 	switch {
 	case strings.Contains(sql, "SELECT is_active") && !strings.Contains(sql, "note_id"):
-		return simpleRow{values: []interface{}{db.isActive, db.passwordHash}, err: db.queryErr}
+		return simpleRow{values: []interface{}{db.isActive, db.passwordHash, db.useCount}, err: db.queryErr}
 	case strings.Contains(sql, "SELECT note_id"):
-		values := []interface{}{db.noteID, db.permission, db.expiresAt, db.maxUses, db.useCount, db.isActive, db.passwordHash}
+		values := []interface{}{db.noteID, db.expiresAt, db.maxUses, db.useCount, db.isActive, db.passwordHash}
 		return simpleRow{values: values, err: db.queryErr}
 	default:
 		return simpleRow{err: fmt.Errorf("unexpected query: %s", sql)}
@@ -244,14 +243,10 @@ func TestShareLinkMiddlewarePasswordProtectedSuccess(t *testing.T) {
 		isActive:     true,
 		passwordHash: &hash,
 		noteID:       noteID,
-		permission:   "edit",
 	}
 
 	app := fiber.New()
 	app.Post("/share/:token", ShareLinkMiddleware(db, crypto, redisClient), func(c *fiber.Ctx) error {
-		if got := c.Locals("share_link_permission"); got != "edit" {
-			t.Fatalf("expected permission edit, got %v", got)
-		}
 		if got := c.Locals("share_link_note_id").(uuid.UUID); got != noteID {
 			t.Fatalf("unexpected note id: %v", got)
 		}
@@ -282,7 +277,6 @@ func TestShareLinkMiddlewarePasswordProtectedMissingPassword(t *testing.T) {
 		isActive:     true,
 		passwordHash: &hash,
 		noteID:       uuid.New(),
-		permission:   "read",
 	}
 
 	app := fiber.New()
@@ -310,10 +304,9 @@ func TestShareLinkMiddlewareExpired(t *testing.T) {
 
 	past := time.Now().Add(-time.Hour)
 	db := &shareLinkStubDB{
-		isActive:   true,
-		noteID:     uuid.New(),
-		permission: "read",
-		expiresAt:  &past,
+		isActive:  true,
+		noteID:    uuid.New(),
+		expiresAt: &past,
 	}
 
 	app := fiber.New()
@@ -340,9 +333,8 @@ func TestShareLinkMiddlewareRevoked(t *testing.T) {
 	crypto := appcrypto.NewCryptoService(bytesRepeated(32, 'r'))
 
 	db := &shareLinkStubDB{
-		isActive:   false,
-		noteID:     uuid.New(),
-		permission: "read",
+		isActive: false,
+		noteID:   uuid.New(),
 	}
 
 	app := fiber.New()
@@ -370,11 +362,10 @@ func TestShareLinkMiddlewareUsageLimitReached(t *testing.T) {
 
 	limit := 1
 	db := &shareLinkStubDB{
-		isActive:   true,
-		noteID:     uuid.New(),
-		permission: "read",
-		maxUses:    &limit,
-		useCount:   1,
+		isActive: true,
+		noteID:   uuid.New(),
+		maxUses:  &limit,
+		useCount: 1,
 	}
 
 	app := fiber.New()
@@ -411,11 +402,10 @@ func TestShareLinkMiddlewareRaceConditionPrevention(t *testing.T) {
 
 	limit := 5
 	db := &shareLinkStubDB{
-		isActive:   true,
-		noteID:     uuid.New(),
-		permission: "read",
-		maxUses:    &limit,
-		useCount:   4, // One use remaining
+		isActive: true,
+		noteID:   uuid.New(),
+		maxUses:  &limit,
+		useCount: 4, // One use remaining
 	}
 
 	// First request should succeed (use count 4 -> 5)

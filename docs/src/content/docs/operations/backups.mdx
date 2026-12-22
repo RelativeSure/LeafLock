@@ -17,7 +17,7 @@ import { Code } from '@astrojs/starlight/components';
 
 Notes and titles are stored encrypted, and the keys in the dump (`users.account_key_encrypted`, `note_keys`) open only with each user's password, so a dump holds no readable note content. A restore brings them back only for users who still know their password; an operator can't recover a forgotten one.
 
-Share links, templates and MFA secrets are encrypted on the server with `AUTH_SECRET`. Restore a dump with a different `AUTH_SECRET` and those become unreadable, and every session is invalid.
+Templates and MFA secrets are encrypted on the server with `AUTH_SECRET`. Restore a dump with a different `AUTH_SECRET` and those become unreadable, and every session is invalid.
 
 ## Docker Compose
 

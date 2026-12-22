@@ -57,6 +57,29 @@ for (const theme of ['light', 'dark'] as const) {
       await scan(page, `${theme} create folder dialog`)
     })
 
+    test('share dialog and shared note', async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 })
+      await openUnlocked(page)
+      await page.getByRole('button', { name: 'New Note' }).first().click()
+      const title = unique('Axe shared')
+      await writeNote(page, title, 'Checked by axe')
+      await page.getByRole('button', { name: 'Note actions' }).click()
+      await page.getByRole('menuitem', { name: 'Share by link' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Share by link' })
+      await dialog.getByLabel('Password (optional)').fill('secret')
+      await dialog.getByRole('button', { name: 'Create link' }).click()
+      await expect(dialog.getByRole('listitem')).toHaveCount(1)
+      const url = await dialog.getByLabel('Link', { exact: true }).inputValue()
+      await scan(page, `${theme} share dialog`)
+
+      await page.goto(url)
+      await page.getByLabel('Password').fill('secret')
+      await scan(page, `${theme} shared note password`)
+      await page.getByRole('button', { name: 'Open note' }).click()
+      await expect(page.getByRole('heading', { name: title })).toBeVisible()
+      await scan(page, `${theme} shared note`)
+    })
+
     test('phone drawer', async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 844 })
       await openUnlocked(page)

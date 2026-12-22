@@ -5,11 +5,15 @@ import {
   DecryptionError,
   EncryptionLockedError,
   createAccountKey,
+  createShareLinkKeys,
   decryptNoteWithKey,
   decryptNoteWithStoredKey,
+  decryptSharedNote,
   encryptNewNote,
   encryptNoteChanges,
   openAccountKey,
+  openOwnerLink,
+  rotateNoteKey,
 } from '../encryption-utils'
 
 // Real libsodium, no mocks (#837): password key > account key > note key
@@ -94,6 +98,48 @@ describe('account and note keys', () => {
       title: '',
       content: '',
     })
+  })
+
+  it('makes a share link that opens the note without the account key', async () => {
+    const note = await encryptNewNote(plain)
+    const link = await createShareLinkKeys(note.keyEncrypted)
+    // Sizes the server checks: decodeKey and ownerLinkSize in backend/handlers
+    expect(atob(link.keyEncrypted)).toHaveLength(72)
+    expect(atob(link.ownerLinkEncrypted)).toHaveLength(104)
+    expect(link.token).toMatch(/^[\w-]{43}$/)
+    expect(link.secret).toMatch(/^[\w-]{43}$/)
+    await expect(openOwnerLink(link.ownerLinkEncrypted)).resolves.toEqual({
+      token: link.token,
+      secret: link.secret,
+    })
+
+    storedKey = null
+    const shared = { ...note, keyEncrypted: link.keyEncrypted }
+    await expect(decryptSharedNote(shared, link.secret)).resolves.toEqual(plain)
+    for (const wrong of [link.token, link.secret.slice(0, 20), 'not base64!', '']) {
+      await expect(decryptSharedNote(shared, wrong)).rejects.toBeInstanceOf(DecryptionError)
+    }
+  })
+
+  it('gives a note a new key that remaining links can use and revoked ones cannot', async () => {
+    const note = await encryptNewNote(plain)
+    const kept = await createShareLinkKeys(note.keyEncrypted)
+    const revoked = await createShareLinkKeys(note.keyEncrypted)
+    const next = await rotateNoteKey(note, [
+      { id: 'kept', ownerLinkEncrypted: kept.ownerLinkEncrypted },
+    ])
+
+    await expect(decryptNoteWithStoredKey(next)).resolves.toEqual(plain)
+    await expect(
+      decryptNoteWithStoredKey({ ...next, keyEncrypted: note.keyEncrypted })
+    ).rejects.toBeInstanceOf(DecryptionError)
+    expect(next.links.map((link) => link.id)).toEqual(['kept'])
+    await expect(
+      decryptSharedNote({ ...next, keyEncrypted: next.links[0].keyEncrypted }, kept.secret)
+    ).resolves.toEqual(plain)
+    await expect(
+      decryptSharedNote({ ...next, keyEncrypted: revoked.keyEncrypted }, revoked.secret)
+    ).rejects.toBeInstanceOf(DecryptionError)
   })
 
   it('throws EncryptionLockedError while locked', async () => {

@@ -121,21 +121,25 @@ describe('socialService', () => {
   describe('share links', () => {
     it('creates a share link for a note', async () => {
       const { socialService, requestSpy } = await setupSocialService()
-      requestSpy.mockResolvedValue({ token: 'share-token' })
-
-      const link = await socialService.createShareLink('note-1', {
-        permission: 'read',
+      requestSpy.mockResolvedValue({ id: 'link-1' })
+      const body = {
+        token: 'token',
+        key_encrypted: 'key',
+        owner_link_encrypted: 'link',
+        key_epoch: 1,
         expires_in: '7d',
-      })
+      }
+
+      const link = await socialService.createShareLink('note-1', body)
 
       expect(requestSpy).toHaveBeenCalledWith(
         '/notes/note-1/share-links',
         expect.objectContaining({
           method: 'POST',
-          body: JSON.stringify({ permission: 'read', expires_in: '7d' }),
+          body: JSON.stringify(body),
         })
       )
-      expect(link).toEqual({ token: 'share-token' })
+      expect(link).toEqual({ id: 'link-1' })
     })
 
     it('retrieves share links for a note', async () => {
@@ -175,8 +179,26 @@ describe('socialService', () => {
       await socialService.revokeShareLink('link-1')
 
       expect(requestSpy).toHaveBeenCalledWith(
-        '/share-links/link-1',
-        expect.objectContaining({ method: 'DELETE' })
+        '/share-links/link-1/revoke',
+        expect.objectContaining({ method: 'POST' })
+      )
+    })
+
+    it('opens a shared note, sending a password only in the body', async () => {
+      const { socialService, requestSpy } = await setupSocialService()
+      requestSpy.mockResolvedValue({})
+
+      await socialService.getSharedNote('tok')
+      expect(requestSpy.mock.lastCall?.[0]).toBe('/share/tok')
+      expect(requestSpy).not.toHaveBeenCalledWith(
+        '/share/tok',
+        expect.objectContaining({ method: 'POST' })
+      )
+
+      await socialService.getSharedNote('tok', 'blåbær')
+      expect(requestSpy).toHaveBeenLastCalledWith(
+        '/share/tok',
+        expect.objectContaining({ method: 'POST', body: JSON.stringify({ password: 'blåbær' }) })
       )
     })
 

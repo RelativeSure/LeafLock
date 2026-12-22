@@ -69,6 +69,7 @@ func TestNotesHandler_GetNotesSuccess(t *testing.T) {
 			mock.AnythingOfType("*int"),
 			mock.AnythingOfType("**uuid.UUID"),
 			mock.AnythingOfType("*[]uint8"),
+			mock.AnythingOfType("*int"),
 		).
 		Run(func(args mock.Arguments) {
 			*args[0].(*uuid.UUID) = noteID
@@ -214,6 +215,7 @@ func TestNotesHandler_CreateNoteSuccess(t *testing.T) {
 			mock.AnythingOfType("*uuid.UUID"),
 			mock.AnythingOfType("*time.Time"),
 			mock.AnythingOfType("*time.Time"),
+			mock.AnythingOfType("*int"),
 		).
 		Run(func(args mock.Arguments) {
 			*args[0].(*uuid.UUID) = noteID
@@ -284,6 +286,8 @@ func TestNotesHandler_GetNoteNotFound(t *testing.T) {
 			mock.AnythingOfType("*time.Time"),
 			mock.AnythingOfType("*time.Time"),
 			mock.AnythingOfType("*[]uint8"),
+			mock.AnythingOfType("*int"),
+			mock.AnythingOfType("*int"),
 		).
 		Return(pgx.ErrNoRows)
 
@@ -337,6 +341,7 @@ func TestNotesHandler_UpdateNoteNotFound(t *testing.T) {
 
 	row.
 		On("Scan",
+			mock.Anything,
 			mock.Anything,
 			mock.Anything,
 			mock.Anything,
@@ -493,6 +498,7 @@ func TestNotesHandler_GetTrashSuccess(t *testing.T) {
 			mock.AnythingOfType("*time.Time"),
 			mock.AnythingOfType("*time.Time"),
 			mock.AnythingOfType("*[]uint8"),
+			mock.AnythingOfType("*int"),
 		).
 		Run(func(args mock.Arguments) {
 			*args[0].(*uuid.UUID) = noteID
@@ -665,7 +671,7 @@ func TestNotesHandler_RestoreNoteVersionSuccess(t *testing.T) {
 	versionRow.On("Scan", mock.AnythingOfType("*uuid.UUID")).Return(nil).Once()
 
 	currentRow := new(MockRow)
-	currentRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+	currentRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Run(func(args mock.Arguments) {
 			*(args[0].(*int)) = 2
 			*(args[1].(*[]byte)) = []byte("title-current")

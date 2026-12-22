@@ -1,9 +1,10 @@
 import { ApiClient } from './apiClient'
 import {
-  CreateShareLinkOptions,
+  CreateShareLinkRequest,
+  KeyRotationRequest,
   Note,
   ShareLink,
-  UpdateShareLinkOptions,
+  SharedNoteResponse,
   normalizeNoteResponse,
 } from './types'
 
@@ -85,38 +86,49 @@ class SocialService extends ApiClient {
   }
 
   // Share links methods
-  async createShareLink(noteId: string, options: CreateShareLinkOptions): Promise<ShareLink> {
+  async createShareLink(noteId: string, body: CreateShareLinkRequest): Promise<ShareLink> {
     return this.request<ShareLink>(`/notes/${noteId}/share-links`, {
       method: 'POST',
-      body: JSON.stringify(options),
+      body: JSON.stringify(body),
     })
   }
 
-  async getNoteShareLinks(noteId: string): Promise<unknown[]> {
-    const response = await this.request<{ share_links?: unknown[] }>(`/notes/${noteId}/share-links`)
+  async getNoteShareLinks(noteId: string): Promise<ShareLink[]> {
+    const response = await this.request<{ share_links?: ShareLink[] }>(
+      `/notes/${noteId}/share-links`
+    )
     return response?.share_links ?? []
   }
 
-  async getAllShareLinks(): Promise<unknown[]> {
-    const response = await this.request<{ share_links?: unknown[] }>('/share-links')
+  async getAllShareLinks(): Promise<ShareLink[]> {
+    const response = await this.request<{ share_links?: ShareLink[] }>('/share-links')
     return response?.share_links ?? []
   }
 
   // Links are addressed by ID: the server keeps only a hash of the token (#874)
-  async revokeShareLink(linkId: string): Promise<void> {
-    await this.request(`/share-links/${linkId}`, {
-      method: 'DELETE',
+  async revokeShareLink(linkId: string, rotation?: KeyRotationRequest): Promise<void> {
+    await this.request(`/share-links/${linkId}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({ rotation }),
     })
   }
 
   async updateShareLink(
     linkId: string,
-    options: UpdateShareLinkOptions
+    options: { expires_in: string }
   ): Promise<{ message: string }> {
     return this.request<{ message: string }>(`/share-links/${linkId}`, {
       method: 'PUT',
       body: JSON.stringify(options),
     })
+  }
+
+  /** Opens a share link; no session needed. A protected link answers 401 without its password. */
+  async getSharedNote(token: string, password?: string): Promise<SharedNoteResponse> {
+    const endpoint = `/share/${encodeURIComponent(token)}`
+    return password
+      ? this.post<SharedNoteResponse>(endpoint, { password })
+      : this.get<SharedNoteResponse>(endpoint)
   }
 
   // Pin/Lock methods
