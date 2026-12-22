@@ -18,7 +18,7 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 
 ## System Overview
 
-**Stack**: Go 1.25 backend (Fiber), React 19 frontend (TypeScript, Vite, TanStack Router and Query, TipTap), PostgreSQL 19, Redis 8
+**Stack**: Go 1.27 backend (Fiber), React 19 frontend (TypeScript, Vite, TanStack Router and Query, TipTap), PostgreSQL 19, Redis 8
 
 **Encryption**: notes are encrypted in the browser with XChaCha20-Poly1305. Each note has its own random key, encrypted with the user's account key. A key derived from the password with libsodium's `crypto_pwhash` (Argon2id) opens the account key, which lives only in the tab's `sessionStorage`.
 

@@ -307,8 +307,9 @@ export async function openAccessProof(grant: AccessGrant, proof: string): Promis
 /** A short code for a public key. Two people compare it to see that the server gave them the right key. */
 export async function publicKeyCode(publicKey: string): Promise<string> {
   const s = await getSodium()
-  const hash = s.crypto_generichash(10, s.from_base64(publicKey, s.base64_variants.ORIGINAL), null)
-  return (s.to_hex(hash).match(/.{4}/g) ?? []).join(' ')
+  const key = s.from_base64(publicKey, s.base64_variants.ORIGINAL)
+  const hash = s.crypto_generichash(s.crypto_generichash_BYTES, key, null)
+  return (s.to_hex(hash.slice(0, 10)).match(/.{4}/g) ?? []).join(' ')
 }
 
 /**
