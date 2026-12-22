@@ -35,6 +35,15 @@ const closeDialog = async (page: Page) => {
   await expect(page.getByRole('dialog')).toBeHidden()
 }
 
+/** The first share with someone asks to compare their code. */
+const confirmNewPerson = async (page: Page, email: string) => {
+  const prompt = page.getByRole('alertdialog', { name: 'Share with a new person?' })
+  await expect(prompt).toContainText(email)
+  await expect(prompt).toContainText(/(?:[0-9a-f]{4} ){4}[0-9a-f]{4}/)
+  await prompt.getByRole('button', { name: 'Share', exact: true }).click()
+  await expect(prompt).toBeHidden()
+}
+
 const share = async (page: Page, email: string, permission: 'Can read' | 'Can edit') => {
   const dialog = await openDialog(page)
   await dialog.getByLabel('Email address').fill(email)
@@ -43,6 +52,7 @@ const share = async (page: Page, email: string, permission: 'Can read' | 'Can ed
     await page.getByRole('option', { name: permission }).click()
   }
   await dialog.getByRole('button', { name: 'Share', exact: true }).click()
+  await confirmNewPerson(page, email)
   await expect(dialog.getByRole('listitem').filter({ hasText: email })).toBeVisible()
   return dialog
 }
@@ -224,90 +234,106 @@ test('someone can leave a note, and the dialog explains what it refuses', async 
   await friend.close()
 })
 
-// #1001. The stored key is made unreadable on its way to the browser, so the
-// server still accepts the real one afterwards.
-test('asks before it encrypts for a key it does not remember', async ({ page, browser }) => {
-  test.setTimeout(120_000)
-  const [friend, other] = [await signInFriend(browser), await signInFriend(browser)]
-  const title = unique('Remembered')
-  await newNote(page, title, 'secret')
-  await share(page, friend.email, 'Can read')
+// #1001. The answers of the server are changed on their way to the browser, so
+// the server still accepts the real keys afterwards.
+test('asks before someone it cannot confirm gets a key', async ({ page, browser }) => {
+  test.setTimeout(150_000)
+  const [friend, other, added] = [
+    await signInFriend(browser),
+    await signInFriend(browser),
+    await signInFriend(browser),
+  ]
   const dialog = page.getByRole('dialog', { name: 'Share with people' })
   const people = dialog.getByRole('list', { name: 'People with access' })
   const row = (email: string) => people.getByRole('listitem').filter({ hasText: email })
+  const prompt = (name: string) => page.getByRole('alertdialog', { name })
+  const addPerson = async (email: string) => {
+    await dialog.getByLabel('Email address').fill(email)
+    await dialog.getByRole('button', { name: 'Share', exact: true }).click()
+  }
   const removeFromNote = async (email: string) => {
     await row(email)
       .getByRole('button', { name: `Remove ${email}` })
       .click()
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click()
+    await prompt('Take away access?').getByRole('button', { name: 'Remove' }).click()
   }
-  const damage = (path: string) =>
-    page.route(path, async (route) => {
-      const response = await route.fetch()
-      const text = await response.text()
-      await route.fulfill({
-        response,
-        body: text.replace(
-          /("contact_key_encrypted":")(.)/g,
-          (_match, before: string, first: string) => before + (first === 'A' ? 'B' : 'A')
-        ),
-      })
-    })
-  const prompt = page.getByRole('alertdialog', { name: 'Accept a different key?' })
+  const checkAccessibility = async () => {
+    for (const theme of ['dark', 'light']) {
+      await page.evaluate(
+        (t) => document.documentElement.classList.toggle('dark', t === 'dark'),
+        theme
+      )
+      await page.waitForTimeout(400)
+      const { violations } = await new AxeBuilder({ page })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+        .analyze()
+      expect.soft(violations.map((v) => `${theme}: ${v.id} ${v.nodes[0]?.target}`)).toEqual([])
+    }
+  }
 
-  // The first share needed no answer, and the key matches when it is read back
-  await expect(prompt).toHaveCount(0)
-  await expect(row(friend.email)).not.toContainText(/different key|doesn't know/)
+  // A note shared with a third person, whose key is therefore remembered
+  await newNote(page, unique('Elsewhere'), 'other')
+  await share(page, added.email, 'Can read')
+  await closeDialog(page)
+
+  const title = unique('Confirmed')
+  await page.getByRole('button', { name: 'New Note' }).first().click()
+  await writeNote(page, title, 'secret')
+  await openDialog(page)
+
+  // The code comes before the share, and cancelling shares nothing
+  await addPerson(friend.email)
+  await expect(prompt('Share with a new person?')).toBeVisible()
+  await checkAccessibility()
+  await prompt('Share with a new person?').getByRole('button', { name: 'Cancel' }).click()
+  await expect(people).toHaveCount(0)
+  await addPerson(friend.email)
+  await confirmNewPerson(page, friend.email)
+  await expect(row(friend.email)).toBeVisible()
   await addPerson(other.email)
+  await confirmNewPerson(page, other.email)
   await expect(row(other.email)).toBeVisible()
+  await expect(people).not.toContainText(/different key|no record/)
 
-  await damage('**/collaborators')
-  await removeFromNote(other.email)
-  await expect(prompt).toContainText(friend.email)
-  await expect(prompt).not.toContainText(other.email)
-  for (const theme of ['light', 'dark']) {
-    await page.evaluate(
-      (t) => document.documentElement.classList.toggle('dark', t === 'dark'),
-      theme
+  // The server adds a person the user knows from the other note
+  await page.route('**/collaborators', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    json.collaborators = json.collaborators.map((c: { user_email: string }) =>
+      c.user_email === friend.email ? { ...c, user_email: added.email } : c
     )
-    await page.waitForTimeout(400)
-    const { violations } = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-      .analyze()
-    expect.soft(violations.map((v) => `${theme}: ${v.id} ${v.nodes[0]?.target}`)).toEqual([])
-  }
-  await prompt.getByRole('button', { name: 'Cancel' }).click()
-  await expect(prompt).toBeHidden()
+    await route.fulfill({ response, json })
+  })
+  await removeFromNote(other.email)
+  await expect(prompt('Keep their access?')).toContainText(added.email)
+  await expect(prompt('Keep their access?')).not.toContainText(other.email)
+  await checkAccessibility()
+  await prompt('Keep their access?').getByRole('button', { name: 'Cancel' }).click()
+  await expect(prompt('Keep their access?')).toBeHidden()
   await expect(row(other.email)).toBeVisible()
 
+  // With honest answers nobody is asked about, and the friend keeps access
+  await page.unroute('**/collaborators')
   await removeFromNote(other.email)
-  await prompt.getByRole('button', { name: 'Accept and go on' }).click()
   await expect(row(other.email)).toHaveCount(0)
+  await expect(people).not.toContainText(/different key|no record/)
   await openShared(friend.page, title)
   await expect(body(friend.page)).toContainText('secret')
 
-  // The accepted key is remembered: with an honest answer nothing is wrong
-  await page.unroute('**/collaborators')
-  await closeDialog(page)
-  await openDialog(page)
-  await expect(row(friend.email)).toBeVisible()
-  await expect(row(friend.email)).not.toContainText(/different key|doesn't know/)
-
-  // Sharing again after the person was removed compares too
-  await damage('**/share/recipient')
+  // Sharing again compares with the remembered key; here it can't be read
+  await page.route('**/share/recipient', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    const key: string = json.contact_key_encrypted
+    json.contact_key_encrypted = (key.startsWith('A') ? 'B' : 'A') + key.slice(1)
+    await route.fulfill({ response, json })
+  })
   await addPerson(other.email)
-  await prompt.getByRole('button', { name: 'Cancel' }).click()
-  await expect(prompt).toBeHidden()
+  await prompt('Accept a different key?').getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog.getByRole('alert')).toHaveCount(0)
   await expect(row(other.email)).toHaveCount(0)
   await addPerson(other.email)
-  await prompt.getByRole('button', { name: 'Accept and go on' }).click()
+  await prompt('Accept a different key?').getByRole('button', { name: 'Accept and go on' }).click()
   await expect(row(other.email)).toBeVisible()
-  await friend.close()
-  await other.close()
-
-  async function addPerson(email: string) {
-    await dialog.getByLabel('Email address').fill(email)
-    await dialog.getByRole('button', { name: 'Share', exact: true }).click()
-  }
+  for (const { close } of [friend, other, added]) await close()
 })

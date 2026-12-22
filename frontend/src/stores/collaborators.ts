@@ -4,17 +4,17 @@ import {
   type LostAccess,
   type SharePermission,
 } from '@/services/api'
-import { encryptContactKey, encryptNoteKeyFor } from '@/lib/encryption-utils'
+import { createAccessProof, encryptContactKey, encryptNoteKeyFor } from '@/lib/encryption-utils'
 import { useAuthStore } from '@/stores/authStore'
-import { confirmNewKeys, findNewKeys, getRememberedKey } from '@/stores/contactKeys'
+import { checkRecipient, confirmPeople, getKeyWithAccess } from '@/stores/contactKeys'
 import { getOwnNote, removeAccess, retryIfChanged } from '@/stores/noteKeyRotation'
 import { useNotesStore } from '@/stores/notesStore'
 import { ensureUnlocked } from '@/stores/unlockStore'
 
-/** Someone with access, and the public key the user last encrypted a note key for. */
+/** Someone with access, and the public key the user gave access to. */
 export interface PersonWithAccess extends Collaborator {
-  /** Null when there is no remembered key, or it can't be decrypted. */
-  rememberedKey: string | null
+  /** Null when nothing shows that the user gave them access (`access_proof`). */
+  keyWithAccess: string | null
 }
 
 /** Who has access to one of the user's notes, and who lost it. */
@@ -22,11 +22,15 @@ export async function getPeople(
   noteId: string
 ): Promise<{ people: PersonWithAccess[]; lostAccess: LostAccess[] }> {
   await ensureUnlocked()
-  const { collaborators, lostAccess } = await socialService.getSharing(noteId)
+  const [note, { collaborators, lostAccess }] = await Promise.all([
+    getOwnNote(noteId),
+    socialService.getSharing(noteId),
+  ])
+  const current = { noteId, keyEpoch: note.keyEpoch ?? 0 }
   const people = await Promise.all(
     collaborators.map(async (person) => ({
       ...person,
-      rememberedKey: await getRememberedKey(person),
+      keyWithAccess: await getKeyWithAccess(current, person),
     }))
   )
   return { people, lostAccess }
@@ -45,20 +49,22 @@ export async function shareNoteWith(
       getOwnNote(noteId),
       socialService.findRecipient(noteId, email),
     ])
-    // The first time there is nothing to compare with
-    if (contactKeyEncrypted && publicKey !== accepted) {
-      await confirmNewKeys(await findNewKeys([{ email, publicKey, contactKeyEncrypted }]))
+    const unconfirmed = await checkRecipient(email, publicKey, contactKeyEncrypted)
+    if (unconfirmed && publicKey !== accepted) {
+      await confirmPeople([unconfirmed])
       accepted = publicKey
     }
     const { keyEncrypted, senderPublicKey } = await encryptNoteKeyFor(note, publicKey)
+    const keyEpoch = note.keyEpoch ?? 0
     await socialService.shareNote(noteId, {
       user_email: email,
       permission,
       key_encrypted: keyEncrypted,
       recipient_public_key: publicKey,
       sender_public_key: senderPublicKey,
-      key_epoch: note.keyEpoch ?? 0,
+      key_epoch: keyEpoch,
       contact_key_encrypted: await encryptContactKey(email, publicKey),
+      access_proof: await createAccessProof({ noteId, keyEpoch, email }, publicKey),
     })
   })
 }

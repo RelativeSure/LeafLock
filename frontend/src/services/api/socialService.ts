@@ -18,6 +18,8 @@ export interface Collaborator {
   publicKey: string | null
   /** The public key the user encrypted for, encrypted with their account key. */
   contactKeyEncrypted: string | null
+  /** Shows that the user gave them access (`createAccessProof`). */
+  accessProof: string | null
 }
 
 /** Someone who lost access to a note by resetting their password. */
@@ -34,6 +36,7 @@ interface RawCollaborator {
   permission: SharePermission
   public_key: string | null
   contact_key_encrypted: string | null
+  access_proof: string | null
 }
 
 export interface ShareNoteRequest {
@@ -46,6 +49,7 @@ export interface ShareNoteRequest {
   key_epoch: number
   /** `recipient_public_key`, encrypted with the account key. */
   contact_key_encrypted: string
+  access_proof: string
 }
 
 class SocialService extends ApiClient {
@@ -87,6 +91,7 @@ class SocialService extends ApiClient {
       permission: raw.permission,
       publicKey: raw.public_key,
       contactKeyEncrypted: raw.contact_key_encrypted ?? null,
+      accessProof: raw.access_proof ?? null,
     }))
     const lostAccess = (response?.lost_access ?? []).map((raw) => ({
       userId: raw.user_id,

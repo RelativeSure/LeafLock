@@ -87,11 +87,11 @@ function PermissionSelect({
 }
 
 /**
- * The code of the remembered key, the one the user last encrypted for. The key
- * the server returns now may be another one than when the note was shared.
+ * The code of the key the user gave access to. The key the server returns now
+ * may be another one than when the note was shared.
  */
 function PersonKey({ person }: { person: PersonWithAccess }) {
-  const code = person.rememberedKey ?? person.publicKey
+  const code = person.keyWithAccess ?? person.publicKey
   return (
     <div className="text-xs">
       {code && (
@@ -99,11 +99,11 @@ function PersonKey({ person }: { person: PersonWithAccess }) {
           <KeyCode publicKey={code} />
         </p>
       )}
-      {person.publicKey !== person.rememberedKey && (
+      {person.publicKey !== person.keyWithAccess && (
         <p className="text-destructive">
-          {person.rememberedKey
+          {person.keyWithAccess
             ? 'The server now returns a different key for this person.'
-            : "LeafLock doesn't know which key the note was shared with."}
+            : 'LeafLock has no record that you gave them access to this note.'}
         </p>
       )}
     </div>

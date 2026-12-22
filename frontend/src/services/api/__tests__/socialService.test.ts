@@ -45,6 +45,7 @@ describe('socialService', () => {
           permission: 'read',
           publicKey: 'pk',
           contactKeyEncrypted: null,
+          accessProof: null,
         },
       ])
     })

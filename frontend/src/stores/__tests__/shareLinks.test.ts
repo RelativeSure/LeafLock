@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DecryptionError,
+  createAccessProof,
   createShareLinkKeys,
-  openContactKey,
+  openAccessProof,
   rotateNoteKey,
+  type AccessGrant,
 } from '@/lib/encryption-utils'
 import { contentService, socialService, type ShareLink } from '@/services/api'
 import type { Note } from '@/services/api/types'
@@ -15,12 +17,14 @@ vi.mock('@/lib/encryption-utils', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/encryption-utils')>()),
   createShareLinkKeys: vi.fn(),
   rotateNoteKey: vi.fn(),
-  openContactKey: vi.fn(),
+  openAccessProof: vi.fn(),
+  createAccessProof: vi.fn(),
 }))
 
 const note = { id: 'n1', keyEncrypted: 'key', keyEpoch: 4, version: 7 } as Note
 const link = (id: string, active = true) =>
   ({ id, is_active: active, owner_link_encrypted: active ? `owner-${id}` : null }) as ShareLink
+const grantId = ({ noteId, keyEpoch, email }: AccessGrant) => `${noteId}:${keyEpoch}:${email}`
 const refused = (code: string) => Object.assign(new Error(code), { code })
 
 const create = vi.spyOn(socialService, 'createShareLink')
@@ -42,7 +46,8 @@ describe('share links', () => {
         email: 'a@x.io',
         permission: 'read',
         publicKey: 'pk1',
-        contactKeyEncrypted: 'sealed:pk1',
+        contactKeyEncrypted: null,
+        accessProof: 'n1:4:a@x.io:pk1',
       },
     ])
     revoke.mockResolvedValue(undefined)
@@ -54,7 +59,10 @@ describe('share links', () => {
       keyEncrypted: 'link-key',
       ownerLinkEncrypted: 'owner',
     })
-    vi.mocked(openContactKey).mockImplementation(async (_email, key) => key.replace('sealed:', ''))
+    vi.mocked(createAccessProof).mockImplementation(async (g, key) => `${grantId(g)}:${key}`)
+    vi.mocked(openAccessProof).mockImplementation(async (g, proof) =>
+      proof.replace(`${grantId(g)}:`, '')
+    )
     vi.mocked(rotateNoteKey).mockResolvedValue({
       title: 't2',
       content: 'c2',
@@ -92,7 +100,8 @@ describe('share links', () => {
       content_encrypted: 'c2',
       key_encrypted: 'k2',
       share_links: [{ id: 'b', key_encrypted: 'b2' }],
-      collaborators: [{ user_id: 'u1', key_encrypted: 'u1-key' }],
+      // The proof is for the new key epoch
+      collaborators: [{ user_id: 'u1', key_encrypted: 'u1-key', access_proof: 'n1:5:a@x.io:pk1' }],
     })
     expect(adoptNewKey).toHaveBeenCalledWith('n1')
   })

@@ -140,6 +140,8 @@ const LABEL = {
   ownerLink: 'leaflock:v2:owner-link',
   // Followed by the person's email address
   contactKey: 'leaflock:v2:contact-key:',
+  // Followed by the note's ID, its key epoch and the person's email address
+  accessProof: 'leaflock:v2:access:',
 } as const
 
 /** Returns base64(nonce || ciphertext). */
@@ -275,6 +277,31 @@ export async function encryptContactKey(email: string, publicKey: string): Promi
 /** The public key used for this person before, or throws DecryptionError. */
 export async function openContactKey(email: string, encrypted: string): Promise<string> {
   return openKey(encrypted, requireStoredKey(), contactLabel(email))
+}
+
+/** Whom a note key was given to: this note, this key of it, this person. */
+export interface AccessGrant {
+  noteId: string
+  keyEpoch: number
+  email: string
+}
+
+const accessLabel = ({ noteId, keyEpoch, email }: AccessGrant) =>
+  `${LABEL.accessProof}${noteId}:${keyEpoch}:${email.trim().toLowerCase()}`
+
+/**
+ * Records that the user gave this public key access. Only someone with the
+ * account key can make it, so the server can't add a person by itself (#1001).
+ */
+export async function createAccessProof(grant: AccessGrant, publicKey: string): Promise<string> {
+  const s = await getSodium()
+  const key = s.from_base64(publicKey, s.base64_variants.ORIGINAL)
+  return seal(s, key, requireStoredKey(), accessLabel(grant))
+}
+
+/** The public key that was given access, or throws DecryptionError. */
+export async function openAccessProof(grant: AccessGrant, proof: string): Promise<string> {
+  return openKey(proof, requireStoredKey(), accessLabel(grant))
 }
 
 /** A short code for a public key. Two people compare it to see that the server gave them the right key. */
