@@ -1,7 +1,15 @@
 {
   $schema: 'https://docs.renovatebot.com/renovate-schema.json',
-  prConcurrentLimit: 5,
-  prHourlyLimit: 10,
+  // 0 means no limit: every update gets a PR in the run that finds it
+  prConcurrentLimit: 0,
+  prHourlyLimit: 0,
+  // The default is Monday before 04:00, and Renovate often doesn't run then
+  lockFileMaintenance: {
+    enabled: true,
+    schedule: [
+      '* * * * 1',
+    ],
+  },
   rebaseWhen: 'behind-base-branch',
   dependencyDashboard: {
     enabled: true,
