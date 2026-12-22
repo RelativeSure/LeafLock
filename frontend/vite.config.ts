@@ -48,14 +48,7 @@ const devServerPort = Number(process.env.VITE_DEV_PORT || 3000)
 const devProxyTarget = resolveDevProxyTarget()
 
 export default defineConfig({
-  plugins: [
-    react({
-      // Optimize babel for faster builds
-      babel: {
-        compact: false,
-      },
-    }),
-  ],
+  plugins: [react()],
   resolve: {
     alias: {
       '@': path.resolve(path.dirname(fileURLToPath(import.meta.url)), './src'),
@@ -73,11 +66,6 @@ export default defineConfig({
     minify: false,
     cssCodeSplit: false, // Disable CSS code splitting to prevent circular deps
     sourcemap: true,
-    // Prevent circular dependencies by ensuring proper module resolution
-    commonjsOptions: {
-      include: [/node_modules/],
-      transformMixedEsModules: true,
-    },
     rollupOptions: {
       onwarn(warning, defaultHandler) {
         if (warning.code === 'EVAL' && warning.id?.includes('vm-browserify')) {

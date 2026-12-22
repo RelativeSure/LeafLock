@@ -6,9 +6,9 @@ Guide for coding agents (and humans) working on LeafLock, an end-to-end encrypte
 
 | Area | What |
 | --- | --- |
-| Backend | Go 1.25, Fiber v2, pgx (PostgreSQL 19), go-redis (Redis 8) |
-| Frontend | React 19, TypeScript 5.9, Vite 7, TanStack Router, Zustand 5, TipTap 3 editor, shadcn/ui on Tailwind 4 |
-| Tooling | Node 26, pnpm 10.24.0 (`packageManager` in `frontend/package.json`), Vitest 4 |
+| Backend | Go 1.27, Fiber v2, pgx (PostgreSQL 19), go-redis (Redis 8) |
+| Frontend | React 19, TypeScript 5.9, Vite 8, TanStack Router, Zustand 5, TipTap 3 editor, shadcn/ui on Tailwind 4 |
+| Tooling | Node 26, pnpm 10.34.10 (`packageManager` in `frontend/package.json`), Vitest 5 |
 | Deploy | Docker Compose (`docker-compose.yml`), Helm (`helm/leaflock`, bundles PostgreSQL and Redis as StatefulSets on the official images); the frontend image serves with Caddy and proxies `/api/*` |
 | Docs | Astro Starlight in `docs/` |
 
@@ -34,7 +34,7 @@ make test-db-up                                # Postgres :5433 (dbs test_notes,
 go test -count=1 ./...                         # tests default to those ports; override with TEST_DATABASE_URL / TEST_REDIS_URL
 golangci-lint run ./...
 
-# Frontend (pnpm isn't always on PATH: `npx -y pnpm@10.24.0 <cmd>` works)
+# Frontend (pnpm isn't always on PATH: `npx -y pnpm@10.34.10 <cmd>` works)
 cd frontend
 pnpm install --frozen-lockfile
 pnpm run typecheck && pnpm run lint && pnpm test && pnpm run build

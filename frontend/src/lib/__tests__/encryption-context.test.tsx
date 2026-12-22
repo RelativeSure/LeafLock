@@ -288,6 +288,36 @@ describe('EncryptionContext', () => {
       expect(await screen.findByText('Incorrect password, unlocked: false')).toBeInTheDocument()
       expect(encryptionUtils.setStoredKey).not.toHaveBeenCalled()
     })
+
+    it('should show the error and stay locked when the server cannot be reached', async () => {
+      vi.mocked(encryptionUtils.ensureEncryptionReady).mockResolvedValue()
+      vi.mocked(encryptionUtils.getStoredKey).mockReturnValue(null)
+      vi.mocked(encryptionUtils.getStoredSalt).mockReturnValue('stored-salt')
+      vi.mocked(encryptionUtils.deriveKey).mockResolvedValue('wrong-key')
+      vi.mocked(authService.unlockAccountKey).mockRejectedValue(new Error('Network error occurred'))
+
+      function TestComponent() {
+        const { setEncryptionKey, isUnlocked } = useEncryption()
+        const [error, setError] = React.useState('')
+        React.useEffect(() => {
+          setEncryptionKey('typo').catch((e: Error) => setError(e.message))
+        }, [setEncryptionKey])
+        return (
+          <div>
+            {error}, unlocked: {String(isUnlocked)}
+          </div>
+        )
+      }
+
+      render(
+        <EncryptionProvider>
+          <TestComponent />
+        </EncryptionProvider>
+      )
+
+      expect(await screen.findByText('Network error occurred, unlocked: false')).toBeInTheDocument()
+      expect(encryptionUtils.setStoredKey).not.toHaveBeenCalled()
+    })
   })
 
   describe('clearEncryptionKey', () => {

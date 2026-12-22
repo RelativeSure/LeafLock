@@ -92,8 +92,8 @@ export function EncryptionProvider({ children }: { children: React.ReactNode }) 
     try {
       accountKey = await authService.unlockAccountKey(passwordKey)
     } catch (error) {
-      if (error instanceof DecryptionError) throw new Error('Incorrect password')
-      throw new Error(authErrorMessage(error, 'Failed to unlock your notes'))
+      if (error instanceof DecryptionError) throw new Error('Incorrect password', { cause: error })
+      throw new Error(authErrorMessage(error, 'Failed to unlock your notes'), { cause: error })
     }
     setStoredKey(accountKey)
     setKeyBase64(accountKey)

@@ -48,7 +48,7 @@ make build                 # binary: backend/leaflock`} language="bash" />
 There is no hot reload; rerun `go run .` after changes, or rebuild the container with `make up`.
 
 **Implementation**:
-- Go 1.25 with Fiber v2, pgx for PostgreSQL, go-redis for Redis
+- Go 1.27 with Fiber v2, pgx for PostgreSQL, go-redis for Redis
 - Sessions: opaque tokens in Redis (`backend/auth/`), checked by `RequireSession`
 - Routes: `backend/routes.go`; handlers: `backend/handlers/`
 
@@ -66,7 +66,7 @@ pnpm run type-check         # TypeScript check`} language="bash" />
 
 **Implementation**:
 - React 19 + TypeScript (100% `.tsx`, enforced by `scripts/check-no-jsx.sh`)
-- Vite 7 for build tooling
+- Vite 8 for build tooling
 - Zustand 5 for state management
 - shadcn/ui components on Tailwind 4
 - TipTap 3 for rich text editing (`src/components/dashboard/rich-text-editor.tsx`)
