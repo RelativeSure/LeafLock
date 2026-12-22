@@ -72,8 +72,12 @@ func TestSchemaMovesRowIDsToUUIDv7(t *testing.T) {
 
 	var id uuid.UUID
 	require.NoError(t, tx.QueryRow(ctx, `
+		WITH owner AS (
+			INSERT INTO users (email_plaintext, email_hash, password_hash, salt)
+			VALUES ('uuidv7@example.com', 'uuidv7', 'x', 'salt') RETURNING id
+		)
 		INSERT INTO tags (user_id, name_encrypted)
-		SELECT id, 'x' FROM users LIMIT 1
+		SELECT id, 'x' FROM owner
 		RETURNING id`).Scan(&id))
 	require.Equal(t, uuid.Version(7), id.Version())
 }

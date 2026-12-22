@@ -240,9 +240,17 @@ ALTER TABLE collaborations DROP CONSTRAINT IF EXISTS collaborations_permission_c
 ALTER TABLE collaborations ALTER COLUMN permission SET NOT NULL;
 ALTER TABLE collaborations ADD CONSTRAINT collaborations_permission_check CHECK (permission IN ('read', 'write'));
 -- Collaborators' saves make versions; deleting their account must not fail on them
-ALTER TABLE note_versions DROP CONSTRAINT IF EXISTS note_versions_created_by_fkey;
-ALTER TABLE note_versions ADD CONSTRAINT note_versions_created_by_fkey
-    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'note_versions'::regclass AND conname = 'note_versions_created_by_fkey' AND confdeltype = 'n'
+    ) THEN
+        ALTER TABLE note_versions DROP CONSTRAINT IF EXISTS note_versions_created_by_fkey;
+        ALTER TABLE note_versions ADD CONSTRAINT note_versions_created_by_fkey
+            FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+    END IF;
+END $$;
 
 -- Audit log: SHA-256 of IP and user agent, plain JSON metadata
 CREATE TABLE IF NOT EXISTS audit_log (

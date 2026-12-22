@@ -129,7 +129,12 @@ func TestHandleWebSocketAccessAgainstDatabase(t *testing.T) {
 	_, err = pool.Exec(ctx, `UPDATE notes SET deleted_at = NOW() WHERE id = $1`, trashed)
 	require.NoError(t, err)
 	for user, permission := range map[uuid.UUID]string{reader: "read", writer: "write"} {
+		// With a note key: the schema removes collaborators that have none, and
+		// another package may be running it right now
 		_, err = pool.Exec(ctx, `
+			WITH note_key AS (
+				INSERT INTO note_keys (note_id, user_id, key_encrypted) VALUES ($1, $2, 'k')
+			)
 			INSERT INTO collaborations (note_id, user_id, permission)
 			VALUES ($1, $2, $3)`, note, user, permission)
 		require.NoError(t, err)
