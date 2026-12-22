@@ -141,5 +141,12 @@
       ],
       automerge: false,
     },
+    {
+      description: 'Someone merges major updates by hand. Keep this rule last: it overrides the rules above and the settings of the bot that runs Renovate',
+      matchUpdateTypes: [
+        'major',
+      ],
+      automerge: false,
+    },
   ],
 }
