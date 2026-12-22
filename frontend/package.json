@@ -109,7 +109,7 @@
   },
   "pnpm": {
     "overrides": {
-      "libsodium-sumo": "0.8.4"
+      "libsodium-sumo": "0.9.0"
     }
   }
 }
