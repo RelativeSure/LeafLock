@@ -34,7 +34,7 @@ Run `psql -d leaflock -f schema.sql` with the exported `DatabaseSchema` string t
     Each note's own key, encrypted with the account key of a user who can read it. `key_epoch` on notes and versions says which key encrypted the row.
   </Card>
   <Card title="share_links" icon="link">
-    Share links: a SHA-256 of each token (never the token), permission, optional Argon2id password, usage counter and expiry.
+    Share links: a SHA-256 of each token, the note key encrypted with the link secret, the link encrypted for its owner, optional Argon2id password, usage counter and expiry.
   </Card>
   <Card title="audit_log" icon="shield">
     Captures administrative actions with encrypted IP/User-Agent fields for compliance.

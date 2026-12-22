@@ -1,0 +1,96 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { DecryptionError, createShareLinkKeys, rotateNoteKey } from '@/lib/encryption-utils'
+import { contentService, socialService, type ShareLink } from '@/services/api'
+import type { Note } from '@/services/api/types'
+import { useNotesStore } from '@/stores/notesStore'
+import { createShareLink, revokeShareLink } from '@/stores/shareLinks'
+
+vi.mock('@/stores/unlockStore', () => ({ ensureUnlocked: vi.fn(), onBeforeLock: vi.fn() }))
+vi.mock('@/lib/encryption-utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/encryption-utils')>()),
+  createShareLinkKeys: vi.fn(),
+  rotateNoteKey: vi.fn(),
+}))
+
+const note = { id: 'n1', keyEncrypted: 'key', keyEpoch: 4, version: 7 } as Note
+const link = (id: string, active = true) =>
+  ({ id, is_active: active, owner_link_encrypted: active ? `owner-${id}` : null }) as ShareLink
+const refused = (code: string) => Object.assign(new Error(code), { code })
+
+const create = vi.spyOn(socialService, 'createShareLink')
+const revoke = vi.spyOn(socialService, 'revokeShareLink')
+const reloadNote = vi.fn()
+
+describe('share links', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.spyOn(contentService, 'getNote').mockResolvedValue(note)
+    vi.spyOn(socialService, 'getNoteShareLinks').mockResolvedValue([
+      link('gone', false),
+      link('a'),
+      link('b'),
+    ])
+    revoke.mockResolvedValue(undefined)
+    reloadNote.mockResolvedValue(undefined)
+    useNotesStore.setState({ reloadNote })
+    vi.mocked(createShareLinkKeys).mockResolvedValue({
+      token: 'tok',
+      secret: 'the-secret',
+      keyEncrypted: 'link-key',
+      ownerLinkEncrypted: 'owner',
+    })
+    vi.mocked(rotateNoteKey).mockResolvedValue({
+      title: 't2',
+      content: 'c2',
+      keyEncrypted: 'k2',
+      links: [{ id: 'b', keyEncrypted: 'b2' }],
+    })
+  })
+
+  it('puts the secret in the URL fragment and never in the request', async () => {
+    create.mockResolvedValue(link('a'))
+    await expect(createShareLink('n1', { expires_in: '7d' })).resolves.toBe(
+      `${window.location.origin}/share/tok#the-secret`
+    )
+    expect(create).toHaveBeenCalledWith('n1', {
+      token: 'tok',
+      key_encrypted: 'link-key',
+      owner_link_encrypted: 'owner',
+      key_epoch: 4,
+      expires_in: '7d',
+    })
+    expect(JSON.stringify(create.mock.calls)).not.toContain('the-secret')
+  })
+
+  it('revokes a link with a new note key for the links that stay', async () => {
+    await revokeShareLink('n1', 'a')
+    expect(rotateNoteKey).toHaveBeenCalledWith(note, [{ id: 'b', ownerLinkEncrypted: 'owner-b' }])
+    expect(revoke).toHaveBeenCalledWith('a', {
+      version: 7,
+      title_encrypted: 't2',
+      content_encrypted: 'c2',
+      key_encrypted: 'k2',
+      share_links: [{ id: 'b', key_encrypted: 'b2' }],
+    })
+    expect(reloadNote).toHaveBeenCalledWith('n1')
+  })
+
+  it('reads the note again when it changed meanwhile, three attempts in all', async () => {
+    revoke.mockRejectedValueOnce(refused('NOTE_CHANGED'))
+    await revokeShareLink('n1', 'a')
+    expect(contentService.getNote).toHaveBeenCalledTimes(2)
+
+    revoke.mockClear()
+    revoke.mockRejectedValue(refused('NOTE_CHANGED'))
+    await expect(revokeShareLink('n1', 'a')).rejects.toThrow('NOTE_CHANGED')
+    expect(revoke).toHaveBeenCalledTimes(3)
+  })
+
+  it('still revokes when the note cannot be decrypted', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    vi.mocked(rotateNoteKey).mockRejectedValue(new DecryptionError('no'))
+    await revokeShareLink('n1', 'a')
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('a')
+    expect(reloadNote).not.toHaveBeenCalled()
+  })
+})

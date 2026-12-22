@@ -32,6 +32,10 @@ export interface Note {
   content: string
   /** The note's own key, encrypted with the account key. */
   keyEncrypted?: string | null
+  /** Counts the note's keys. The server refuses a save made with an older one (409 KEY_CHANGED). */
+  keyEpoch?: number
+  /** Goes up with every save. Only `GET /notes/:id` returns it. */
+  version?: number
   folderId: string | null
   tags: string[]
   encrypted: boolean
@@ -121,6 +125,8 @@ export interface ApiNote {
   content_encrypted?: string
   content?: string
   key_encrypted?: string | null
+  key_epoch?: number
+  version?: number
   folder_id?: string | null
   folderId?: string | null
   tags?: string[]
@@ -146,27 +152,38 @@ export interface ApiNote {
   isTemplate?: boolean
 }
 
-export interface CreateShareLinkOptions {
-  permission: 'read' | 'write'
+export interface ShareLinkOptions {
   /** "1h", "24h", "7d", "30d"; omit for no expiry */
   expires_in?: string
   max_uses?: number
   password?: string
 }
 
-export interface UpdateShareLinkOptions {
-  permission?: 'read' | 'write'
-  expires_in?: string
+/** Body of `POST /notes/:id/share-links`; the keys come from `createShareLinkKeys()`. */
+export interface CreateShareLinkRequest extends ShareLinkOptions {
+  token: string
+  key_encrypted: string
+  owner_link_encrypted: string
+  key_epoch: number
+}
+
+/** Optional part of `POST /share-links/:id/revoke`: the note with a new key. */
+export interface KeyRotationRequest {
+  version: number
+  title_encrypted: string
+  content_encrypted: string
+  key_encrypted: string
+  share_links: { id: string; key_encrypted: string }[]
 }
 
 export interface ShareLink {
   id: string
-  /** Only in the create response: the server keeps a hash and can't show it again (#874) */
-  token?: string
   note_id: string
-  /** Only in GET /share-links: the note title as stored, encrypted with the user's key (#878) */
+  /** Token and secret, encrypted with the account key. Null once revoked. */
+  owner_link_encrypted?: string | null
+  /** Only in GET /share-links, with note_key_encrypted: the note title as stored (#878) */
   title_encrypted?: string
-  permission: string
+  note_key_encrypted?: string | null
   expires_at?: string
   max_uses?: number
   use_count: number
@@ -174,8 +191,15 @@ export interface ShareLink {
   has_password: boolean
   created_at: string
   last_accessed_at?: string
-  /** Only in the create response, like token */
-  share_url?: string
+}
+
+/** `GET` or `POST /share/:token`: a note opened through a link, still encrypted. */
+export interface SharedNoteResponse {
+  title_encrypted: string
+  content_encrypted: string
+  key_encrypted: string | null
+  created_at: string
+  updated_at: string
 }
 
 export function normalizeNoteResponse(raw: unknown): Note {
@@ -206,6 +230,8 @@ export function normalizeNoteResponse(raw: unknown): Note {
     title: note.title_encrypted ?? note.title ?? '',
     content: note.content_encrypted ?? note.content ?? '',
     keyEncrypted: note.key_encrypted ?? null,
+    keyEpoch: note.key_epoch,
+    version: note.version,
     folderId: note.folder_id ?? note.folderId ?? DEFAULT_NOTE_FIELDS.folderId,
     tags,
     encrypted: true,

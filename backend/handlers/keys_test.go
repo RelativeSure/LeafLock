@@ -132,7 +132,7 @@ func TestNoteKeyComesWithTheNote(t *testing.T) {
 
 	// The first save keeps the old state as version 1
 	status, _ = call(t, userID, "PUT", path, fiber.Map{
-		"title_encrypted": b64([]byte("t2")), "content_encrypted": b64([]byte("c2")),
+		"title_encrypted": b64([]byte("t2")), "content_encrypted": b64([]byte("c2")), "key_epoch": 1,
 	})
 	require.Equal(t, 200, status)
 	_, body = call(t, userID, "GET", path+"/versions/1", nil)
@@ -142,7 +142,7 @@ func TestNoteKeyComesWithTheNote(t *testing.T) {
 	// A restore stores what the browser sends, and refuses to run without it
 	status, _ = call(t, userID, "POST", path+"/versions/1", nil)
 	require.Equal(t, 400, status)
-	again := fiber.Map{"title_encrypted": b64([]byte("t1-again")), "content_encrypted": b64([]byte("c1-again"))}
+	again := fiber.Map{"title_encrypted": b64([]byte("t1-again")), "content_encrypted": b64([]byte("c1-again")), "key_epoch": 1}
 	status, _ = call(t, userID, "POST", path+"/versions/99", again)
 	require.Equal(t, 404, status)
 	status, _ = call(t, userID, "POST", path+"/versions/1", again)

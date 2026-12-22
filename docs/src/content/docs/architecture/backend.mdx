@@ -101,7 +101,7 @@ Rate-limit counters are keyed `rl:<tier>:<ip>` using `utils.ClientIP(c)`.
     `handlers/collaboration.go` shares note keys using RSA public keys stored on users; WebSocket events broadcast through `websocket/hub.go`.
   </Card>
   <Card title="Share Links" icon="link">
-    `handlers/share_links.go` writes to the `share_links` table, caches tokens in Redis, and enforces password + usage limits.
+    `handlers/share_links.go` creates, lists and revokes read-only links; `middleware/share_link.go` checks the token, password, expiry and use limit when one is opened.
   </Card>
 </CardGrid>
 
@@ -111,7 +111,6 @@ All handlers receive pgx pools directly—no ORM—so transactional logic lives 
 
 - `services/templates.go`: imports bundled templates from `backend/templates/` into the `templates` table.
 - `services/cleanup.go`: runs `cleanup_old_deleted_notes()` nightly and clears expired share links.
-- `services/share_links.go`: rotates tokens beyond `max_uses` and expires stale connections.
 
 All jobs use `context.Context` timeouts and emit structured logs through `utils`.
 

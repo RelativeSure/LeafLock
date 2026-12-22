@@ -1647,6 +1647,13 @@ const docTemplate = `{
                             "additionalProperties": true
                         }
                     },
+                    "409": {
+                        "description": "The note has a new key (code KEY_CHANGED)",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
                     "500": {
                         "description": "Internal server error",
                         "schema": {
@@ -2274,7 +2281,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Create a public shareable link with read or write permissions",
+                "description": "Create a public read-only link. The browser makes the token and keeps the link secret.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2319,6 +2326,13 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Note not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "409": {
+                        "description": "The note has a new key (code KEY_CHANGED)",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -2703,6 +2717,13 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Version not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "409": {
+                        "description": "The note has a new key (code KEY_CHANGED)",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -3216,7 +3237,6 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Update share link properties (extend expiry, change permission, etc.)",
                 "consumes": [
                     "application/json"
                 ],
@@ -3226,7 +3246,7 @@ const docTemplate = `{
                 "tags": [
                     "ShareLinks"
                 ],
-                "summary": "Update a share link",
+                "summary": "Change when a share link expires",
                 "parameters": [
                     {
                         "type": "string",
@@ -3236,13 +3256,12 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "Update fields",
+                        "description": "New expiry",
                         "name": "request",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/handlers.UpdateShareLinkRequest"
                         }
                     }
                 ],
@@ -3255,28 +3274,36 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Invalid share link ID",
+                        "description": "Invalid request",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
                         }
                     },
                     "404": {
-                        "description": "Share link not found",
+                        "description": "Share link not found or revoked",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
                         }
                     }
                 }
-            },
-            "delete": {
+            }
+        },
+        "/share-links/{id}/revoke": {
+            "post": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
-                "description": "Revoke (deactivate) a share link by its ID",
+                "description": "Revoke a share link by its ID and optionally give the note a new key",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
                 "tags": [
                     "ShareLinks"
                 ],
@@ -3288,6 +3315,14 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "New key for the note",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.RevokeShareLinkRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -3299,7 +3334,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Invalid share link ID",
+                        "description": "Invalid request",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -3311,13 +3346,20 @@ const docTemplate = `{
                             "type": "object",
                             "additionalProperties": true
                         }
+                    },
+                    "409": {
+                        "description": "The note or its links changed (code NOTE_CHANGED); nothing was revoked",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
                     }
                 }
             }
         },
         "/share/{token}": {
             "get": {
-                "description": "Get note content via share link token",
+                "description": "Get an encrypted note via share link token. For a password-protected link, POST {\"password\": \"...\"}.",
                 "produces": [
                     "application/json"
                 ],
@@ -3342,8 +3384,64 @@ const docTemplate = `{
                             "additionalProperties": true
                         }
                     },
+                    "401": {
+                        "description": "Password missing or wrong",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
                     "403": {
-                        "description": "Link expired or revoked",
+                        "description": "Link expired, revoked or used up",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Share link not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Get an encrypted note via share link token. For a password-protected link, POST {\"password\": \"...\"}.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ShareLinks"
+                ],
+                "summary": "Access a note via share link (public endpoint)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Share link token",
+                        "name": "token",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "401": {
+                        "description": "Password missing or wrong",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "Link expired, revoked or used up",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -4334,27 +4432,39 @@ const docTemplate = `{
         "handlers.CreateShareLinkRequest": {
             "type": "object",
             "required": [
-                "permission"
+                "key_encrypted",
+                "key_epoch",
+                "owner_link_encrypted",
+                "token"
             ],
             "properties": {
                 "expires_in": {
                     "description": "\"1h\", \"24h\", \"7d\", \"30d\", or null for never",
                     "type": "string"
                 },
+                "key_encrypted": {
+                    "description": "the note key, encrypted with the link secret",
+                    "type": "string"
+                },
+                "key_epoch": {
+                    "description": "which note key; 409 KEY_CHANGED if it isn't the current one",
+                    "type": "integer"
+                },
                 "max_uses": {
                     "description": "null for unlimited",
                     "type": "integer"
+                },
+                "owner_link_encrypted": {
+                    "description": "token and secret, encrypted with the account key",
+                    "type": "string"
                 },
                 "password": {
                     "description": "Optional password protection",
                     "type": "string"
                 },
-                "permission": {
-                    "type": "string",
-                    "enum": [
-                        "read",
-                        "write"
-                    ]
+                "token": {
+                    "description": "32 random bytes, base64url without padding",
+                    "type": "string"
                 }
             }
         },
@@ -4475,6 +4585,36 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.KeyRotation": {
+            "type": "object",
+            "required": [
+                "content_encrypted",
+                "key_encrypted",
+                "title_encrypted",
+                "version"
+            ],
+            "properties": {
+                "content_encrypted": {
+                    "type": "string"
+                },
+                "key_encrypted": {
+                    "type": "string"
+                },
+                "share_links": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.RotatedShareLink"
+                    }
+                },
+                "title_encrypted": {
+                    "type": "string"
+                },
+                "version": {
+                    "description": "the note's version when the browser read it",
+                    "type": "integer"
+                }
+            }
+        },
         "handlers.MoveNoteToFolderRequest": {
             "type": "object",
             "properties": {
@@ -4556,13 +4696,37 @@ const docTemplate = `{
             "type": "object",
             "required": [
                 "content_encrypted",
+                "key_epoch",
                 "title_encrypted"
             ],
             "properties": {
                 "content_encrypted": {
                     "type": "string"
                 },
+                "key_epoch": {
+                    "description": "as in UpdateNoteRequest",
+                    "type": "integer"
+                },
                 "title_encrypted": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.RevokeShareLinkRequest": {
+            "type": "object",
+            "properties": {
+                "rotation": {
+                    "$ref": "#/definitions/handlers.KeyRotation"
+                }
+            }
+        },
+        "handlers.RotatedShareLink": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "key_encrypted": {
                     "type": "string"
                 }
             }
@@ -4594,13 +4758,7 @@ const docTemplate = `{
                 "note_id": {
                     "type": "string"
                 },
-                "permission": {
-                    "type": "string"
-                },
-                "share_url": {
-                    "type": "string"
-                },
-                "token": {
+                "owner_link_encrypted": {
                     "type": "string"
                 },
                 "use_count": {
@@ -4659,6 +4817,7 @@ const docTemplate = `{
             "type": "object",
             "required": [
                 "content_encrypted",
+                "key_epoch",
                 "title_encrypted"
             ],
             "properties": {
@@ -4670,6 +4829,10 @@ const docTemplate = `{
                 },
                 "is_pinned": {
                     "type": "boolean"
+                },
+                "key_epoch": {
+                    "description": "which note key encrypted this; 409 KEY_CHANGED if it isn't the current one",
+                    "type": "integer"
                 },
                 "pinned_order": {
                     "type": "integer"
@@ -4718,6 +4881,18 @@ const docTemplate = `{
                     }
                 },
                 "theme": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.UpdateShareLinkRequest": {
+            "type": "object",
+            "required": [
+                "expires_in"
+            ],
+            "properties": {
+                "expires_in": {
+                    "description": "\"1h\", \"24h\", \"7d\" or \"30d\"",
                     "type": "string"
                 }
             }

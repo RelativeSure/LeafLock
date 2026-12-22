@@ -56,7 +56,7 @@ Use `/api/v1/health/live` for liveness and `/api/v1/health/ready` for readiness 
 ## Before going live
 
 - [ ] Set a strong `POSTGRES_PASSWORD`. If your Redis is reachable from outside the Compose network, give it a password and set `REDIS_PASSWORD`.
-- [ ] Set `AUTH_SECRET` (at least 32 characters; `openssl rand -hex 32`) and `APP_ENV=production`. The backend refuses to start in production without it. Never change it later: that logs everyone out and makes MFA secrets, share links and templates unreadable.
+- [ ] Set `AUTH_SECRET` (at least 32 characters; `openssl rand -hex 32`) and `APP_ENV=production`. The backend refuses to start in production without it. Never change it later: that logs everyone out and makes MFA secrets and templates unreadable.
 - [ ] Set `CORS_ORIGINS` to your public origin, for example `https://notes.example.com`.
 - [ ] Terminate TLS in front of the frontend container.
 - [ ] Schedule `pg_dump` backups of the database (see the backups page).

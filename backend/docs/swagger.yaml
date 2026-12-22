@@ -183,19 +183,29 @@ definitions:
       expires_in:
         description: '"1h", "24h", "7d", "30d", or null for never'
         type: string
+      key_encrypted:
+        description: the note key, encrypted with the link secret
+        type: string
+      key_epoch:
+        description: which note key; 409 KEY_CHANGED if it isn't the current one
+        type: integer
       max_uses:
         description: null for unlimited
         type: integer
+      owner_link_encrypted:
+        description: token and secret, encrypted with the account key
+        type: string
       password:
         description: Optional password protection
         type: string
-      permission:
-        enum:
-        - read
-        - write
+      token:
+        description: 32 random bytes, base64url without padding
         type: string
     required:
-    - permission
+    - key_encrypted
+    - key_epoch
+    - owner_link_encrypted
+    - token
     type: object
   handlers.CreateTemplateRequest:
     properties:
@@ -276,6 +286,27 @@ definitions:
       total:
         type: integer
     type: object
+  handlers.KeyRotation:
+    properties:
+      content_encrypted:
+        type: string
+      key_encrypted:
+        type: string
+      share_links:
+        items:
+          $ref: '#/definitions/handlers.RotatedShareLink'
+        type: array
+      title_encrypted:
+        type: string
+      version:
+        description: the note's version when the browser read it
+        type: integer
+    required:
+    - content_encrypted
+    - key_encrypted
+    - title_encrypted
+    - version
+    type: object
   handlers.MoveNoteToFolderRequest:
     properties:
       folder_id:
@@ -331,11 +362,27 @@ definitions:
     properties:
       content_encrypted:
         type: string
+      key_epoch:
+        description: as in UpdateNoteRequest
+        type: integer
       title_encrypted:
         type: string
     required:
     - content_encrypted
+    - key_epoch
     - title_encrypted
+    type: object
+  handlers.RevokeShareLinkRequest:
+    properties:
+      rotation:
+        $ref: '#/definitions/handlers.KeyRotation'
+    type: object
+  handlers.RotatedShareLink:
+    properties:
+      id:
+        type: string
+      key_encrypted:
+        type: string
     type: object
   handlers.ShareLinkResponse:
     properties:
@@ -355,11 +402,7 @@ definitions:
         type: integer
       note_id:
         type: string
-      permission:
-        type: string
-      share_url:
-        type: string
-      token:
+      owner_link_encrypted:
         type: string
       use_count:
         type: integer
@@ -404,12 +447,17 @@ definitions:
         type: integer
       is_pinned:
         type: boolean
+      key_epoch:
+        description: which note key encrypted this; 409 KEY_CHANGED if it isn't the
+          current one
+        type: integer
       pinned_order:
         type: integer
       title_encrypted:
         type: string
     required:
     - content_encrypted
+    - key_epoch
     - title_encrypted
     type: object
   handlers.UpdateSettingsRequest:
@@ -439,6 +487,14 @@ definitions:
         type: object
       theme:
         type: string
+    type: object
+  handlers.UpdateShareLinkRequest:
+    properties:
+      expires_in:
+        description: '"1h", "24h", "7d" or "30d"'
+        type: string
+    required:
+    - expires_in
     type: object
   handlers.UpdateTemplateRequest:
     properties:
@@ -1404,6 +1460,11 @@ paths:
           schema:
             additionalProperties: true
             type: object
+        "409":
+          description: The note has a new key (code KEY_CHANGED)
+          schema:
+            additionalProperties: true
+            type: object
         "500":
           description: Internal server error
           schema:
@@ -1785,7 +1846,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Create a public shareable link with read or write permissions
+      description: Create a public read-only link. The browser makes the token and
+        keeps the link secret.
       parameters:
       - description: Note ID
         in: path
@@ -1812,6 +1874,11 @@ paths:
             type: object
         "404":
           description: Note not found
+          schema:
+            additionalProperties: true
+            type: object
+        "409":
+          description: The note has a new key (code KEY_CHANGED)
           schema:
             additionalProperties: true
             type: object
@@ -2025,6 +2092,11 @@ paths:
             type: object
         "404":
           description: Version not found
+          schema:
+            additionalProperties: true
+            type: object
+        "409":
+          description: The note has a new key (code KEY_CHANGED)
           schema:
             additionalProperties: true
             type: object
@@ -2631,53 +2703,21 @@ paths:
       tags:
       - ShareLinks
   /share-links/{id}:
-    delete:
-      description: Revoke (deactivate) a share link by its ID
-      parameters:
-      - description: Share link ID
-        in: path
-        name: id
-        required: true
-        type: string
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Invalid share link ID
-          schema:
-            additionalProperties: true
-            type: object
-        "404":
-          description: Share link not found
-          schema:
-            additionalProperties: true
-            type: object
-      security:
-      - BearerAuth: []
-      summary: Revoke a share link
-      tags:
-      - ShareLinks
     put:
       consumes:
       - application/json
-      description: Update share link properties (extend expiry, change permission,
-        etc.)
       parameters:
       - description: Share link ID
         in: path
         name: id
         required: true
         type: string
-      - description: Update fields
+      - description: New expiry
         in: body
         name: request
         required: true
         schema:
-          additionalProperties: true
-          type: object
+          $ref: '#/definitions/handlers.UpdateShareLinkRequest'
       produces:
       - application/json
       responses:
@@ -2687,7 +2727,47 @@ paths:
             additionalProperties: true
             type: object
         "400":
-          description: Invalid share link ID
+          description: Invalid request
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Share link not found or revoked
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Change when a share link expires
+      tags:
+      - ShareLinks
+  /share-links/{id}/revoke:
+    post:
+      consumes:
+      - application/json
+      description: Revoke a share link by its ID and optionally give the note a new
+        key
+      parameters:
+      - description: Share link ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: New key for the note
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/handlers.RevokeShareLinkRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Invalid request
           schema:
             additionalProperties: true
             type: object
@@ -2696,14 +2776,21 @@ paths:
           schema:
             additionalProperties: true
             type: object
+        "409":
+          description: The note or its links changed (code NOTE_CHANGED); nothing
+            was revoked
+          schema:
+            additionalProperties: true
+            type: object
       security:
       - BearerAuth: []
-      summary: Update a share link
+      summary: Revoke a share link
       tags:
       - ShareLinks
   /share/{token}:
     get:
-      description: Get note content via share link token
+      description: 'Get an encrypted note via share link token. For a password-protected
+        link, POST {"password": "..."}.'
       parameters:
       - description: Share link token
         in: path
@@ -2718,8 +2805,48 @@ paths:
           schema:
             additionalProperties: true
             type: object
+        "401":
+          description: Password missing or wrong
+          schema:
+            additionalProperties: true
+            type: object
         "403":
-          description: Link expired or revoked
+          description: Link expired, revoked or used up
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Share link not found
+          schema:
+            additionalProperties: true
+            type: object
+      summary: Access a note via share link (public endpoint)
+      tags:
+      - ShareLinks
+    post:
+      description: 'Get an encrypted note via share link token. For a password-protected
+        link, POST {"password": "..."}.'
+      parameters:
+      - description: Share link token
+        in: path
+        name: token
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Password missing or wrong
+          schema:
+            additionalProperties: true
+            type: object
+        "403":
+          description: Link expired, revoked or used up
           schema:
             additionalProperties: true
             type: object

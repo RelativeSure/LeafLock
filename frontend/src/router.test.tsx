@@ -66,6 +66,11 @@ describe('router guards', () => {
     expect((await landOn(path)).path).toBe(path)
   })
 
+  it.each([true, false])('opens a share link, signed in: %s', async (signedIn) => {
+    if (signedIn) signIn()
+    expect((await landOn('/share/some-token')).path).toBe('/share/some-token')
+  })
+
   it('treats an expired session as signed out and clears it', async () => {
     signIn(new Date(Date.now() - 1000).toISOString())
     expect((await landOn('/settings')).path).toBe('/login')

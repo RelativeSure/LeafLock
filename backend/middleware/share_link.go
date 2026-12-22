@@ -38,7 +38,6 @@ func ShareLinkMiddleware(db database.Database, crypto *appcrypto.CryptoService, 
 
 		// If not in cache or cache miss, query database
 		var noteID uuid.UUID
-		var permission string
 		var expiresAt *time.Time
 		var maxUses *int
 		var useCount int
@@ -48,20 +47,18 @@ func ShareLinkMiddleware(db database.Database, crypto *appcrypto.CryptoService, 
 		if cachedLink != nil {
 			// Use cached data
 			noteID, _ = uuid.Parse(cachedLink.NoteID)
-			permission = cachedLink.Permission
 			if !cachedLink.ExpiresAt.IsZero() {
 				expiresAt = &cachedLink.ExpiresAt
 			}
 			if cachedLink.MaxUses > 0 {
 				maxUses = &cachedLink.MaxUses
 			}
-			useCount = cachedLink.UseCount
 
-			// Still need to check database for password and active status
+			// These come from the database: the cached use count isn't kept up to date
 			err = db.QueryRow(ctx, `
-				SELECT is_active, password_hash
+				SELECT is_active, password_hash, use_count
 				FROM share_links
-				WHERE token_hash = $1`, tokenHash).Scan(&isActive, &passwordHash)
+				WHERE token_hash = $1`, tokenHash).Scan(&isActive, &passwordHash, &useCount)
 
 			if err != nil {
 				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
@@ -71,10 +68,10 @@ func ShareLinkMiddleware(db database.Database, crypto *appcrypto.CryptoService, 
 		} else {
 			// Query database
 			err = db.QueryRow(ctx, `
-				SELECT note_id, permission, expires_at, max_uses, use_count, is_active, password_hash
+				SELECT note_id, expires_at, max_uses, use_count, is_active, password_hash
 				FROM share_links
 				WHERE token_hash = $1`, tokenHash).
-				Scan(&noteID, &permission, &expiresAt, &maxUses, &useCount, &isActive, &passwordHash)
+				Scan(&noteID, &expiresAt, &maxUses, &useCount, &isActive, &passwordHash)
 
 			if err != nil {
 				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
@@ -85,7 +82,6 @@ func ShareLinkMiddleware(db database.Database, crypto *appcrypto.CryptoService, 
 			// Cache for future requests
 			cacheData := services.ShareLinkCache{
 				NoteID:      noteID.String(),
-				Permission:  permission,
 				UseCount:    useCount,
 				HasPassword: passwordHash != nil,
 			}
@@ -183,7 +179,7 @@ func ShareLinkMiddleware(db database.Database, crypto *appcrypto.CryptoService, 
 
 		// Store share link context for handlers
 		c.Locals("share_link_note_id", noteID)
-		c.Locals("share_link_permission", permission)
+		c.Locals("share_link_token_hash", tokenHash)
 		c.Locals("is_share_link_access", true)
 
 		return c.Next()

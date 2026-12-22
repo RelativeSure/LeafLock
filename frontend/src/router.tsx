@@ -11,6 +11,7 @@
  * ├── /register - Account creation (respects GET /auth/registration)
  * ├── /forgot - Request a password reset email
  * ├── /reset-password?token= - Set a new password from the reset email link
+ * ├── /share/:token#secret - A shared note, open to anyone with the link
  * └── /_auth (protected layout)
  *     ├── / - Dashboard
  *     ├── /settings
@@ -26,6 +27,7 @@ import {
   createRootRoute,
   redirect,
   type RouterHistory,
+  useLocation,
   useNavigate,
   useSearch,
 } from '@tanstack/react-router'
@@ -39,6 +41,7 @@ import { RegisterForm } from './components/auth/register-form'
 import { ForgotPasswordForm } from './components/auth/forgot-password-form'
 import { ResetPasswordForm } from './components/auth/reset-password-form'
 
+import { SharedNotePage } from './components/share/shared-note-page'
 import { ProtectedLayout } from './components/layout/protected-layout'
 import { DashboardView } from './components/dashboard/dashboard-view'
 import { SettingsPage } from './components/settings/settings-page-new'
@@ -151,6 +154,17 @@ const resetPasswordRoute = createRoute({
   },
 })
 
+const shareRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'share/$token',
+  component: function ShareRoute() {
+    const { token } = shareRoute.useParams()
+    const secret = useLocation({ select: (location) => location.hash })
+    // A new key per link, so opening another one starts over
+    return <SharedNotePage key={`${token}#${secret}`} token={token} secret={secret} />
+  },
+})
+
 // Protected routes structure
 const protectedLayoutRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -196,6 +210,7 @@ const routeTree = rootRoute.addChildren([
   registerRoute,
   forgotRoute,
   resetPasswordRoute,
+  shareRoute,
   protectedLayoutRoute.addChildren([dashboardRoute, settingsRoute, accountRoute, manageRoute]),
 ])
 

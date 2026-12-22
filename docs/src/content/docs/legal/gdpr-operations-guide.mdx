@@ -17,7 +17,7 @@ This page is for whoever runs a LeafLock instance. It covers what the database h
 | Password | `users.password_hash` (Argon2id) | No |
 | Note titles and content, folder and tag names | `notes`, `note_versions`, `folders`, `tags`, encrypted in the browser | No: keys come from the user's password |
 | MFA secret, templates | `users`, `templates`, encrypted on the server with `AUTH_SECRET` | Only with `AUTH_SECRET` |
-| Share links | `share_links`; only a SHA-256 of each token | No |
+| Share links | `share_links`; a SHA-256 of each token, and the link encrypted for its owner | No |
 | Audit log | `audit_log`: action, time, hashed IP and user agent | Partly |
 | Sessions | Redis, 24 hours | No |
 
@@ -61,4 +61,4 @@ Check the id before running this. There is no undo short of restoring a backup.
 
 ## Breaches
 
-Note content in a leaked database or backup stays encrypted. Emails, the audit log and account metadata don't. If `AUTH_SECRET` leaked as well, treat MFA secrets and share-link metadata as exposed, and set a new `AUTH_SECRET`; that logs everyone out and voids share links and templates.
+Note content in a leaked database or backup stays encrypted. Emails, the audit log and account metadata don't. If `AUTH_SECRET` leaked as well, treat MFA secrets, templates, tag and folder names, and the IP address of each share link's last visitor as exposed, and set a new `AUTH_SECRET`; that logs everyone out and makes templates unreadable.

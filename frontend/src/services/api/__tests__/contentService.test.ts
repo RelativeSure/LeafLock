@@ -440,6 +440,7 @@ describe('contentService', () => {
       const message = await contentService.restoreNoteVersion('note-1', 2, {
         title: 'enc-title',
         content: 'enc-content',
+        keyEpoch: 3,
       })
 
       expect(message).toBe('Note restored to version 2')
@@ -450,6 +451,7 @@ describe('contentService', () => {
           body: JSON.stringify({
             title_encrypted: 'enc-title',
             content_encrypted: 'enc-content',
+            key_epoch: 3,
           }),
         })
       )

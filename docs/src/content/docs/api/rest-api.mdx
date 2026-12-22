@@ -70,7 +70,20 @@ Deleting a folder moves its notes to the parent folder, or out of any folder. Ta
 
 ## Sharing
 
-The share-link (`/notes/:id/share-links`, `/share-links/:id`, `GET /share/:token`) and collaborator (`/notes/:id/share`, `/notes/:id/collaborators`, `/collaborations`) endpoints exist, but the app has no UI for them. They hand out ciphertext that the recipient has no key for. #837 tracks the redesign. Share-link tokens are returned once, at creation; the server keeps only their SHA-256.
+A share link opens one note, read-only, without an account. [Encryption](/architecture/encryption/#share-links) explains its keys. Handler: `handlers/share_links.go`.
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /notes/:id/share-links` | Creates a link from the token and encrypted keys the browser made. Optional `expires_in` (`1h`, `24h`, `7d`, `30d`), `max_uses` and `password` |
+| `GET /notes/:id/share-links`, `GET /share-links` | The user's links to one note, or to all notes |
+| `PUT /share-links/:id` | Sets a new expiry |
+| `POST /share-links/:id/revoke` | Revokes the link. An optional `rotation` gives the note a new key in the same transaction; 409 `NOTE_CHANGED` means nothing was revoked and the browser should read the note again |
+| `GET /share/:token` | Public: the encrypted note and its key, encrypted with the link secret. Counts as one use. 401 if the link has a password |
+| `POST /share/:token` | The same, with `{password}` |
+
+Saving a note (`PUT /notes/:id`) and restoring a version need the note's `key_epoch`. If the note has a newer key, they answer 409 `KEY_CHANGED`.
+
+The collaborator endpoints (`/notes/:id/share`, `/notes/:id/collaborators`, `/collaborations`) exist, but the app has no UI for them: collaborators don't get the note's key yet ([#837](https://github.com/RelativeSure/LeafLock/issues/837)).
 
 ## Search, import and export
 

@@ -29,6 +29,8 @@ export interface Note {
   content: string
   /** The note's own key, encrypted with the account key. */
   keyEncrypted?: string | null
+  /** Counts the note's keys. The server refuses a save made with an older one (409 KEY_CHANGED). */
+  keyEpoch?: number
   folderId: string | null
   tags: string[]
   encrypted: boolean

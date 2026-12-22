@@ -2,9 +2,7 @@ package services
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -33,7 +31,6 @@ func HashToken(token string) string {
 // ShareLinkCache represents cached share link data in Redis
 type ShareLinkCache struct {
 	NoteID      string    `json:"note_id"`
-	Permission  string    `json:"permission"` // "read" or "write"
 	ExpiresAt   time.Time `json:"expires_at,omitempty"`
 	MaxUses     int       `json:"max_uses,omitempty"`
 	UseCount    int       `json:"use_count"`
@@ -48,19 +45,6 @@ type ShareLinkService struct {
 // NewShareLinkService creates a new share link service
 func NewShareLinkService(rdb *redis.Client) *ShareLinkService {
 	return &ShareLinkService{rdb: rdb}
-}
-
-// GenerateToken returns 32 random bytes as URL-safe base64.
-func GenerateToken() (string, error) {
-	// Generate 32 random bytes (256 bits)
-	bytes := make([]byte, 32)
-	if _, err := rand.Read(bytes); err != nil {
-		return "", fmt.Errorf("failed to generate random bytes: %w", err)
-	}
-
-	// Encode to URL-safe base64
-	token := base64.URLEncoding.EncodeToString(bytes)
-	return token, nil
 }
 
 // CacheShareLink stores link metadata under the token's hash, until the link

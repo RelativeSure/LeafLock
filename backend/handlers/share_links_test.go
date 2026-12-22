@@ -2,619 +2,340 @@ package handlers
 
 import (
 	"bytes"
-	"crypto/rand"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	miniredis "github.com/alicebob/miniredis/v2"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
-	"github.com/stretchr/testify/mock"
-	"github.com/stretchr/testify/suite"
+	"github.com/stretchr/testify/require"
 
 	"leaflock/crypto"
+	"leaflock/middleware"
 	"leaflock/services"
 )
 
-// ShareLinksHandlerTestSuite tests ShareLinksHandler
-type ShareLinksHandlerTestSuite struct {
-	suite.Suite
-	handler   *ShareLinksHandler
-	mockDB    *MockDB
-	redis     *redis.Client
-	cryptoSvc *crypto.CryptoService
-	userID    uuid.UUID
-	noteID    uuid.UUID
+// shareLinksTest runs the share-link routes, with the real middleware, against
+// the test database.
+type shareLinksTest struct {
+	t      *testing.T
+	pool   *pgxpool.Pool
+	app    *fiber.App
+	userID uuid.UUID // who is signed in
+	noteID uuid.UUID
 }
 
-func (suite *ShareLinksHandlerTestSuite) SetupTest() {
-	suite.mockDB = &MockDB{}
+func newShareLinksTest(t *testing.T) *shareLinksTest {
+	pool, noteID, userID := versionsTestNote(t)
+	_, err := pool.Exec(context.Background(), `INSERT INTO note_keys (note_id, user_id, key_encrypted)
+		VALUES ($1, $2, $3)`, noteID, userID, testEncryptedKey)
+	require.NoError(t, err)
 
-	suite.mockDB.
-		On("Exec",
-			mock.Anything,
-			mock.MatchedBy(func(sql string) bool {
-				return contains(sql, "INSERT INTO audit_log")
-			}),
-			mock.AnythingOfType("uuid.UUID"),
-			mock.AnythingOfType("string"),
-			mock.AnythingOfType("string"),
-			mock.Anything,
-		).
-		Return(int64(1), nil).
-		Maybe()
+	s := &shareLinksTest{t: t, pool: pool, app: fiber.New(), userID: userID, noteID: noteID}
+	rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	cryptoService := crypto.NewCryptoService(make([]byte, 32))
+	links := NewShareLinksHandler(pool, cryptoService, rdb)
+	notes := NewNotesHandler(pool, cryptoService)
 
-	// Use a real Redis client - Redis operations may fail in unit tests but won't crash
-	suite.redis = redis.NewClient(&redis.Options{
-		Addr: "localhost:6379",
+	access := middleware.ShareLinkMiddleware(pool, cryptoService, rdb)
+	s.app.Get("/share/:token", access, links.GetSharedNote)
+	s.app.Post("/share/:token", access, links.GetSharedNote)
+	s.app.Use(func(c *fiber.Ctx) error {
+		c.Locals("user_id", s.userID)
+		return c.Next()
 	})
+	s.app.Post("/notes/:id/share-links", links.CreateShareLink)
+	s.app.Get("/notes/:id/share-links", links.GetNoteShareLinks)
+	s.app.Get("/share-links", links.GetAllUserShareLinks)
+	s.app.Post("/share-links/:id/revoke", links.RevokeShareLink)
+	s.app.Put("/share-links/:id", links.UpdateShareLink)
+	s.app.Get("/notes/:id", notes.GetNote)
+	s.app.Put("/notes/:id", notes.UpdateNote)
+	return s
+}
 
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		suite.T().Fatalf("Failed to generate random data: %v", err)
+func (s *shareLinksTest) call(method, path string, body any) (int, map[string]any) {
+	s.t.Helper()
+	payload := []byte{}
+	if body != nil {
+		var err error
+		payload, err = json.Marshal(body)
+		require.NoError(s.t, err)
 	}
-	suite.cryptoSvc = crypto.NewCryptoService(key)
-
-	suite.handler = NewShareLinksHandler(suite.mockDB, suite.cryptoSvc, suite.redis)
-	suite.userID = uuid.New()
-	suite.noteID = uuid.New()
+	req := httptest.NewRequest(method, path, bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.app.Test(req, -1)
+	require.NoError(s.t, err)
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
 }
 
-func (suite *ShareLinksHandlerTestSuite) TearDownTest() {
-	if suite.redis != nil {
-		_ = suite.redis.Close()
+func (s *shareLinksTest) notePath() string { return "/notes/" + s.noteID.String() }
+
+func testToken(b byte) string {
+	return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32))
+}
+
+func newLink(token string, extra fiber.Map) fiber.Map {
+	body := fiber.Map{
+		"token":                token,
+		"key_encrypted":        b64(testEncryptedKey),
+		"owner_link_encrypted": b64(make([]byte, ownerLinkSize)),
+		"key_epoch":            1,
 	}
+	for k, v := range extra {
+		body[k] = v
+	}
+	return body
 }
 
-func (suite *ShareLinksHandlerTestSuite) TestNewShareLinksHandler() {
-	handler := NewShareLinksHandler(suite.mockDB, suite.cryptoSvc, suite.redis)
-	suite.NotNil(handler)
-	suite.Equal(suite.mockDB, handler.db)
-	suite.Equal(suite.cryptoSvc, handler.crypto)
+// uniqueToken avoids clashes with links other runs left in the shared database.
+func uniqueToken() string {
+	a, b := uuid.New(), uuid.New()
+	return base64.RawURLEncoding.EncodeToString(append(a[:], b[:]...))
 }
 
-func (suite *ShareLinksHandlerTestSuite) TestCreateShareLink_InvalidNoteID() {
-	app := fiber.New()
-	app.Post("/notes/:id/share-links", func(c *fiber.Ctx) error {
-		c.Locals("user_id", suite.userID)
-		return suite.handler.CreateShareLink(c)
-	})
-
-	req := httptest.NewRequest("POST", "/notes/invalid/share-links", bytes.NewBufferString(`{}`))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req)
-	suite.NoError(err)
-	suite.Equal(400, resp.StatusCode)
+func (s *shareLinksTest) create(extra fiber.Map) (id, token string) {
+	s.t.Helper()
+	token = uniqueToken()
+	status, body := s.call("POST", s.notePath()+"/share-links", newLink(token, extra))
+	require.Equal(s.t, 201, status, body)
+	return body["id"].(string), token
 }
 
-func (suite *ShareLinksHandlerTestSuite) TestCreateShareLink_InvalidBody() {
-	app := fiber.New()
-	app.Post("/notes/:id/share-links", func(c *fiber.Ctx) error {
-		c.Locals("user_id", suite.userID)
-		return suite.handler.CreateShareLink(c)
-	})
-
-	req := httptest.NewRequest("POST", "/notes/"+suite.noteID.String()+"/share-links", bytes.NewBufferString(`invalid`))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req)
-	suite.NoError(err)
-	suite.Equal(400, resp.StatusCode)
+func rotation(version int, links ...fiber.Map) fiber.Map {
+	return fiber.Map{"rotation": fiber.Map{
+		"version":           version,
+		"title_encrypted":   b64([]byte("t-new")),
+		"content_encrypted": b64([]byte("c-new")),
+		"key_encrypted":     b64(bytes.Repeat([]byte{8}, encryptedKeySize)),
+		"share_links":       links,
+	}}
 }
 
-func (suite *ShareLinksHandlerTestSuite) TestCreateShareLink_NoteNotFound() {
-	app := fiber.New()
-	app.Post("/notes/:id/share-links", func(c *fiber.Ctx) error {
-		c.Locals("user_id", suite.userID)
-		return suite.handler.CreateShareLink(c)
-	})
+func TestCreateShareLinkValidation(t *testing.T) {
+	s := newShareLinksTest(t)
+	path := s.notePath() + "/share-links"
+	for name, tc := range map[string]struct {
+		path  string
+		extra fiber.Map
+		want  int
+	}{
+		"note ID":                     {"/notes/invalid/share-links", nil, 400},
+		"short token":                 {path, fiber.Map{"token": "abc"}, 400},
+		"raw key":                     {path, fiber.Map{"key_encrypted": b64(make([]byte, 32))}, 400},
+		"owner link of another size":  {path, fiber.Map{"owner_link_encrypted": b64(testEncryptedKey)}, 400},
+		"unknown expiry":              {path, fiber.Map{"expires_in": "2y"}, 400},
+		"no uses":                     {path, fiber.Map{"max_uses": 0}, 400},
+		"key the note no longer uses": {path, fiber.Map{"key_epoch": 2}, 409},
+		"note that doesn't exist":     {"/notes/" + uuid.NewString() + "/share-links", nil, 404},
+	} {
+		status, body := s.call("POST", tc.path, newLink(testToken(1), tc.extra))
+		require.Equal(t, tc.want, status, "%s: %v", name, body)
+	}
 
-	mockRow := &MockRow{}
-	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "EXISTS") && contains(sql, "notes n")
-	}), suite.noteID, suite.userID).Return(mockRow)
-
-	mockRow.On("Scan", mock.Anything).Run(func(args mock.Arguments) {
-		if check, ok := args[0].(*bool); ok {
-			*check = false
-		}
-	}).Return(nil)
-
-	reqBody := `{"permission":"read"}`
-	req := httptest.NewRequest("POST", "/notes/"+suite.noteID.String()+"/share-links", bytes.NewBufferString(reqBody))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req)
-	suite.NoError(err)
-	suite.Equal(404, resp.StatusCode)
+	_, _, stranger := versionsTestNote(t)
+	s.userID = stranger
+	status, _ := s.call("POST", path, newLink(testToken(1), nil))
+	require.Equal(t, 404, status, "another user's note")
 }
 
-func (suite *ShareLinksHandlerTestSuite) TestCreateShareLink_InvalidExpiresIn() {
-	app := fiber.New()
-	app.Post("/notes/:id/share-links", func(c *fiber.Ctx) error {
-		c.Locals("user_id", suite.userID)
-		return suite.handler.CreateShareLink(c)
-	})
+func TestShareLinkOpensTheNoteWithoutRevealingTheOwner(t *testing.T) {
+	s := newShareLinksTest(t)
+	_, token := s.create(nil)
 
-	mockRow := &MockRow{}
-	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "EXISTS") && contains(sql, "notes n")
-	}), suite.noteID, suite.userID).Return(mockRow)
+	var stored string
+	require.NoError(t, s.pool.QueryRow(context.Background(),
+		`SELECT token_hash FROM share_links WHERE note_id = $1`, s.noteID).Scan(&stored))
+	require.Equal(t, services.HashToken(token), stored)
 
-	mockRow.On("Scan", mock.Anything).Run(func(args mock.Arguments) {
-		if check, ok := args[0].(*bool); ok {
-			*check = true
-		}
-	}).Return(nil)
+	status, body := s.call("GET", "/share/"+token, nil)
+	require.Equal(t, 200, status)
+	require.Equal(t, b64([]byte("c")), body["content_encrypted"])
+	require.Equal(t, b64(testEncryptedKey), body["key_encrypted"])
+	raw, err := json.Marshal(body)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), s.userID.String())
+	require.NotContains(t, string(raw), "example.com")
 
-	reqBody := `{"permission":"read","expires_in":"invalid"}`
-	req := httptest.NewRequest("POST", "/notes/"+suite.noteID.String()+"/share-links", bytes.NewBufferString(reqBody))
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := app.Test(req)
-	suite.NoError(err)
-	suite.Equal(400, resp.StatusCode)
+	status, _ = s.call("GET", "/share/"+testToken(2), nil)
+	require.Equal(t, 404, status)
 }
 
-func (suite *ShareLinksHandlerTestSuite) TestCreateShareLink_Success() {
-	app := fiber.New()
-	app.Post("/notes/:id/share-links", func(c *fiber.Ctx) error {
-		c.Locals("user_id", suite.userID)
-		return suite.handler.CreateShareLink(c)
-	})
+func TestShareLinkPasswordAndUseLimit(t *testing.T) {
+	s := newShareLinksTest(t)
+	_, token := s.create(fiber.Map{"password": "blåbær", "max_uses": 1})
 
-	// Mock owner check
-	mockRow := &MockRow{}
-	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "EXISTS") && contains(sql, "notes n")
-	}), suite.noteID, suite.userID).Return(mockRow)
+	status, body := s.call("GET", "/share/"+token, nil)
+	require.Equal(t, 401, status)
+	require.Equal(t, true, body["requires_password"])
+	require.NotContains(t, body, "key_encrypted")
+	status, _ = s.call("POST", "/share/"+token, fiber.Map{"password": "wrong"})
+	require.Equal(t, 401, status)
 
-	mockRow.On("Scan", mock.Anything).Run(func(args mock.Arguments) {
-		if check, ok := args[0].(*bool); ok {
-			*check = true
-		}
-	}).Return(nil)
-
-	// Mock share link creation
-	linkID := uuid.New()
-	createdAt := time.Now()
-	mockInsertRow := &MockRow{}
-	var insertedHash string
-	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "INSERT INTO share_links") && contains(sql, "token_hash")
-	}), mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
-		insertedHash = args.String(3) // after ctx, sql, note_id
-	}).Return(mockInsertRow)
-
-	mockInsertRow.On("Scan", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
-		if id, ok := args[0].(*uuid.UUID); ok {
-			*id = linkID
-		}
-		if created, ok := args[1].(*time.Time); ok {
-			*created = createdAt
-		}
-	}).Return(nil)
-
-	reqBody := `{"permission":"read","expires_in":"24h","max_uses":10}`
-	req := httptest.NewRequest("POST", "/notes/"+suite.noteID.String()+"/share-links", bytes.NewBufferString(reqBody))
-	req.Header.Set("Content-Type", "application/json")
-
-	// Use longer timeout to accommodate Redis connection retries when Redis is unavailable
-	// The handler gracefully handles Redis failures (logs warning but doesn't fail request)
-	resp, err := app.Test(req, 10000) // 10 second timeout
-	suite.NoError(err)
-	suite.Equal(201, resp.StatusCode)
-
-	var result ShareLinkResponse
-	err = json.NewDecoder(resp.Body).Decode(&result)
-	suite.NoError(err)
-	suite.Equal(linkID.String(), result.ID)
-	suite.Equal(suite.noteID.String(), result.NoteID)
-	suite.Equal("read", result.Permission)
-	// The token comes back once; only its SHA-256 is stored (#874)
-	suite.NotEmpty(result.Token)
-	suite.Contains(result.ShareURL, "/share/"+result.Token)
-	suite.Equal(services.HashToken(result.Token), insertedHash)
-	suite.NotEqual(result.Token, insertedHash)
+	// Failed attempts didn't use it up
+	status, _ = s.call("POST", "/share/"+token, fiber.Map{"password": "blåbær"})
+	require.Equal(t, 200, status)
+	status, _ = s.call("POST", "/share/"+token, fiber.Map{"password": "blåbær"})
+	require.Equal(t, 403, status)
+	// A used-up link says so without asking for the password
+	status, _ = s.call("GET", "/share/"+token, nil)
+	require.Equal(t, 403, status)
 }
 
-func (suite *ShareLinksHandlerTestSuite) TestGetAllUserShareLinks() {
-	app := fiber.New()
-	app.Get("/share-links", func(c *fiber.Ctx) error {
-		c.Locals("user_id", suite.userID)
-		return suite.handler.GetAllUserShareLinks(c)
-	})
+func TestListShareLinks(t *testing.T) {
+	s := newShareLinksTest(t)
+	id, token := s.create(fiber.Map{"expires_in": "24h", "max_uses": 5})
 
-	// Encrypted in the browser with the user's key: the server passes it on (#878)
-	titleEncrypted := []byte("client-ciphertext-of-the-title")
+	for _, path := range []string{s.notePath() + "/share-links", "/share-links"} {
+		status, body := s.call("GET", path, nil)
+		require.Equal(t, 200, status)
+		links := body["share_links"].([]any)
+		require.Len(t, links, 1, path)
+		link := links[0].(map[string]any)
+		require.Equal(t, id, link["id"])
+		require.Equal(t, float64(5), link["max_uses"])
+		raw, _ := json.Marshal(body)
+		require.False(t, strings.Contains(string(raw), token), "the server doesn't have the token")
+		if path == "/share-links" {
+			// What the browser needs to show the note's title
+			require.Equal(t, b64([]byte("t")), link["title_encrypted"])
+			require.Equal(t, b64(testEncryptedKey), link["note_key_encrypted"])
+		} else {
+			require.Equal(t, b64(make([]byte, ownerLinkSize)), link["owner_link_encrypted"])
+		}
+	}
 
-	linkID := uuid.New()
-	noteID := suite.noteID
-	expiresAt := time.Now().Add(2 * time.Hour)
-	lastAccessed := time.Now().Add(-time.Hour)
-	maxUses := 5
-	createdAt := time.Now().Add(-time.Minute)
-
-	rows := &MockRows{}
-	rows.On("Next").Return(true).Once()
-	rows.On("Next").Return(false).Once()
-	rows.On("Scan",
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-		mock.Anything,
-	).Run(func(args mock.Arguments) {
-		if v, ok := args[0].(*uuid.UUID); ok {
-			*v = linkID
-		}
-		if v, ok := args[1].(*uuid.UUID); ok {
-			*v = noteID
-		}
-		if v, ok := args[2].(*[]byte); ok {
-			*v = titleEncrypted
-		}
-		if v, ok := args[3].(*string); ok {
-			*v = "read"
-		}
-		if v, ok := args[4].(**time.Time); ok {
-			*v = &expiresAt
-		}
-		if v, ok := args[5].(**int); ok {
-			*v = &maxUses
-		}
-		if v, ok := args[6].(*int); ok {
-			*v = 1
-		}
-		if v, ok := args[7].(*bool); ok {
-			*v = true
-		}
-		if v, ok := args[8].(*bool); ok {
-			*v = true
-		}
-		if v, ok := args[9].(*time.Time); ok {
-			*v = createdAt
-		}
-		if v, ok := args[10].(**time.Time); ok {
-			*v = &lastAccessed
-		}
-	}).Return(nil).Once()
-
-	suite.mockDB.On("Query", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "FROM share_links sl")
-	}), suite.userID).Return(rows, nil).Once()
-
-	req := httptest.NewRequest("GET", "/share-links", nil)
-	req.Host = "example.com"
-
-	resp, err := app.Test(req, -1)
-	suite.Require().NoError(err)
-	suite.Equal(200, resp.StatusCode)
-
-	var payload map[string][]map[string]interface{}
-	suite.Require().NoError(json.NewDecoder(resp.Body).Decode(&payload))
-	links := payload["share_links"]
-	suite.Require().Len(links, 1)
-	suite.Equal(base64.StdEncoding.EncodeToString(titleEncrypted), links[0]["title_encrypted"])
-	suite.NotContains(links[0], "note_title")
-	suite.Equal(linkID.String(), links[0]["id"])
-	suite.NotContains(links[0], "token")
-	suite.NotContains(links[0], "share_url")
-	suite.Equal(float64(maxUses), links[0]["max_uses"])
+	status, _ := s.call("GET", "/notes/invalid/share-links", nil)
+	require.Equal(t, 400, status)
+	_, _, s.userID = versionsTestNote(t)
+	status, _ = s.call("GET", s.notePath()+"/share-links", nil)
+	require.Equal(t, 404, status)
+	_, body := s.call("GET", "/share-links", nil)
+	require.Empty(t, body["share_links"])
 }
 
-func (suite *ShareLinksHandlerTestSuite) TestGetNoteShareLinks() {
-	app := fiber.New()
-	app.Get("/notes/:id/share-links", func(c *fiber.Ctx) error {
-		c.Locals("user_id", suite.userID)
-		return suite.handler.GetNoteShareLinks(c)
-	})
+func TestRevokeShareLinkGivesTheNoteANewKey(t *testing.T) {
+	s := newShareLinksTest(t)
+	ctx := context.Background()
+	require.NoError(t, snapshotNoteVersion(ctx, s.pool, s.noteID, s.userID, 1, []byte("t"), []byte("c"), []byte("h"), true))
+	revoked, revokedToken := s.create(nil)
+	kept, keptToken := s.create(nil)
+	keptKey := bytes.Repeat([]byte{5}, encryptedKeySize)
+	rewrapped := fiber.Map{"id": kept, "key_encrypted": b64(keptKey)}
+	revokePath := "/share-links/" + revoked + "/revoke"
 
-	noteRow := &MockRow{}
-	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "SELECT EXISTS")
-	}), suite.noteID, suite.userID).Return(noteRow).Once()
+	// Refused rotations revoke nothing
+	for name, body := range map[string]fiber.Map{
+		"older note":           rotation(99, rewrapped),
+		"link left out":        rotation(1),
+		"the revoked link too": rotation(1, rewrapped, fiber.Map{"id": revoked, "key_encrypted": b64(keptKey)}),
+		"another note's link":  rotation(1, fiber.Map{"id": uuid.NewString(), "key_encrypted": b64(keptKey)}),
+	} {
+		status, out := s.call("POST", revokePath, body)
+		require.Equal(t, 409, status, name)
+		require.Equal(t, "NOTE_CHANGED", out["code"], name)
+	}
+	status, _ := s.call("GET", "/share/"+revokedToken, nil)
+	require.Equal(t, 200, status)
 
-	noteRow.On("Scan", mock.Anything).Run(func(args mock.Arguments) {
-		if existsPtr, ok := args[0].(*bool); ok {
-			*existsPtr = true
-		}
-	}).Return(nil).Once()
+	status, body := s.call("POST", revokePath, rotation(1, rewrapped))
+	require.Equal(t, 200, status, body)
 
-	createdAt := time.Now().Add(-time.Hour)
-	expiresAt := time.Now().Add(time.Hour)
-	lastAccessed := time.Now()
-	linkID := uuid.New()
+	status, _ = s.call("GET", "/share/"+revokedToken, nil)
+	require.Equal(t, 403, status)
+	status, body = s.call("GET", "/share/"+keptToken, nil)
+	require.Equal(t, 200, status)
+	require.Equal(t, b64(keptKey), body["key_encrypted"])
+	require.Equal(t, b64([]byte("c-new")), body["content_encrypted"])
 
-	rows := &MockRows{}
-	rows.On("Next").Return(true).Once()
-	rows.On("Next").Return(false).Once()
-	rows.On("Scan",
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-		mock.Anything, mock.Anything, mock.Anything, mock.Anything,
-	).Run(func(args mock.Arguments) {
-		if v, ok := args[0].(*uuid.UUID); ok {
-			*v = linkID
-		}
-		if v, ok := args[1].(*string); ok {
-			*v = "read"
-		}
-		if v, ok := args[2].(**time.Time); ok {
-			*v = &expiresAt
-		}
-		if v, ok := args[3].(**int); ok {
-			max := 10
-			*v = &max
-		}
-		if v, ok := args[4].(*int); ok {
-			*v = 2
-		}
-		if v, ok := args[5].(*bool); ok {
-			*v = true
-		}
-		if v, ok := args[6].(*bool); ok {
-			*v = false
-		}
-		if v, ok := args[7].(*time.Time); ok {
-			*v = createdAt
-		}
-		if v, ok := args[8].(**time.Time); ok {
-			*v = &lastAccessed
-		}
-	}).Return(nil).Once()
+	_, note := s.call("GET", s.notePath(), nil)
+	require.Equal(t, float64(2), note["key_epoch"])
+	require.Equal(t, b64(bytes.Repeat([]byte{8}, encryptedKeySize)), note["key_encrypted"])
 
-	suite.mockDB.On("Query", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "FROM share_links")
-	}), suite.noteID).Return(rows, nil).Once()
+	// The old version still comes with the key that encrypted it
+	var oldKey []byte
+	require.NoError(t, s.pool.QueryRow(ctx, `
+		SELECT k.key_encrypted FROM note_versions v
+		JOIN note_keys k ON k.note_id = v.note_id AND k.key_epoch = v.key_epoch
+		WHERE v.note_id = $1`, s.noteID).Scan(&oldKey))
+	require.Equal(t, testEncryptedKey, oldKey)
 
-	req := httptest.NewRequest("GET", "/notes/"+suite.noteID.String()+"/share-links", nil)
-	req.Host = "example.com"
+	// A save with the old key is refused, one with the new key works
+	save := fiber.Map{"title_encrypted": b64([]byte("t3")), "content_encrypted": b64([]byte("c3")), "key_epoch": 1}
+	status, body = s.call("PUT", s.notePath(), save)
+	require.Equal(t, 409, status)
+	require.Equal(t, "KEY_CHANGED", body["code"])
+	save["key_epoch"] = 2
+	status, _ = s.call("PUT", s.notePath(), save)
+	require.Equal(t, 200, status)
 
-	resp, err := app.Test(req, -1)
-	suite.Require().NoError(err)
-	suite.Equal(200, resp.StatusCode)
-
-	var payload map[string][]map[string]interface{}
-	suite.Require().NoError(json.NewDecoder(resp.Body).Decode(&payload))
-	links := payload["share_links"]
-	suite.Require().Len(links, 1)
-	suite.Equal(linkID.String(), links[0]["id"])
-	suite.NotContains(links[0], "token")
-	suite.NotContains(links[0], "share_url")
+	// Nothing that could open the link is kept
+	var left int
+	require.NoError(t, s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM share_links
+		WHERE id = $1 AND (key_encrypted IS NOT NULL OR owner_link_encrypted IS NOT NULL)`, revoked).Scan(&left))
+	require.Zero(t, left)
 }
 
-func (suite *ShareLinksHandlerTestSuite) TestGetSharedNote() {
-	app := fiber.New()
-	app.Get("/share/:token", func(c *fiber.Ctx) error {
-		c.Locals("share_link_note_id", suite.noteID)
-		c.Locals("share_link_permission", "read")
-		return suite.handler.GetSharedNote(c)
-	})
+func TestRevokeShareLinkWithoutANewKey(t *testing.T) {
+	s := newShareLinksTest(t)
+	id, token := s.create(nil)
+	owner := s.userID
 
-	titleEnc := []byte("encrypted-title")
-	contentEnc := []byte("encrypted-content")
-	createdAt := time.Now().Add(-time.Hour)
-	updatedAt := time.Now()
+	_, _, s.userID = versionsTestNote(t)
+	status, _ := s.call("POST", "/share-links/"+id+"/revoke", nil)
+	require.Equal(t, 404, status, "another user's link")
+	s.userID = owner
 
-	noteRow := &MockRow{}
-	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "FROM notes")
-	}), suite.noteID).Return(noteRow).Once()
+	status, _ = s.call("POST", "/share-links/"+token+"/revoke", nil)
+	require.Equal(t, 400, status, "links are addressed by ID, not token")
+	status, _ = s.call("POST", "/share-links/"+id+"/revoke", nil)
+	require.Equal(t, 200, status)
+	status, _ = s.call("GET", "/share/"+token, nil)
+	require.Equal(t, 403, status)
+	_, note := s.call("GET", s.notePath(), nil)
+	require.Equal(t, float64(1), note["key_epoch"])
 
-	noteRow.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
-		if v, ok := args[0].(*[]byte); ok {
-			*v = titleEnc
-		}
-		if v, ok := args[1].(*[]byte); ok {
-			*v = contentEnc
-		}
-		if v, ok := args[2].(*time.Time); ok {
-			*v = createdAt
-		}
-		if v, ok := args[3].(*time.Time); ok {
-			*v = updatedAt
-		}
-	}).Return(nil).Once()
-	// No users lookup is mocked: the public endpoint must not read the owner's
-	// row, and an unexpected QueryRow fails the test (#876)
+	status, _ = s.call("PUT", "/share-links/"+id, fiber.Map{"expires_in": "1h"})
+	require.Equal(t, 404, status, "a revoked link can't be extended")
+}
 
-	req := httptest.NewRequest("GET", "/share/token123", nil)
-	req.Host = "example.com"
+func TestUpdateShareLinkExpiry(t *testing.T) {
+	s := newShareLinksTest(t)
+	id, token := s.create(fiber.Map{"expires_in": "1h"})
+	_, err := s.pool.Exec(context.Background(),
+		`UPDATE share_links SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, id)
+	require.NoError(t, err)
 
-	resp, err := app.Test(req, -1)
-	suite.Require().NoError(err)
-	suite.Equal(200, resp.StatusCode)
-
-	var payload map[string]interface{}
-	suite.Require().NoError(json.NewDecoder(resp.Body).Decode(&payload))
-	suite.Equal(suite.noteID.String(), payload["id"])
-	suite.Equal("read", payload["permission"])
-	suite.NotContains(payload, "shared_by")
-	suite.NotContains(payload, "created_by")
-	suite.Equal(true, payload["is_shared_access"])
+	status, _ := s.call("PUT", "/share-links/"+id, fiber.Map{"expires_in": "2y"})
+	require.Equal(t, 400, status)
+	status, _ = s.call("PUT", "/share-links/"+id, fiber.Map{"expires_in": "7d"})
+	require.Equal(t, 200, status)
+	status, _ = s.call("GET", "/share/"+token, nil)
+	require.Equal(t, 200, status)
 }
 
 func TestParseDuration(t *testing.T) {
 	cases := map[string]time.Duration{
 		"1h":  time.Hour,
 		"24h": 24 * time.Hour,
+		"1d":  24 * time.Hour,
 		"7d":  7 * 24 * time.Hour,
 		"30d": 30 * 24 * time.Hour,
 	}
-
 	for input, expected := range cases {
 		dur, err := parseDuration(input)
-		if err != nil {
-			t.Fatalf("expected no error for %s, got %v", input, err)
-		}
-		if dur != expected {
-			t.Fatalf("unexpected duration for %s: %v", input, dur)
-		}
+		require.NoError(t, err, input)
+		require.Equal(t, expected, dur, input)
 	}
-
-	if _, err := parseDuration("invalid"); err == nil {
-		t.Fatalf("expected error for invalid duration")
-	}
-}
-
-func (suite *ShareLinksHandlerTestSuite) TestGetNoteShareLinks_InvalidNoteID() {
-	app := fiber.New()
-	app.Get("/notes/:id/share-links", func(c *fiber.Ctx) error {
-		c.Locals("user_id", suite.userID)
-		return suite.handler.GetNoteShareLinks(c)
-	})
-
-	req := httptest.NewRequest("GET", "/notes/invalid/share-links", nil)
-	resp, err := app.Test(req)
-	suite.NoError(err)
-	suite.Equal(400, resp.StatusCode)
-}
-
-func (suite *ShareLinksHandlerTestSuite) TestGetNoteShareLinks_NoteNotFound() {
-	app := fiber.New()
-	app.Get("/notes/:id/share-links", func(c *fiber.Ctx) error {
-		c.Locals("user_id", suite.userID)
-		return suite.handler.GetNoteShareLinks(c)
-	})
-
-	mockRow := &MockRow{}
-	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "EXISTS") && contains(sql, "notes n")
-	}), suite.noteID, suite.userID).Return(mockRow)
-
-	mockRow.On("Scan", mock.Anything).Run(func(args mock.Arguments) {
-		if check, ok := args[0].(*bool); ok {
-			*check = false
-		}
-	}).Return(nil)
-
-	req := httptest.NewRequest("GET", "/notes/"+suite.noteID.String()+"/share-links", nil)
-	resp, err := app.Test(req)
-	suite.NoError(err)
-	suite.Equal(404, resp.StatusCode)
-}
-
-func (suite *ShareLinksHandlerTestSuite) TestGetNoteShareLinks_Success() {
-	app := fiber.New()
-	app.Get("/notes/:id/share-links", func(c *fiber.Ctx) error {
-		c.Locals("user_id", suite.userID)
-		return suite.handler.GetNoteShareLinks(c)
-	})
-
-	// Mock owner check
-	mockRow := &MockRow{}
-	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "EXISTS") && contains(sql, "notes n")
-	}), suite.noteID, suite.userID).Return(mockRow)
-
-	mockRow.On("Scan", mock.Anything).Run(func(args mock.Arguments) {
-		if check, ok := args[0].(*bool); ok {
-			*check = true
-		}
-	}).Return(nil)
-
-	// Mock share links query
-	mockRows := &MockRows{}
-	suite.mockDB.On("Query", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "FROM share_links") && contains(sql, "WHERE note_id")
-	}), suite.noteID).Return(mockRows, nil)
-
-	mockRows.On("Next").Return(false)
-
-	req := httptest.NewRequest("GET", "/notes/"+suite.noteID.String()+"/share-links", nil)
-	resp, err := app.Test(req)
-	suite.NoError(err)
-	suite.Equal(200, resp.StatusCode)
-
-	var result map[string]interface{}
-	err = json.NewDecoder(resp.Body).Decode(&result)
-	suite.NoError(err)
-	suite.NotNil(result["share_links"])
-}
-
-// hashRow answers a RETURNING token_hash query
-func hashRow(hash string, err error) *MockRow {
-	row := &MockRow{}
-	row.On("Scan", mock.Anything).Run(func(args mock.Arguments) {
-		if v, ok := args[0].(*string); ok && err == nil {
-			*v = hash
-		}
-	}).Return(err)
-	return row
-}
-
-func (suite *ShareLinksHandlerTestSuite) shareLinkApp() *fiber.App {
-	app := fiber.New()
-	withUser := func(h fiber.Handler) fiber.Handler {
-		return func(c *fiber.Ctx) error {
-			c.Locals("user_id", suite.userID)
-			return h(c)
-		}
-	}
-	app.Delete("/share-links/:id", withUser(suite.handler.RevokeShareLink))
-	app.Put("/share-links/:id", withUser(suite.handler.UpdateShareLink))
-	return app
-}
-
-func (suite *ShareLinksHandlerTestSuite) TestRevokeShareLink_ByID() {
-	linkID := uuid.New()
-	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "SET is_active = false") && contains(sql, "WHERE id = $1") &&
-			contains(sql, "RETURNING token_hash")
-	}), linkID, suite.userID).Return(hashRow("stored-hash", nil)).Once()
-
-	// Redis may be down in unit tests; the handler logs and carries on
-	resp, err := suite.shareLinkApp().Test(httptest.NewRequest("DELETE", "/share-links/"+linkID.String(), nil), 10000)
-	suite.Require().NoError(err)
-	suite.Equal(200, resp.StatusCode)
-
-	var payload map[string]interface{}
-	suite.Require().NoError(json.NewDecoder(resp.Body).Decode(&payload))
-	suite.Equal("Share link revoked successfully", payload["message"])
-	suite.mockDB.AssertExpectations(suite.T())
-}
-
-func (suite *ShareLinksHandlerTestSuite) TestRevokeShareLink_NotFound() {
-	linkID := uuid.New()
-	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "UPDATE share_links")
-	}), linkID, suite.userID).Return(hashRow("", pgx.ErrNoRows)).Once()
-
-	resp, err := suite.shareLinkApp().Test(httptest.NewRequest("DELETE", "/share-links/"+linkID.String(), nil))
-	suite.Require().NoError(err)
-	suite.Equal(404, resp.StatusCode)
-}
-
-func (suite *ShareLinksHandlerTestSuite) TestRevokeShareLink_RejectsTokenInPath() {
-	// The old API took the token; IDs are UUIDs now
-	resp, err := suite.shareLinkApp().Test(httptest.NewRequest("DELETE", "/share-links/some-token", nil))
-	suite.Require().NoError(err)
-	suite.Equal(400, resp.StatusCode)
-}
-
-func (suite *ShareLinksHandlerTestSuite) TestUpdateShareLink_ByID() {
-	linkID := uuid.New()
-	suite.mockDB.On("QueryRow", mock.Anything, mock.MatchedBy(func(sql string) bool {
-		return contains(sql, "UPDATE share_links") && contains(sql, "WHERE id = $1") &&
-			contains(sql, "RETURNING token_hash")
-	}), linkID, suite.userID, mock.Anything, "write").Return(hashRow("stored-hash", nil)).Once()
-
-	req := httptest.NewRequest("PUT", "/share-links/"+linkID.String(), bytes.NewBufferString(`{"expires_in":"1h","permission":"write"}`))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := suite.shareLinkApp().Test(req, 10000)
-	suite.Require().NoError(err)
-	suite.Equal(200, resp.StatusCode)
-
-	var payload map[string]interface{}
-	suite.Require().NoError(json.NewDecoder(resp.Body).Decode(&payload))
-	suite.Equal("Share link updated successfully", payload["message"])
-	suite.mockDB.AssertExpectations(suite.T())
-}
-
-func TestShareLinksHandlerTestSuite(t *testing.T) {
-	suite.Run(t, new(ShareLinksHandlerTestSuite))
+	_, err := parseDuration("invalid")
+	require.Error(t, err)
 }

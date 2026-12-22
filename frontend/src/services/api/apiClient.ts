@@ -29,7 +29,7 @@ export class ApiError extends Error {
 
 /**
  * Endpoints where a 401 means "wrong password or code", not "session expired":
- * the public auth endpoints, plus backup-code regeneration, which re-checks the
+ * the public auth endpoints, share links, plus backup-code regeneration, which re-checks the
  * password.
  */
 const PUBLIC_ENDPOINTS = [
@@ -38,6 +38,7 @@ const PUBLIC_ENDPOINTS = [
   '/auth/registration',
   '/auth/mfa/verify',
   '/auth/password/',
+  '/share/',
   '/auth/mfa/backup-codes/regenerate',
 ]
 

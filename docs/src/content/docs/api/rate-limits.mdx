@@ -55,7 +55,7 @@ Adjust numbers in `middleware/rate_limit.go` if your deployment demands differen
     `DELETE /account` and `GET /account/export` use the Tier 3 `ImportExportLimiter`.
 </TabItem>
   <TabItem label="Share Links">
-    `POST /notes/:id/share-links` → Tier 2 (create), `GET /share/:token` → Tier 2 (public).
+    `POST /notes/:id/share-links` → Tier 2 (create), `GET` and `POST /share/:token` → Tier 2 (public).
 </TabItem>
 </Tabs>
 

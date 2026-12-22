@@ -16,32 +16,14 @@ func newTestShareLinkService(t *testing.T) (*ShareLinkService, *miniredis.Minire
 	return NewShareLinkService(client), minidb
 }
 
-func TestGenerateToken(t *testing.T) {
-	seen := make(map[string]struct{})
-	for i := 0; i < 5; i++ {
-		token, err := GenerateToken()
-		if err != nil {
-			t.Fatalf("GenerateToken returned error: %v", err)
-		}
-		if len(token) == 0 {
-			t.Fatalf("expected non-empty token")
-		}
-		if _, exists := seen[token]; exists {
-			t.Fatalf("token should be unique, saw duplicate %q", token)
-		}
-		seen[token] = struct{}{}
-	}
-}
-
 func TestShareLinkCacheLifecycle(t *testing.T) {
 	service, minidb := newTestShareLinkService(t)
 	ctx := context.Background()
 	token := "abc123"
 	cache := ShareLinkCache{
-		NoteID:     "note-1",
-		Permission: "read",
-		ExpiresAt:  time.Now().Add(time.Hour),
-		MaxUses:    5,
+		NoteID:    "note-1",
+		ExpiresAt: time.Now().Add(time.Hour),
+		MaxUses:   5,
 	}
 
 	if err := service.CacheShareLink(ctx, token, cache); err != nil {
@@ -90,9 +72,9 @@ func TestInvalidateNoteShareLinks(t *testing.T) {
 	ctx := context.Background()
 
 	entries := map[string]ShareLinkCache{
-		"token1": {NoteID: "note-a", Permission: "read"},
-		"token2": {NoteID: "note-b", Permission: "write"},
-		"token3": {NoteID: "note-a", Permission: "write"},
+		"token1": {NoteID: "note-a"},
+		"token2": {NoteID: "note-b"},
+		"token3": {NoteID: "note-a"},
 	}
 	for token, data := range entries {
 		if err := service.CacheShareLink(ctx, token, data); err != nil {
@@ -116,7 +98,7 @@ func TestRefreshTTL(t *testing.T) {
 	service, minidb := newTestShareLinkService(t)
 	ctx := context.Background()
 
-	cache := ShareLinkCache{NoteID: "note", Permission: "read"}
+	cache := ShareLinkCache{NoteID: "note"}
 	token := "refresh"
 	if err := service.CacheShareLink(ctx, token, cache); err != nil {
 		t.Fatalf("CacheShareLink returned error: %v", err)

@@ -26,6 +26,7 @@ import {
   Pin,
   History,
   FolderInput,
+  Link2,
 } from 'lucide-react'
 import {
   DropdownMenu,
@@ -51,6 +52,7 @@ import {
 import { Label } from '@/components/ui/label'
 import { SaveTemplateDialog } from './save-template-dialog'
 import { VersionHistoryDialog } from './version-history-dialog'
+import { ShareLinkDialog } from './share-link-dialog'
 // Temporarily disable collaboration bar to isolate post-login crash
 import { EncryptionUnlockDialog } from './encryption-unlock-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -105,6 +107,7 @@ export function NoteEditor() {
   const [newTagName, setNewTagName] = useState('')
   const [isSaveTemplateOpen, setIsSaveTemplateOpen] = useState(false)
   const [isHistoryOpen, setIsHistoryOpen] = useState(false)
+  const [isShareOpen, setIsShareOpen] = useState(false)
   const [isUnlockDialogOpen, setIsUnlockDialogOpen] = useState(false)
   // Whether the tab was unlocked the last time a note was set up (see below)
   const wasUnlockedRef = useRef(false)
@@ -598,8 +601,8 @@ export function NoteEditor() {
             {saveStatus === 'saved' && 'Saved'}
             {saveStatus === 'error' && 'Save failed'}
           </span>
-          {/* No Share button: only the owner has the note's key, so
-              collaborators could not read it (#837). */}
+          {/* Links are in the menu. No button for sharing with a person yet:
+              nothing gives them the note's key (#837). */}
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -611,6 +614,16 @@ export function NoteEditor() {
               <DropdownMenuItem onClick={handleDuplicate} disabled={isDraft}>
                 <Copy className="h-4 w-4 mr-2" />
                 Duplicate
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={isDraft}
+                onClick={() => {
+                  // Whoever opens the link gets the note as it is saved
+                  void settleSaves().then(() => setIsShareOpen(true))
+                }}
+              >
+                <Link2 className="h-4 w-4 mr-2" />
+                Share by link
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => setIsSaveTemplateOpen(true)}>
                 <FileText className="h-4 w-4 mr-2" />
@@ -729,12 +742,20 @@ export function NoteEditor() {
       />
 
       {selectedNote && !isDraft && (
-        <VersionHistoryDialog
-          noteId={selectedNote.id}
-          open={isHistoryOpen}
-          onOpenChange={setIsHistoryOpen}
-          current={{ title, content: displayContent }}
-        />
+        <>
+          <ShareLinkDialog
+            key={selectedNote.id}
+            noteId={selectedNote.id}
+            open={isShareOpen}
+            onOpenChange={setIsShareOpen}
+          />
+          <VersionHistoryDialog
+            noteId={selectedNote.id}
+            open={isHistoryOpen}
+            onOpenChange={setIsHistoryOpen}
+            current={{ title, content: displayContent }}
+          />
+        </>
       )}
 
       <EncryptionUnlockDialog
