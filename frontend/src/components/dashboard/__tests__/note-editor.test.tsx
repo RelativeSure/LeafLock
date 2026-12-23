@@ -146,7 +146,7 @@ describe('NoteEditor', () => {
     const contentArea = screen.getByTestId('rich-text-editor').querySelector('textarea')
     fireEvent.change(contentArea!, { target: { value: 'Auto Save Test content' } })
 
-    await vi.advanceTimersByTimeAsync(600)
+    await vi.advanceTimersByTimeAsync(1100)
     await Promise.resolve()
 
     // Plaintext: the store encrypts it with the note's key
@@ -307,7 +307,7 @@ describe('NoteEditor', () => {
     vi.useFakeTimers()
 
     fireEvent.change(screen.getByDisplayValue('Test Note'), { target: { value: 'Renamed' } })
-    await vi.advanceTimersByTimeAsync(600)
+    await vi.advanceTimersByTimeAsync(1100)
     await Promise.resolve()
 
     expect(mockUpdateNote).toHaveBeenCalledWith(
@@ -347,7 +347,7 @@ describe('NoteEditor', () => {
       vi.useFakeTimers()
 
       fireEvent.change(screen.getByPlaceholderText('Add Title'), { target: { value: 'Draft' } })
-      await vi.advanceTimersByTimeAsync(600)
+      await vi.advanceTimersByTimeAsync(1100)
 
       expect(mockSaveDraftNote).toHaveBeenCalledWith(
         'draft-abc',
@@ -360,7 +360,7 @@ describe('NoteEditor', () => {
       const { rerender } = await renderEditor({ expectDecrypt: false })
       vi.useFakeTimers()
       fireEvent.change(screen.getByPlaceholderText('Add Title'), { target: { value: 'Typed' } })
-      await vi.advanceTimersByTimeAsync(600)
+      await vi.advanceTimersByTimeAsync(1100)
       expect(mockSaveDraftNote).toHaveBeenCalled()
 
       // The store now selects the created note; its stored title is older
@@ -479,7 +479,10 @@ describe('NoteEditor', () => {
       await renderEditor()
       typeInBody('Status check')
 
-      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Saving…'))
+      // Longer than AUTOSAVE_DELAY_MS
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Saving…'), {
+        timeout: 3000,
+      })
       finishSave?.()
       await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Saved'))
     })
@@ -489,7 +492,9 @@ describe('NoteEditor', () => {
       await renderEditor()
       typeInBody('Will fail')
 
-      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Save failed'))
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Save failed'), {
+        timeout: 3000,
+      })
     })
 
     it('duplicates the note through createNote', async () => {
@@ -525,7 +530,7 @@ describe('NoteEditor', () => {
       } as any)
     const type = async (title: string) => {
       fireEvent.change(screen.getByPlaceholderText('Add Title'), { target: { value: title } })
-      await act(() => vi.advanceTimersByTimeAsync(600))
+      await act(() => vi.advanceTimersByTimeAsync(1100))
     }
 
     beforeEach(() => {
@@ -553,7 +558,7 @@ describe('NoteEditor', () => {
       expect(mockUpdateNote).toHaveBeenCalledTimes(1)
 
       fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }))
-      await act(() => vi.advanceTimersByTimeAsync(600))
+      await act(() => vi.advanceTimersByTimeAsync(1100))
       expect(mockUpdateNote).toHaveBeenCalledTimes(2)
       expect(mockUpdateNote).toHaveBeenLastCalledWith(
         'note-1',

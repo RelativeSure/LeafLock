@@ -46,7 +46,14 @@ type apiUser struct {
 	creds string // login body
 }
 
+// newAPIFixture allows 10 times the normal requests: the MFA test needs more
+// than the normal limits allow.
 func newAPIFixture(t *testing.T) apiFixture {
+	t.Helper()
+	return newAPIFixtureWithLimits(t, appconfig.RateLimitModeRelaxed)
+}
+
+func newAPIFixtureWithLimits(t *testing.T, rateLimitMode string) apiFixture {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("needs the test database (make test-db-up)")
@@ -67,8 +74,7 @@ func newAPIFixture(t *testing.T) apiFixture {
 		AllowedOrigins: []string{"*"},
 		AuthSecret:     strings.Repeat("r", 32),
 		Environment:    "development",
-		// The MFA test makes more auth-tier requests than the normal limit allows
-		RateLimitMode: appconfig.RateLimitModeRelaxed,
+		RateLimitMode:  rateLimitMode,
 	}
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
 	setupRoutes(app, pool, rdb, cfg, time.Now(), appserver.NewReadyState(nil, cfg, rdb))
@@ -120,12 +126,17 @@ func (f apiFixture) user(t *testing.T, isAdmin bool) apiUser {
 		require.NoError(t, err)
 	}
 
+	return apiUser{id: id, token: f.login(t, creds), creds: creds}
+}
+
+func (f apiFixture) login(t *testing.T, creds string) string {
+	t.Helper()
 	var login struct {
 		Token string `json:"token"`
 	}
 	require.Equal(t, 200, f.do(t, "POST", "/auth/login", "", creds, &login))
 	require.NotEmpty(t, login.Token)
-	return apiUser{id: id, token: login.Token, creds: creds}
+	return login.Token
 }
 
 func (f apiFixture) notification(t *testing.T, userID uuid.UUID, title string) uuid.UUID {
@@ -135,6 +146,80 @@ func (f apiFixture) notification(t *testing.T, userID uuid.UUID, title string) u
 		INSERT INTO notifications (user_id, type, title, message, metadata)
 		VALUES ($1, 'system', $2, 'message', '{"k":"v"}') RETURNING id`, userID, title).Scan(&id))
 	return id
+}
+
+// All requests come from one address, like people in one office (#853).
+func TestRateLimitsAPI(t *testing.T) {
+	const wrong = `{"email":"nobody@example.com","password":"Wrong-Passw0rd!"}`
+
+	t.Run("a user who reaches a limit doesn't stop the others", func(t *testing.T) {
+		f := newAPIFixtureWithLimits(t, appconfig.RateLimitModeStandard)
+		busy, other := f.user(t, false), f.user(t, false)
+		for range 100 {
+			require.Equal(t, 200, f.do(t, "GET", "/tags", busy.token, "", nil))
+		}
+		require.Equal(t, 429, f.do(t, "GET", "/tags", busy.token, "", nil))
+		require.Equal(t, 200, f.do(t, "GET", "/tags", other.token, "", nil))
+	})
+
+	t.Run("signed-in requests are counted per user, not per address", func(t *testing.T) {
+		f := newAPIFixtureWithLimits(t, appconfig.RateLimitModeStandard)
+		u := f.user(t, false)
+		f.mr.FlushAll()
+		u.token = f.login(t, u.creds)
+		for _, path := range []string{"/tags", "/settings", "/collaborations", "/account/export"} {
+			require.Equal(t, 200, f.do(t, "GET", path, u.token, "", nil), path)
+		}
+		require.Equal(t, 400, f.do(t, "POST", "/auth/mfa/disable", u.token, `{"code":"000000"}`, nil))
+		f.do(t, "POST", "/notes/"+uuid.NewString()+"/share-links", u.token, "{}", nil)
+		for _, tier := range []string{"standardCRUD", "lightweight", "collaboration", "importExport", "auth", "shareLinkCreate"} {
+			require.True(t, f.mr.Exists("rl:"+tier+":user:"+u.id.String()), tier)
+		}
+	})
+
+	t.Run("20 people can sign in at the same time of day", func(t *testing.T) {
+		f := newAPIFixtureWithLimits(t, appconfig.RateLimitModeStandard)
+		u := f.user(t, false)
+		for range 20 {
+			f.login(t, u.creds)
+		}
+	})
+
+	t.Run("10 failed logins stop the address", func(t *testing.T) {
+		f := newAPIFixtureWithLimits(t, appconfig.RateLimitModeStandard)
+		u := f.user(t, false)
+		for range 10 {
+			require.Equal(t, 401, f.do(t, "POST", "/auth/login", "", wrong, nil))
+		}
+		require.Equal(t, 429, f.do(t, "POST", "/auth/login", "", wrong, nil))
+		require.Equal(t, 429, f.do(t, "POST", "/auth/login", "", u.creds, nil))
+	})
+
+	t.Run("successful logins have a limit too", func(t *testing.T) {
+		f := newAPIFixtureWithLimits(t, appconfig.RateLimitModeStandard)
+		u := f.user(t, false) // signs in once
+		for range 59 {
+			f.login(t, u.creds)
+		}
+		require.Equal(t, 429, f.do(t, "POST", "/auth/login", "", u.creds, nil))
+	})
+
+	t.Run("10 wrong MFA codes stop the address", func(t *testing.T) {
+		f := newAPIFixtureWithLimits(t, appconfig.RateLimitModeStandard)
+		const code = `{"session_token":"none","code":"000000"}`
+		for range 10 {
+			require.Equal(t, 401, f.do(t, "POST", "/auth/mfa/verify", "", code, nil))
+		}
+		require.Equal(t, 429, f.do(t, "POST", "/auth/mfa/verify", "", code, nil))
+	})
+
+	t.Run("20 links that don't exist stop the address", func(t *testing.T) {
+		f := newAPIFixtureWithLimits(t, appconfig.RateLimitModeStandard)
+		for range 20 {
+			require.Equal(t, 404, f.do(t, "GET", "/share/"+uuid.NewString(), "", "", nil))
+		}
+		require.Equal(t, 429, f.do(t, "GET", "/share/"+uuid.NewString(), "", "", nil))
+	})
 }
 
 func TestProfileAPI(t *testing.T) {

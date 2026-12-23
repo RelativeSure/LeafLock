@@ -134,4 +134,4 @@ LeafLock creates no default admin account. Promote a user directly in PostgreSQL
 - **401 on every request after a deploy**: `AUTH_SECRET` changed, Redis was flushed, or it was the first deploy with `users.session_epoch`, which refuses sessions made before it. Users must log in again. While old backends still run during that deploy, logins they serve are refused as well, and password resets they serve don't end other sessions: repeat such a reset afterwards.
 - **403 `ACCOUNT_LOCKED`**: wait 15 minutes, or run `UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = '<uuid>';`
 - **WebSocket closes immediately**: the `token` query parameter is missing or expired, or the user has no access to `note_id`. If it closes later, look at the [close code](/api/websocket/#connecting).
-- **429 on login**: see the auth tier in [Rate Limits](/api/rate-limits/); counters are stored in Redis as `rl:<tier>:<ip>`.
+- **429 on login**: see the auth tier in [Rate Limits](/api/rate-limits/); counters are stored in Redis as `rl:login:<ip>` and `rl:loginFailure:<ip>`.

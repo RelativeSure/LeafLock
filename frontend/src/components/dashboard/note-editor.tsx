@@ -56,6 +56,12 @@ const timestampTitle = () =>
     minute: '2-digit',
   })
 
+/**
+ * How long typing must pause before the note is saved. One second also keeps a tab under 60 saves
+ * a minute; the server allows a user 100 requests a minute (#853).
+ */
+const AUTOSAVE_DELAY_MS = 1000
+
 const saveErrorMessage = (error: unknown) => {
   if (error instanceof OldKeyRefusedError) {
     return 'Not saved: the server returned an older key. Copy your text to keep it.'
@@ -472,7 +478,7 @@ export function NoteEditor() {
     const timeoutId = window.setTimeout(() => {
       if (pendingSaveRef.current === snap) pendingSaveRef.current = null
       void runSaveRef.current?.(snap, false)
-    }, 500)
+    }, AUTOSAVE_DELAY_MS)
     saveTimeoutRef.current = timeoutId
     return () => {
       clearTimeout(timeoutId)

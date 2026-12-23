@@ -174,31 +174,31 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	app.Get("/swagger", swaggerUIHandler)
 	app.Get("/swagger/openapi.json", swaggerJSONHandler)
 
-	// Authentication routes (public) - Tier 1: Strictest rate limiting
+	// Authentication routes (public)
 	api.Post("/auth/register", rateLimits.RegisterLimiter, authHandler.Register)
-	api.Post("/auth/login", rateLimits.AuthLimiter, authHandler.Login)
+	api.Post("/auth/login", rateLimits.LoginLimiter, rateLimits.LoginFailureLimiter, authHandler.Login)
 	api.Post("/auth/logout", authHandler.RequireSession, authHandler.Logout)
 	api.Get("/auth/registration", rateLimits.LightweightLimiter, authHandler.GetRegistrationStatus)
 
-	// Password reset routes (public) - Tier 1: Strictest rate limiting
-	api.Post("/auth/password/reset-request", rateLimits.AuthLimiter, authHandler.RequestPasswordReset)
-	api.Get("/auth/password/reset-verify", rateLimits.AuthLimiter, authHandler.VerifyResetToken)
-	api.Post("/auth/password/reset-confirm", rateLimits.AuthLimiter, authHandler.ConfirmPasswordReset)
+	// Password reset routes (public)
+	api.Post("/auth/password/reset-request", rateLimits.PasswordResetLimiter, authHandler.RequestPasswordReset)
+	api.Get("/auth/password/reset-verify", rateLimits.PasswordResetLimiter, authHandler.VerifyResetToken)
+	api.Post("/auth/password/reset-confirm", rateLimits.PasswordResetLimiter, authHandler.ConfirmPasswordReset)
 
 	// Protected routes: the session check is attached per route. A Group with an
 	// empty prefix would register it as Use() on all of /api/v1, which also
 	// blocks public routes registered later (e.g. /share/:token) and turns
 	// unknown paths into 401 instead of 404.
 	protected := authedRouter{r: api, auth: []fiber.Handler{rateLimits.AuthFailureLimiter, authHandler.RequireSession}}
-	// MFA routes - Tier 5: Lightweight for status checks, Tier 1 for verification
+	// MFA routes
 	protected.Get("/auth/mfa/status", rateLimits.LightweightLimiter, authHandler.GetMFAStatus)
 	protected.Post("/auth/mfa/setup", rateLimits.AuthLimiter, authHandler.BeginMFASetup)
 	protected.Post("/auth/mfa/enable", rateLimits.AuthLimiter, authHandler.EnableMFA)
 	protected.Post("/auth/mfa/disable", rateLimits.AuthLimiter, authHandler.DisableMFA)
 	protected.Post("/auth/mfa/backup-codes/regenerate", rateLimits.AuthLimiter, authHandler.RegenerateBackupCodes)
-	api.Post("/auth/mfa/verify", rateLimits.MFAVerifyLimiter, authHandler.VerifyMFA) // Public endpoint
+	api.Post("/auth/mfa/verify", rateLimits.MFAVerifyLimiter, rateLimits.MFAVerifyFailureLimiter, authHandler.VerifyMFA) // Public endpoint
 
-	// Notes routes - Tier 4: Standard CRUD
+	// Notes routes
 	// Note: Specific routes MUST come before generic /:id routes to avoid route shadowing
 	protected.Get("/notes", rateLimits.StandardCRUDLimiter, notesHandler.GetNotes)
 	protected.Get("/notes/trash", rateLimits.StandardCRUDLimiter, notesHandler.GetTrash)
@@ -222,20 +222,20 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	protected.Delete("/notes/:id/permanent", rateLimits.StandardCRUDLimiter, notesHandler.PermanentlyDeleteNote)
 	protected.Post("/notes/:id/pin", rateLimits.StandardCRUDLimiter, notesHandler.TogglePin)
 
-	// Tags routes - Tier 4: Standard CRUD
+	// Tags routes
 	protected.Get("/tags", rateLimits.StandardCRUDLimiter, tagsHandler.GetTags)
 	protected.Post("/tags", rateLimits.StandardCRUDLimiter, tagsHandler.CreateTag)
 	protected.Delete("/tags/:id", rateLimits.StandardCRUDLimiter, tagsHandler.DeleteTag)
 	protected.Post("/notes/:id/tags", rateLimits.StandardCRUDLimiter, tagsHandler.AssignTagToNote)
 	protected.Delete("/notes/:id/tags/:tag_id", rateLimits.StandardCRUDLimiter, tagsHandler.RemoveTagFromNote)
 
-	// Folders routes - Tier 4: Standard CRUD
+	// Folders routes
 	protected.Get("/folders", rateLimits.StandardCRUDLimiter, foldersHandler.GetFolders)
 	protected.Post("/folders", rateLimits.StandardCRUDLimiter, foldersHandler.CreateFolder)
 	protected.Delete("/folders/:id", rateLimits.StandardCRUDLimiter, foldersHandler.DeleteFolder)
 	protected.Post("/notes/:id/folder", rateLimits.StandardCRUDLimiter, foldersHandler.MoveNoteToFolder)
 
-	// Templates routes - Tier 4: Standard CRUD
+	// Templates routes
 	protected.Get("/templates", rateLimits.StandardCRUDLimiter, templatesHandler.GetTemplates)
 	protected.Get("/templates/:id", rateLimits.StandardCRUDLimiter, templatesHandler.GetTemplate)
 	protected.Post("/templates", rateLimits.StandardCRUDLimiter, templatesHandler.CreateTemplate)
@@ -243,7 +243,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	protected.Delete("/templates/:id", rateLimits.StandardCRUDLimiter, templatesHandler.DeleteTemplate)
 	protected.Post("/templates/:id/use", rateLimits.StandardCRUDLimiter, templatesHandler.UseTemplate)
 
-	// Collaboration routes - Tier 4: Collaboration limits
+	// Collaboration routes
 	protected.Post("/notes/:id/share", rateLimits.CollaborationLimiter, collabHandler.ShareNote)
 	protected.Get("/notes/:id/collaborators", rateLimits.CollaborationLimiter, collabHandler.GetCollaborators)
 	protected.Post("/notes/:id/share/recipient", rateLimits.CollaborationLimiter, collabHandler.FindRecipient)
@@ -252,27 +252,27 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	protected.Delete("/notes/:id/lost-access/:userId", rateLimits.CollaborationLimiter, collabHandler.DismissLostAccess)
 	protected.Get("/collaborations", rateLimits.CollaborationLimiter, collabHandler.GetSharedNotes)
 
-	// Share link routes (protected) - Tier 2: Aggressive limiting for share link creation
+	// Share link routes (protected)
 	protected.Post("/notes/:id/share-links", rateLimits.ShareLinkCreateLimiter, shareLinksHandler.CreateShareLink)
 	protected.Get("/notes/:id/share-links", rateLimits.StandardCRUDLimiter, shareLinksHandler.GetNoteShareLinks)
 	protected.Get("/share-links", rateLimits.StandardCRUDLimiter, shareLinksHandler.GetAllUserShareLinks)
 	protected.Post("/share-links/:id/revoke", rateLimits.StandardCRUDLimiter, shareLinksHandler.RevokeShareLink)
 	protected.Put("/share-links/:id", rateLimits.StandardCRUDLimiter, shareLinksHandler.UpdateShareLink)
 
-	// Public share link route (no authentication required) - Tier 2: Aggressive limiting
+	// Public share link route (no authentication required)
 	shareLinkAccess := middleware.ShareLinkMiddleware(db, handlerCrypto, rdb)
-	api.Get("/share/:token", rateLimits.ShareLinkPublicLimiter, shareLinkAccess, shareLinksHandler.GetSharedNote)
+	api.Get("/share/:token", rateLimits.ShareViewLimiter, rateLimits.ShareViewFailureLimiter, shareLinkAccess, shareLinksHandler.GetSharedNote)
 	// POST carries the password of a protected link in its body
-	api.Post("/share/:token", rateLimits.ShareLinkPublicLimiter, shareLinkAccess, shareLinksHandler.GetSharedNote)
+	api.Post("/share/:token", rateLimits.ShareViewLimiter, rateLimits.ShareViewFailureLimiter, shareLinkAccess, shareLinksHandler.GetSharedNote)
 
-	// Settings routes - Tier 5: Lightweight
+	// Settings routes
 	protected.Get("/settings", rateLimits.LightweightLimiter, settingsHandler.GetSettings)
 	protected.Put("/settings", rateLimits.StandardCRUDLimiter, settingsHandler.UpdateSettings)
 
-	// Profile routes - Tier 5: Lightweight
+	// Profile routes
 	protected.Get("/profile", rateLimits.LightweightLimiter, profileHandler.GetProfile)
 
-	// Notification routes - Tier 5: Lightweight
+	// Notification routes
 	protected.Get("/notifications", rateLimits.LightweightLimiter, notificationsHandler.GetNotifications)
 	protected.Get("/notifications/unread-count", rateLimits.LightweightLimiter, notificationsHandler.GetUnreadCount)
 	protected.Post("/notifications/read-all", rateLimits.StandardCRUDLimiter, notificationsHandler.MarkAllAsRead)
@@ -282,14 +282,14 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	protected.Post("/notifications/:user_id", rateLimits.StandardCRUDLimiter, authHandler.RequireAdminMiddleware, notificationsHandler.CreateNotification)
 	protected.Delete("/notifications/:id", rateLimits.StandardCRUDLimiter, notificationsHandler.DeleteNotification)
 
-	// Account management routes - Tier 3: Heavy operations
+	// Account management routes
 	protected.Delete("/account", rateLimits.ImportExportLimiter, accountHandler.DeleteAccount)
 	protected.Get("/account/keys", rateLimits.LightweightLimiter, accountHandler.GetKeys)
 	protected.Put("/account/keys", rateLimits.StandardCRUDLimiter, accountHandler.SetKeys)
 	protected.Put("/account/key-pair", rateLimits.StandardCRUDLimiter, accountHandler.SetKeyPair)
 	protected.Get("/account/export", rateLimits.ImportExportLimiter, accountHandler.ExportData)
 
-	// Audit log routes - Tier 5: Lightweight (user's own logs)
+	// Audit log routes
 	protected.Get("/audit-logs", rateLimits.LightweightLimiter, auditLogHandler.GetUserAuditLogs)
 
 	// WebSocket endpoint

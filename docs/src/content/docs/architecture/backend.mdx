@@ -76,17 +76,9 @@ setupRoutes(app, ...)`}
   language="go"
 />
 
-## Rate-Limit Tiers
+## Rate Limits
 
-`middleware/rate_limit.go` builds Redis-backed limiters from the shared connection:
-
-- **Tier 1** (`AuthLimiter`, `RegisterLimiter`, `MFAVerifyLimiter`): brute-force protection, 10 or fewer attempts per five minutes.
-- **Tier 2** (`ShareLinkPublicLimiter`, `ShareLinkCreateLimiter`): throttles token enumeration and creation abuse.
-- **Tier 3** (`ImportExportLimiter`): account deletion and account export.
-- **Tier 4** (`StandardCRUDLimiter`, `CollaborationLimiter`): note CRUD and collaborator management.
-- **Tier 5** (`LightweightLimiter`): profile reads and MFA status checks.
-
-Rate-limit counters are keyed `rl:<tier>:<ip>` using `utils.ClientIP(c)`.
+`middleware/rate_limit.go` builds the limiters on the shared Redis connection, one counter per tier. Routes that need a session count per user (`rl:<tier>:user:<user id>`). Login, MFA codes, password reset, registration and shared links count per address (`rl:<tier>:<ip>`, from `utils.ClientIP(c)`). [Rate Limits](/api/rate-limits/) has the numbers.
 
 ## Handler Modules
 
