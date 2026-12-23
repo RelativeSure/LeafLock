@@ -6,7 +6,13 @@ import {
 } from '@/services/api'
 import { createAccessProof, encryptContactKey, encryptNoteKeyFor } from '@/lib/encryption-utils'
 import { useAuthStore } from '@/stores/authStore'
-import { checkRecipient, confirmAccess, getKeyWithAccess } from '@/stores/contactKeys'
+import {
+  checkRecipient,
+  confirmAccess,
+  getKeyWithAccess,
+  getProofContext,
+} from '@/stores/contactKeys'
+import { checkNoteKey } from '@/stores/knownNoteKeys'
 import { getOwnNote, removeAccess, retryIfChanged } from '@/stores/noteKeyRotation'
 import { useNotesStore } from '@/stores/notesStore'
 import { ensureUnlocked } from '@/stores/unlockStore'
@@ -26,7 +32,7 @@ export async function getPeople(
     getOwnNote(noteId),
     socialService.getSharing(noteId),
   ])
-  const current = { noteId, keyEpoch: note.keyEpoch ?? 0 }
+  const current = await getProofContext(note)
   const people = await Promise.all(
     collaborators.map(async (person) => ({
       ...person,
@@ -54,17 +60,17 @@ export async function shareNoteWith(
       await confirmAccess([unconfirmed])
       accepted = publicKey
     }
+    const keyId = await checkNoteKey(note)
     const { keyEncrypted, senderPublicKey } = await encryptNoteKeyFor(note, publicKey)
-    const keyEpoch = note.keyEpoch ?? 0
     await socialService.shareNote(noteId, {
       user_email: email,
       permission,
       key_encrypted: keyEncrypted,
       recipient_public_key: publicKey,
       sender_public_key: senderPublicKey,
-      key_epoch: keyEpoch,
+      key_epoch: note.keyEpoch ?? 0,
       contact_key_encrypted: await encryptContactKey(email, publicKey),
-      access_proof: await createAccessProof({ noteId, keyEpoch, email }, publicKey),
+      access_proof: await createAccessProof({ noteId, keyId, email }, publicKey),
     })
   })
 }

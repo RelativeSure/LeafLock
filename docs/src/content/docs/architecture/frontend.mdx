@@ -51,6 +51,7 @@ Zustand stores in `stores/`:
 | `notesStore.ts` | Notes (still encrypted), folders, the selected note, folder or tag |
 | `noteIndexStore.ts` | Decrypted titles and content, used for note links, backlinks and the graph; emptied on lock |
 | `unlockStore.ts` | Unlock prompt state, `ensureUnlocked()`, `lockNow()` |
+| `knownNoteKeys.ts` | The newest key this browser has seen for each note, in `localStorage`, encrypted with the account key; stays after a logout |
 | `settingsStore.ts`, `templatesStore.ts` | User settings and templates |
 | `trashWithUndo.ts`, `moveToFolder.ts` | Actions: trash with an undo toast, move one note |
 

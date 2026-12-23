@@ -16,6 +16,11 @@ import (
 // XChaCha20-Poly1305: 24-byte nonce, key, 16-byte tag.
 const encryptedKeySize = 24 + 32 + 16
 
+// personKeySize is a note key encrypted for a collaborator with crypto_box:
+// 24-byte nonce, 16-byte tag, key, and 20 bytes that say which note and key
+// epoch it is for.
+const personKeySize = 24 + 16 + 32 + 20
+
 const (
 	errInvalidKey        = "key_encrypted is not a base64 encrypted key"
 	errInvalidContactKey = "contact_key_encrypted is not a base64 encrypted key"
@@ -27,6 +32,12 @@ const (
 func decodeKey(encoded string) ([]byte, bool) {
 	key, err := base64.StdEncoding.DecodeString(encoded)
 	return key, err == nil && len(key) == encryptedKeySize
+}
+
+// decodePersonKey decodes a note key encrypted for a collaborator.
+func decodePersonKey(encoded string) ([]byte, bool) {
+	key, err := base64.StdEncoding.DecodeString(encoded)
+	return key, err == nil && len(key) == personKeySize
 }
 
 // encodeKey returns the key as base64, or nil (JSON null) when there is none.
@@ -265,7 +276,7 @@ func (r *KeyRotation) decode() (*decodedRotation, error) {
 		d.senderKey = key
 	}
 	for _, person := range r.Collaborators {
-		if d.collaborators[person.UserID], ok = decodeKey(person.KeyEncrypted); !ok {
+		if d.collaborators[person.UserID], ok = decodePersonKey(person.KeyEncrypted); !ok {
 			return nil, errors.New(errInvalidKey)
 		}
 		if d.proofs[person.UserID], ok = decodeKey(person.AccessProof); !ok {

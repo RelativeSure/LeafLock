@@ -23,6 +23,7 @@ import {
   encryptNoteChanges,
 } from '@/lib/encryption-utils'
 import { isSharedWithMe } from '@/lib/note-access'
+import { checkNoteKey } from '@/stores/knownNoteKeys'
 import { ensureUnlocked } from '@/stores/unlockStore'
 import { logger } from '@/lib/logger'
 
@@ -386,6 +387,8 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         encryptionVersion: ENCRYPTION_VERSION,
         userId: user.id,
       })
+      // The key made here, whatever the server answered
+      await checkNoteKey({ ...created, ...encrypted, keyEpoch: 1, senderPublicKey: null })
 
       // Folder and tag membership are set through their own endpoints.
       const tags = note.tags ?? []
@@ -486,6 +489,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         if (!base) throw new Error('Note not found')
         for (let left = 2; ; left--) {
           try {
+            await checkNoteKey(base)
             const encrypted = await encryptNoteChanges(base, { title, content })
             const saved = await contentService.updateNote(
               id,
@@ -849,6 +853,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         contentService.getNoteVersion(noteId, versionNumber),
         contentService.getNote(noteId),
       ])
+      await checkNoteKey(current)
       const plain = await decryptNoteWithStoredKey(version)
       const { title = '', content = '' } = await encryptNoteChanges(current, plain)
       await contentService.restoreNoteVersion(noteId, versionNumber, {

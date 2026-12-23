@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
-import { openUnlocked, unique, writeNote } from './helpers'
+import { api, openNote, openUnlocked, toast, unique, writeNote } from './helpers'
 
 // #837: a read-only link. The key is in the part after #, which never reaches
 // the server; revoking a link gives the note a new key.
@@ -29,6 +29,20 @@ const createLink = async (page: Page, fill: { password?: string; uses?: string }
   await expect(box).toHaveValue(/\/share\/[\w-]{43}#[\w-]{43}$/)
   await expect(box).not.toHaveValue(before)
   return box.inputValue()
+}
+
+const checkAccessibility = async (page: Page) => {
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(
+      (t) => document.documentElement.classList.toggle('dark', t === 'dark'),
+      theme
+    )
+    await page.waitForTimeout(400)
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze()
+    expect.soft(violations.map((v) => `${theme}: ${v.id} ${v.nodes[0]?.target}`)).toEqual([])
+  }
 }
 
 test('a link opens the note without an account until it is revoked', async ({ page, browser }) => {
@@ -185,17 +199,7 @@ test('asks before a link it cannot confirm gets a new key', async ({ page, brows
   await expect(suspects).toContainText(start(old))
   await expect(suspects).toContainText(start(elsewhere))
   await expect(suspects).not.toContainText(start(kept))
-  for (const theme of ['dark', 'light']) {
-    await page.evaluate(
-      (t) => document.documentElement.classList.toggle('dark', t === 'dark'),
-      theme
-    )
-    await page.waitForTimeout(400)
-    const { violations } = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-      .analyze()
-    expect.soft(violations.map((v) => `${theme}: ${v.id} ${v.nodes[0]?.target}`)).toEqual([])
-  }
+  await checkAccessibility(page)
   await prompt.getByRole('button', { name: 'Cancel' }).click()
   await expect(prompt).toBeHidden()
 
@@ -226,4 +230,61 @@ test('asks before a link it cannot confirm gets a new key', async ({ page, brows
   await guest.goto(kept)
   await expect(guest.getByText('secret')).toBeVisible()
   await visitor.close()
+})
+
+// #1005. After a link is revoked, the server answers with the note as it was
+// before: the old key, which someone with the link still has.
+test('asks before an old key of a note is used again', async ({ page }) => {
+  test.setTimeout(90_000)
+  type StoredNote = Record<string, unknown> & { id: string }
+  const title = unique('Rolled back')
+  await newNote(page, title, 'before')
+  const dialog = await openDialog(page)
+  const listed = page.waitForResponse((res) => /\/share-links$/.test(res.url()))
+  await createLink(page)
+  const id = /notes\/([\w-]+)\/share-links/.exec((await listed).url())?.[1] ?? ''
+  const before = await api<StoredNote>(page, `/notes/${id}`)
+  expect(before.key_epoch).toBe(1)
+  await dialog.getByRole('button', { name: 'Revoke link' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke link' }).click()
+  await expect(toast(page, 'Link revoked')).toBeVisible()
+  expect((await api<StoredNote>(page, `/notes/${id}`)).key_epoch).toBe(2)
+
+  const notesPath = /\/api\/v1\/notes(\/[\w-]+)?$/
+  await page.route(notesPath, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    const json = await response.json()
+    const old = (note: StoredNote) => (note.id === id ? { ...note, ...before } : note)
+    return route.fulfill({
+      response,
+      json: json.notes ? { ...json, notes: json.notes.map(old) } : old(json),
+    })
+  })
+  const saves: number[] = []
+  page.on('request', (req) => {
+    if (req.method() === 'PUT' && req.url().endsWith(id)) saves.push(req.postDataJSON().key_epoch)
+  })
+  await openUnlocked(page)
+  await openNote(page, title)
+
+  const editor = page.locator('.ProseMirror').first()
+  const prompt = page.getByRole('alertdialog', { name: 'Use an older key for this note?' })
+  await editor.press('End')
+  await page.keyboard.type(' private')
+  await expect(prompt).toContainText(title)
+  await checkAccessibility(page)
+  await prompt.getByRole('button', { name: 'Cancel' }).click()
+  await expect(toast(page, 'Not saved: the server returned an older key')).toBeVisible()
+  expect(saves).toEqual([])
+
+  // The user can accept it, as after a restore from a backup. This server still
+  // has the new key, so the save ends up with that one.
+  await page.unroute(notesPath)
+  await editor.press('End')
+  await page.keyboard.type(' text')
+  await prompt.getByRole('button', { name: 'Use older key' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 })
+  expect(saves).toEqual([1, 2])
+  await expect(prompt).toBeHidden()
 })

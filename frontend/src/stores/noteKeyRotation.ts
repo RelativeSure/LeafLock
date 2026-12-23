@@ -10,6 +10,7 @@ import {
 } from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
 import { confirmAccess, findUnconfirmed, readLinks } from '@/stores/contactKeys'
+import { checkNoteKey, rememberOwnKey } from '@/stores/knownNoteKeys'
 import { useNotesStore } from '@/stores/notesStore'
 
 /**
@@ -67,10 +68,10 @@ export async function removeAccess(
       await send()
       return false
     }
-    const keyEpoch = note.keyEpoch ?? 0
-    const unconfirmed = await findUnconfirmed({ noteId, keyEpoch }, staying)
+    const keyId = await checkNoteKey(note)
+    const unconfirmed = await findUnconfirmed({ noteId, keyId }, staying)
     const { parts, unconfirmed: unknownLinks } = await readLinks(
-      { noteId, keyEpoch },
+      { noteId, keyId },
       links.filter((link) => link.is_active && link.id !== lost.linkId)
     )
     await confirmAccess(
@@ -84,12 +85,11 @@ export async function removeAccess(
       parts.map(({ id, secret }) => ({ id, secret })),
       staying.map(({ userId, publicKey }) => ({ userId, publicKey }))
     )
-    // The server counts key_epoch up by one with the new key
     const collaborators = await Promise.all(
       staying.map(async ({ userId, email, publicKey }, i) => ({
         user_id: userId,
         key_encrypted: next.people[i].keyEncrypted,
-        access_proof: await createAccessProof({ noteId, keyEpoch: keyEpoch + 1, email }, publicKey),
+        access_proof: await createAccessProof({ noteId, keyId: next.keyId, email }, publicKey),
         contact_key_encrypted: accepted.has(email)
           ? await encryptContactKey(email, publicKey)
           : undefined,
@@ -99,7 +99,7 @@ export async function removeAccess(
       parts.map(async ({ id, token }, i) => ({
         id,
         key_encrypted: next.links[i].keyEncrypted,
-        access_proof: await createLinkProof({ noteId, keyEpoch: keyEpoch + 1 }, token),
+        access_proof: await createLinkProof({ noteId, keyId: next.keyId }, token),
       }))
     )
     await send({
@@ -111,6 +111,8 @@ export async function removeAccess(
       collaborators,
       sender_public_key: next.senderPublicKey,
     })
+    // The server counts key_epoch up by one with the new key
+    await rememberOwnKey(noteId, (note.keyEpoch ?? 1) + 1, next.keyId)
     return true
   })
   if (!rotated) return

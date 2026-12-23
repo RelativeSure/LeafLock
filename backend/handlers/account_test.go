@@ -307,7 +307,7 @@ func (suite *AccountHandlerTestSuite) TestExportData_Success() {
 
 	mockNotesRows.On("Next").Return(true).Once()
 	mockNotesRows.On("Next").Return(false).Once()
-	mockNotesRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+	mockNotesRows.On("Scan", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 		if id, ok := args[0].(*uuid.UUID); ok {
 			*id = noteID
 		}

@@ -36,7 +36,7 @@ The server stores and returns ciphertext only. `title_encrypted` and `content_en
 | `GET /notes` | `{notes}`: the user's notes, still encrypted, each with `key_encrypted`, `version`, `folder_id`, its tag names in `tags`, `is_shared` if another account has access, and `has_lost_access` if someone lost it in a password reset |
 | `POST /notes` | `{title_encrypted, content_encrypted, key_encrypted, encryption_version, is_pinned, pinned_order}`; returns `{note}` |
 | `GET /notes/:id/versions` | `{versions}`; see [note history rules](#note-history) |
-| `GET /notes/:id/versions/:version` | One version's ciphertext and its `key_encrypted` |
+| `GET /notes/:id/versions/:version` | One version's ciphertext, its `key_encrypted` and `key_epoch` |
 | `POST /notes/:id/versions/:version` | Restores that version. Body: `{title_encrypted, content_encrypted}`, the version's text encrypted again with the note's current key |
 
 ### Note history

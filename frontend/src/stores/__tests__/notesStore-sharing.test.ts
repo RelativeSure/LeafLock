@@ -2,8 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { contentService, organizationService, socialService } from '@/services/api'
 import type { Note } from '@/services/api/types'
 import { DecryptionError } from '@/lib/encryption-utils'
+import { checkNoteKey, OldKeyRefusedError } from '@/stores/knownNoteKeys'
 import { NoteConflictError, useNotesStore } from '@/stores/notesStore'
 
+vi.mock('@/stores/knownNoteKeys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/stores/knownNoteKeys')>()),
+  checkNoteKey: vi.fn(async (note: { keyEpoch?: number }) => `key${note.keyEpoch}`),
+  rememberOwnKey: vi.fn(),
+}))
 vi.mock('@/lib/encryption-utils', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/encryption-utils')>()),
   encryptNoteChanges: vi.fn(
@@ -70,6 +76,19 @@ describe('saving a note others can change', () => {
     get.mockResolvedValue({ ...note, keyEncrypted: 'k2', keyEpoch: 2, version: 6 })
     await store().updateNote('n1', { content: 'mine' })
     expect(inStore()).toMatchObject({ content: 'k2(mine)', keyEncrypted: 'k2', version: 7 })
+  })
+
+  it('sends nothing when the user refuses the key the server answers with', async () => {
+    serverVersion = 6
+    get.mockResolvedValue({ ...note, keyEncrypted: 'old', keyEpoch: 2, version: 6 })
+    vi.mocked(checkNoteKey)
+      .mockResolvedValueOnce('k1')
+      .mockRejectedValueOnce(new OldKeyRefusedError())
+    await expect(store().updateNote('n1', { content: 'mine' })).rejects.toBeInstanceOf(
+      OldKeyRefusedError
+    )
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(inStore()).toMatchObject({ keyEncrypted: 'k1', content: 'c' })
   })
 
   it('reports a conflict when the text changed, and leaves the store as it was', async () => {

@@ -199,7 +199,7 @@ func (h *CollaborationHandler) ShareNote(c *fiber.Ctx) error {
 	if !validPermission(req.Permission) {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid permission"})
 	}
-	key, ok := decodeKey(req.KeyEncrypted)
+	key, ok := decodePersonKey(req.KeyEncrypted)
 	if !ok {
 		return c.Status(400).JSON(fiber.Map{"error": errInvalidKey})
 	}
