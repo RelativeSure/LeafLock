@@ -3,9 +3,12 @@ import { ApiClient } from './apiClient'
 
 /** One frame on /ws (`backend/websocket/messages.go`). */
 export interface LiveMessage {
-  type: 'welcome' | 'presence' | 'hello' | 'state' | 'edit' | 'saved'
+  type: 'welcome' | 'presence' | 'hello' | 'state' | 'edit' | 'saved' | 'cursor'
   /** Set by the server: the connection that sent it. In a welcome, one's own. */
   connection_id?: string
+  /** Set by the server: who sent it, and whether they own the note. */
+  user_id?: string
+  from_owner?: boolean
   /** The only connection that gets it. Without it, all others on the note do. */
   to?: string
   content?: unknown

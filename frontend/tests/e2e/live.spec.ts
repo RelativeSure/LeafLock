@@ -1,5 +1,6 @@
+import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
-import { openNote, openUnlocked, toast, unique } from './helpers'
+import { account, openNote, openUnlocked, toast, unique } from './helpers'
 import {
   body,
   closeDialog,
@@ -70,6 +71,37 @@ test('two people type in a note at the same time', async ({ page, browser }) => 
     await expect(body(p)).toHaveText('friend-text middle owner-text')
   }
 
+  // Each sees who else is there, and their cursor
+  const names = [account().email, friend.email]
+  const seen = [
+    [page, names[1]],
+    [friend.page, names[0]],
+  ] as const
+  for (const [p, other] of seen) {
+    await expect(p.locator('.live-caret')).toHaveAttribute('data-name', other.split('@')[0])
+  }
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(
+      (t) => document.documentElement.classList.toggle('dark', t === 'dark'),
+      theme
+    )
+    await page.waitForTimeout(400)
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze()
+    expect.soft(violations.map((v) => `${theme}: ${v.id} ${v.nodes[0]?.target}`)).toEqual([])
+    await page.screenshot({ path: test.info().outputPath(`people-${theme}.png`) })
+  }
+  for (const [p, other] of seen) {
+    await p.getByRole('button', { name: `Also here: ${other}` }).click()
+    await expect(p.getByRole('menuitem', { name: other })).toBeVisible()
+    await p.keyboard.press('Escape')
+    await expect(p.getByRole('menu')).toBeHidden()
+  }
+  // Outside the text, there is no cursor to show
+  await expect(page.locator('.live-caret')).toHaveCount(0)
+  await body(page).press('End')
+
   // Undo takes back only one's own text
   await page.keyboard.press('ControlOrMeta+z')
   await expect(body(friend.page)).toHaveText(/^friend-text middle(?! owner-text)/)
@@ -100,7 +132,7 @@ test('two people type in a note at the same time', async ({ page, browser }) => 
   expect(urls.length).toBeGreaterThan(1)
   expect(urls.every((url) => /\/ws\?ticket=[^&]+$/.test(url))).toBe(true)
   expect(frames.length).toBeGreaterThan(4)
-  for (const text of ['owner-text', 'friend-text', 'middle', title]) {
+  for (const text of ['owner-text', 'friend-text', 'middle', title, ...names]) {
     expect(frames.some((frame) => frame.includes(text))).toBe(false)
   }
   await friend.close()
@@ -118,6 +150,8 @@ test('a reader sees the text change, and may type once allowed', async ({ page, 
   await typeAtEnd(page, ' two')
   await expect(body(friend.page)).toHaveText('one two')
   await expect(friend.page.locator('[contenteditable="true"]')).toHaveCount(0)
+  const friendIsHere = page.getByRole('button', { name: `Also here: ${friend.email}` })
+  await expect(friendIsHere).toBeVisible()
 
   // No reload and no change of window: the connection says so
   await openDialog(page)
@@ -138,6 +172,7 @@ test('a reader sees the text change, and may type once allowed', async ({ page, 
   await expect(toast(friend.page, 'no longer shared with you')).toBeVisible()
   await expect(friend.page.getByText(title, { exact: true })).toHaveCount(0)
   await closeDialog(page)
+  await expect(friendIsHere).toBeHidden()
   await typeAtEnd(page, ' four')
   await expect(saved(page)).toBeVisible()
   await openUnlocked(page)

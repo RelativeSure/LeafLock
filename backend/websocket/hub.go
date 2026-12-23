@@ -40,6 +40,7 @@ type Connection struct {
 	// CanEdit is false for read-only collaborators; their changes are dropped
 	// (#891). It and KeyEpoch don't change: recheck ends the connection instead.
 	CanEdit  bool
+	IsOwner  bool
 	KeyEpoch int
 	Conn     *websocket.Conn
 	Send     chan []byte
@@ -406,6 +407,7 @@ func (h *Hub) relay(conn *Connection, msg WSMessage) error {
 		NoteID:       conn.NoteID.String(),
 		UserID:       conn.UserID.String(),
 		ConnectionID: conn.ID,
+		FromOwner:    conn.IsOwner,
 		To:           msg.To,
 		Content:      msg.Content,
 	}, conn.ID)

@@ -170,6 +170,8 @@ func TestNoteChangedChecksWithoutWaitingForTheInterval(t *testing.T) {
 	f.set(func() { f.permission = nil })
 	f.hub.NoteChanged(note)
 	requireClosedWith(t, changed, fastws.ClosePolicyViolation)
+	// The client gets the close message just before the hub lets go of it
+	f.requireReturned(t)
 	require.Equal(t, []string{f.owner.String()}, f.hub.GetConnectedUsers(note))
 	require.NoError(t, unchanged.WriteJSON(WSMessage{Type: "cursor"}))
 }

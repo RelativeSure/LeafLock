@@ -78,6 +78,7 @@ func HandleWebSocket(c *websocket.Conn, hub *Hub, db database.Database, sessionA
 		UserID:     userID,
 		NoteID:     noteID,
 		CanEdit:    access.canEdit,
+		IsOwner:    access.isOwner,
 		KeyEpoch:   access.keyEpoch,
 		Conn:       c,
 		Send:       make(chan []byte, sendBufferSize),
@@ -199,6 +200,7 @@ func (conn *Connection) sendClose(code int, reason string) {
 type noteAccess struct {
 	allowed  bool
 	canEdit  bool
+	isOwner  bool
 	keyEpoch int
 }
 
@@ -225,6 +227,7 @@ func getNoteAccess(ctx context.Context, db database.Database, noteID, userID uui
 	return noteAccess{
 		allowed:  isOwner || permission != nil,
 		canEdit:  isOwner || (permission != nil && *permission == "write"),
+		isOwner:  isOwner,
 		keyEpoch: keyEpoch,
 	}, nil
 }
@@ -265,9 +268,9 @@ func (conn *Connection) recheck(ctx context.Context, hub *Hub, db database.Datab
 			log.Printf("WebSocket closed: %d checks in a row failed: %v", failed, err)
 			closeCode, reason = websocket.CloseTryAgainLater, "session could not be checked"
 		}
-		// Out of the hub first: nothing sent after the change may still arrive.
-		// The read deadline stops the reader even if the client ignores the close
-		// message.
+		// The close message goes first, because leaving the hub makes the writer send
+		// one without a code. The read deadline stops the reader even if the client
+		// ignores the close message.
 		conn.sendClose(closeCode, reason)
 		hub.UnregisterConnection(conn)
 		_ = conn.Conn.SetReadDeadline(time.Now())

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type * as Y from 'yjs'
+import type { Awareness } from 'y-protocols/awareness'
+import * as Y from 'yjs'
 import {
   decryptNoteWithStoredKey,
   encryptNewNote,
@@ -10,7 +11,7 @@ import {
 import type { LiveMessage } from '@/services/api/liveService'
 import type { Note } from '@/types'
 import { moveCursor, readText, writeText, writeTitle } from '../live-document'
-import { LiveNote, type LiveSaveStatus, type LiveStatus } from '../live-note'
+import { LiveNote, type LiveSaveStatus, type LiveStatus, type Person } from '../live-note'
 
 // jsdom brings its own Uint8Array, but TextEncoder returns Node's, which libsodium
 // then refuses
@@ -52,7 +53,7 @@ class Server {
     return {
       send: (message: LiveMessage) => {
         if (!this.connections.includes(conn)) return
-        if (message.type !== 'hello' && !conn.canEdit) return
+        if (!['hello', 'cursor'].includes(message.type) && !conn.canEdit) return
         this.broadcast(conn, message)
       },
       close: () => this.drop(conn, 1000),
@@ -62,6 +63,10 @@ class Server {
   drop(conn: Connection, code: number) {
     if (!this.connections.includes(conn)) return
     this.connections = this.connections.filter((c) => c !== conn)
+    this.broadcast(conn, {
+      type: 'presence',
+      content: { status: 'offline', can_edit: conn.canEdit },
+    })
     queueMicrotask(() => conn.onClose(code))
   }
 
@@ -69,7 +74,7 @@ class Server {
     this.traffic.push(message)
     for (const conn of this.connections) {
       if (conn === from || (message.to && message.to !== conn.id)) continue
-      this.deliver(conn, { ...message, connection_id: from.id })
+      this.deliver(conn, { ...message, connection_id: from.id, user_id: `user-${from.id}` })
     }
   }
 
@@ -89,6 +94,8 @@ class Server {
 class Tab {
   stored: Note
   doc!: Y.Doc
+  awareness!: Awareness
+  people: Person[] = []
   status: LiveStatus = 'connecting'
   saveStatus: LiveSaveStatus = 'idle'
   hasConflict = false
@@ -127,10 +134,15 @@ class Tab {
           return server.note
         },
         isConflict: (error) => error instanceof Conflict,
+        describePerson: async (userId) => ({ userId, name: userId, color: '#000000' }),
         defaultTitle: () => `Untitled ${Math.random()}`,
       },
       {
-        onDocument: (doc) => (this.doc = doc),
+        onDocument: (doc, awareness) => {
+          this.doc = doc
+          this.awareness = awareness
+        },
+        onPeople: (people) => (this.people = people),
         onTitle: () => undefined,
         onStatus: (status) => (this.status = status),
         onSaveStatus: (status) => (this.saveStatus = status),
@@ -153,6 +165,22 @@ class Tab {
     const { title, content } = this.text
     const added = `<p>${paragraph}</p>`
     writeText(this.doc, { title, content: where === 'end' ? content + added : added + content })
+  }
+  /** Puts the cursor in the title's text; the editor does the same with the body. */
+  moveCursor(index: number) {
+    const title = this.doc.getMap('note').get('title') as Y.Text
+    const position = Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(title, index))
+    this.awareness.setLocalStateField('cursor', { anchor: position, head: position })
+  }
+  /** Where this tab shows the cursors of others. */
+  cursors() {
+    return [...this.awareness.states]
+      .filter(([client]) => client !== this.doc.clientID)
+      .map(([, { cursor }]) => {
+        if (!cursor) return null
+        const position = Y.createRelativePositionFromJSON(cursor.head)
+        return Y.createAbsolutePositionFromRelativePosition(position, this.doc)?.index
+      })
   }
   disconnect(code = 1006) {
     if (this.connection) this.server.drop(this.connection, code)
@@ -296,6 +324,98 @@ describe('LiveNote', () => {
     await wait(3000)
     expect([a.text.title, b.text.title]).toEqual([title, title])
     expect((await savedText()).title).toBe(title)
+  })
+
+  describe('cursors and people', () => {
+    const names = (tab: Tab) => tab.people.map((person) => person.name).sort()
+    const user = (tab: Tab) => `user-${tab.connection!.id}`
+
+    it('shows everyone to everyone, readers too, until they leave', async () => {
+      const [a, b, reader] = [open(), open(), open(false)]
+      await wait(500)
+      expect(names(a)).toEqual([user(b), user(reader)].sort())
+      expect(names(b)).toEqual([user(a), user(reader)].sort())
+      expect(names(reader)).toEqual([user(a), user(b)].sort())
+      const left = b.live.close()
+      await wait(100)
+      await left
+      expect(names(a)).toEqual([user(reader)])
+      expect(a.cursors()).toHaveLength(1)
+    })
+
+    it('shows a cursor, and keeps it in place while others type', async () => {
+      const [a, b] = [open(), open()]
+      await wait(500)
+      expect(b.cursors()).toEqual([null])
+      a.moveCursor(2)
+      await wait(300)
+      expect(b.cursors()).toEqual([2])
+      writeTitle(b.doc, 'My Plan')
+      await wait(300)
+      expect(b.cursors()).toEqual([5])
+    })
+
+    it('sends a moving cursor at most 5 times a second', async () => {
+      const [a] = [open(), open()]
+      await wait(500)
+      server.traffic = []
+      for (let i = 0; i < 50; i++) {
+        a.moveCursor(i % 4)
+        await wait(20)
+      }
+      expect(server.traffic.filter((m) => m.type === 'cursor').length).toBeLessThanOrEqual(5)
+    })
+
+    it('forgets everyone without a connection, and finds them again', async () => {
+      const [a, b] = [open(), open()]
+      await wait(500)
+      a.moveCursor(1)
+      await wait(300)
+      b.online = false
+      b.disconnect()
+      await wait(100)
+      expect([names(a), names(b), b.cursors()]).toEqual([[], [], []])
+      b.online = true
+      await wait(20_000)
+      expect([names(a), names(b), b.cursors()]).toEqual([[user(b)], [user(a)], [1]])
+    })
+
+    it('forgets a tab only after several minutes of silence', async () => {
+      const [a, b] = [open(), open()]
+      await wait(500)
+      await wait(600_000)
+      expect(names(a)).toEqual([user(b)])
+      server.connections = [a.connection!] // b's replica crashed
+      await wait(120_000)
+      expect(names(a)).toEqual([user(b)])
+      await wait(180_000)
+      expect(names(a)).toEqual([])
+    })
+
+    it('ignores a malformed cursor and one that claims to be someone else', async () => {
+      const [a, b, c] = [open(), open(), open()]
+      await wait(500)
+      c.moveCursor(3)
+      await wait(300)
+      const cipher = await openLiveCipher(server.note)
+      const { session } = a.live as unknown as { session: string }
+      const send = (header: object) => {
+        const json = new TextEncoder().encode(JSON.stringify(header))
+        const packed = new Uint8Array([0, 0, 0, json.length, ...json])
+        a.connection!.onMessage({
+          type: 'cursor',
+          connection_id: b.connection!.id,
+          user_id: user(b),
+          content: cipher.seal('cursor', session, packed),
+        })
+      }
+      send({ client: c.doc.clientID, cursor: null })
+      send({ client: a.doc.clientID, cursor: null })
+      send({ client: b.doc.clientID, cursor: { anchor: 7, head: { item: 'x' } } })
+      await wait(100)
+      expect(a.cursors().sort()).toEqual([3, null])
+      expect(a.status).toBe('live')
+    })
   })
 
   it('merges what was typed without a connection', async () => {

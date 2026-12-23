@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import type { Awareness } from 'y-protocols/awareness'
 import type * as Y from 'yjs'
 import { decryptNoteWithStoredKey, openLiveCipher } from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
 import { isReadOnly } from '@/lib/note-access'
-import { LiveNote, type LiveSaveStatus, type LiveStatus } from '@/live/live-note'
+import { LiveNote, type LiveSaveStatus, type LiveStatus, type Person } from '@/live/live-note'
+import { personDescriber } from '@/live/person'
 import { liveService } from '@/services/api/liveService'
+import { socialService } from '@/services/api/socialService'
+import { useAuthStore } from '@/stores/authStore'
 import { NoteConflictError, useNotesStore } from '@/stores/notesStore'
 import { onBeforeLock } from '@/stores/unlockStore'
 
@@ -32,6 +36,8 @@ const storedNote = (noteId: string) =>
 /** Edits a shared note together with others (#893). The document replaces the editor's text. */
 export function useLiveNote({ noteId, ...callbacks }: Options) {
   const [doc, setDoc] = useState<Y.Doc | null>(null)
+  const [awareness, setAwareness] = useState<Awareness | null>(null)
+  const [people, setPeople] = useState<Person[]>([])
   const [status, setStatus] = useState<LiveStatus>('connecting')
   const [hasConflict, setHasConflict] = useState(false)
   const liveRef = useRef<LiveNote | null>(null)
@@ -61,12 +67,19 @@ export function useLiveNote({ noteId, ...callbacks }: Options) {
           store.updateNote(noteId, { title: title.trim() || 'Untitled', content }, options),
         isConflict: (error) => error instanceof NoteConflictError,
         defaultTitle: () => callbacksRef.current.defaultTitle(),
+        describePerson: personDescriber({
+          ownId: useAuthStore.getState().user?.id,
+          ownerEmail: storedNote(noteId)?.ownerEmail,
+          getCollaborators: async () => socialService.getCollaborators(noteId),
+        }),
       },
       {
-        onDocument: whenShown((next: Y.Doc) => {
+        onDocument: whenShown((next: Y.Doc, nextAwareness: Awareness) => {
           setDoc(next)
+          setAwareness(nextAwareness)
           callbacksRef.current.onDocument(next)
         }),
+        onPeople: whenShown(setPeople),
         onTitle: whenShown((title: string) => callbacksRef.current.onTitle(title)),
         onStatus: whenShown(setStatus),
         onSaveStatus: whenShown((s: LiveSaveStatus) => callbacksRef.current.onSaveStatus(s)),
@@ -117,10 +130,12 @@ export function useLiveNote({ noteId, ...callbacks }: Options) {
         if (closing.get(noteId) === closed) closing.delete(noteId)
       })
       setDoc(null)
+      setAwareness(null)
+      setPeople([])
       setStatus('connecting')
       setHasConflict(false)
     }
   }, [noteId])
 
-  return { doc, status, hasConflict, liveRef }
+  return { doc, awareness, people, status, hasConflict, liveRef }
 }
