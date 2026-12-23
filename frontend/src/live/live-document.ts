@@ -4,10 +4,13 @@ import * as Y from 'yjs'
 import { liveNoteFormatting } from '@/components/dashboard/note-formatting'
 import { NoteLink } from '@/components/dashboard/note-link/note-link-extension'
 
-/** A note as a Yjs document: the body is an XML fragment, the title a text. */
+/**
+ * A note as a Yjs document. The body is an XML fragment. The title is a text
+ * inside a map, so that it can be edited together and also replaced as a whole.
+ */
 
 export const CONTENT_FIELD = 'content'
-const TITLE_FIELD = 'title'
+const NOTE_FIELD = 'note'
 
 export interface NoteText {
   title: string
@@ -17,12 +20,19 @@ export interface NoteText {
 const extensions = [...liveNoteFormatting, NoteLink]
 let schema: ReturnType<typeof getSchema> | null = null
 
+const titleText = (doc: Y.Doc) => doc.getMap<Y.Text | undefined>(NOTE_FIELD).get('title')
+
 export function readTitle(doc: Y.Doc): string {
-  return doc.getText(TITLE_FIELD).toString()
+  return titleText(doc)?.toString() ?? ''
 }
 
 export function onTitleChange(doc: Y.Doc, listener: (title: string) => void) {
-  doc.getText(TITLE_FIELD).observe(() => listener(readTitle(doc)))
+  doc.getMap(NOTE_FIELD).observeDeep(() => listener(readTitle(doc)))
+}
+
+/** When two people do this at the same time, one title wins. writeTitle() would keep both. */
+export function replaceTitle(doc: Y.Doc, title: string) {
+  doc.getMap(NOTE_FIELD).set('title', new Y.Text(title))
 }
 
 /** The title and the body as HTML, as the note is saved. */
@@ -54,8 +64,12 @@ export function writeTitle(doc: Y.Doc, title: string) {
   const current = readTitle(doc)
   if (title === current) return
   const { start, end } = sharedEnds(current, title)
+  const text = titleText(doc)
+  if (!text) {
+    replaceTitle(doc, title)
+    return
+  }
   doc.transact(() => {
-    const text = doc.getText(TITLE_FIELD)
     text.delete(start, current.length - start - end)
     text.insert(start, title.slice(start, title.length - end))
   })

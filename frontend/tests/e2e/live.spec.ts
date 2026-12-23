@@ -124,6 +124,8 @@ test('a reader sees the text change, and may type once allowed', async ({ page, 
   const row = dialog.getByRole('listitem').filter({ hasText: friend.email })
   await row.getByRole('combobox').click()
   await page.getByRole('option', { name: 'Can edit' }).click()
+  // Escape would close the list instead of the dialog while it is still open
+  await expect(row.getByRole('combobox')).toHaveText('Can edit')
   await expect(friend.page.locator('[contenteditable="true"]')).toHaveCount(1)
   await closeDialog(page)
   await typeAtEnd(friend.page, ' three')

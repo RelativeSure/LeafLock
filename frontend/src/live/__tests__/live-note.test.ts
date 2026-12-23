@@ -96,7 +96,6 @@ class Tab {
   overwritten = false
   errors: unknown[] = []
   online = true
-  private titles = 0
   live: LiveNote
   connection: Connection | undefined
 
@@ -128,7 +127,7 @@ class Tab {
           return server.note
         },
         isConflict: (error) => error instanceof Conflict,
-        defaultTitle: () => `Untitled ${++this.titles}`,
+        defaultTitle: () => `Untitled ${Math.random()}`,
       },
       {
         onDocument: (doc) => (this.doc = doc),
@@ -283,15 +282,20 @@ describe('LiveNote', () => {
     expect(first.text).toEqual(later.text)
   })
 
-  it('gives a note without a title the same title everywhere', async () => {
+  it('gives a note without a title one title, also when two people save at once', async () => {
     const [a, b] = [open(), open()]
     await wait(200)
     writeTitle(a.doc, '')
+    await wait(200)
+    a.type('from a')
+    b.type('from b')
+    await wait(5000)
+    const { title } = await savedText()
+    expect(title).toMatch(/^Untitled [\d.]+$/)
+    a.type('more')
     await wait(3000)
-    b.type('two')
-    await wait(3000)
-    expect([a.text.title, b.text.title]).toEqual(['Untitled 1', 'Untitled 1'])
-    expect((await savedText()).title).toBe('Untitled 1')
+    expect([a.text.title, b.text.title]).toEqual([title, title])
+    expect((await savedText()).title).toBe(title)
   })
 
   it('merges what was typed without a connection', async () => {

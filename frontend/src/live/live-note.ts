@@ -10,7 +10,7 @@ import {
   readText,
   readTitle,
   writeText,
-  writeTitle,
+  replaceTitle,
   type NoteText,
 } from './live-document'
 
@@ -723,7 +723,7 @@ export class LiveNote {
     const text = readText(doc)
     if (text.title.trim()) return text
     if (isSameText({ title: '', content: '' }, text)) return null
-    writeTitle(doc, this.backend.defaultTitle())
+    replaceTitle(doc, this.backend.defaultTitle())
     this.flush()
     return readText(doc)
   }
