@@ -32,6 +32,7 @@ func keysTestApp(pool *pgxpool.Pool) func(t *testing.T, as uuid.UUID, method, pa
 		app := fiber.New()
 		app.Use(func(c *fiber.Ctx) error {
 			c.Locals("user_id", as)
+			c.Locals("session_epoch", 1) // the column's default
 			return c.Next()
 		})
 		app.Get("/account/keys", account.GetKeys)
@@ -109,6 +110,35 @@ func TestKeyPairIsStoredOnce(t *testing.T) {
 	_, body := call(t, userID, "GET", "/account/keys", nil)
 	require.Equal(t, public, body["public_key"])
 	require.Equal(t, b64(testEncryptedKey), body["private_key_encrypted"])
+}
+
+// The session check passed before a password reset raised session_epoch (#1069).
+func TestKeysFromBeforeAPasswordResetAreRefused(t *testing.T) {
+	pool, _, userID := versionsTestNote(t)
+	call := keysTestApp(pool)
+	ctx := context.Background()
+	keys := fiber.Map{"account_key_encrypted": b64(testEncryptedKey)}
+	pair := fiber.Map{"public_key": b64(make([]byte, publicKeySize)), "private_key_encrypted": b64(testEncryptedKey)}
+	refused := func(path string, body fiber.Map) {
+		t.Helper()
+		status, answer := call(t, userID, "PUT", path, body)
+		require.Equal(t, 401, status)
+		require.Equal(t, "INVALID_TOKEN", answer["code"])
+	}
+
+	_, err := pool.Exec(ctx, `UPDATE users SET session_epoch = 2 WHERE id = $1`, userID)
+	require.NoError(t, err)
+	refused("/account/keys", keys)
+
+	// A login after the reset has stored the new account key
+	_, err = pool.Exec(ctx, `UPDATE users SET account_key_encrypted = $2 WHERE id = $1`, userID, testEncryptedKey)
+	require.NoError(t, err)
+	refused("/account/keys", keys)
+	refused("/account/key-pair", pair)
+
+	var stored bool
+	require.NoError(t, pool.QueryRow(ctx, `SELECT public_key IS NOT NULL FROM users WHERE id = $1`, userID).Scan(&stored))
+	require.False(t, stored)
 }
 
 func TestCreateNoteNeedsAnEncryptedKey(t *testing.T) {

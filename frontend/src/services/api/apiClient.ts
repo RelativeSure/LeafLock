@@ -29,8 +29,7 @@ export class ApiError extends Error {
 
 /**
  * Endpoints where a 401 means "wrong password or code", not "session expired":
- * the public auth endpoints, share links, plus backup-code regeneration, which re-checks the
- * password.
+ * the public auth endpoints and share links.
  */
 const PUBLIC_ENDPOINTS = [
   '/auth/login',
@@ -39,8 +38,13 @@ const PUBLIC_ENDPOINTS = [
   '/auth/mfa/verify',
   '/auth/password/',
   '/share/',
-  '/auth/mfa/backup-codes/regenerate',
 ]
+
+/**
+ * These need a session and also check the password. A 401 with INVALID_CREDENTIALS means a
+ * wrong password; any other 401 means the session has ended.
+ */
+const PASSWORD_CHECK_ENDPOINTS = ['/auth/mfa/enable', '/auth/mfa/backup-codes/regenerate']
 
 export function isPublicEndpoint(endpoint: string): boolean {
   return PUBLIC_ENDPOINTS.some((prefix) => endpoint.startsWith(prefix))
@@ -219,7 +223,9 @@ export class ApiClient {
     const message =
       body?.error || body?.message || raw || `HTTP ${response.status}: ${response.statusText}`
 
-    if (response.status === 401 && !isPublicEndpoint(endpoint)) {
+    const wrongPassword =
+      PASSWORD_CHECK_ENDPOINTS.includes(endpoint) && body?.code === 'INVALID_CREDENTIALS'
+    if (response.status === 401 && !isPublicEndpoint(endpoint) && !wrongPassword) {
       useAuthStore.getState().clearSession()
       safeRedirectToLogin()
       return new ApiError(message, 401, 'SESSION_EXPIRED', body)

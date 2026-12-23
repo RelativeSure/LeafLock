@@ -294,12 +294,13 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 
 	// WebSocket endpoint
 	// Browsers cannot set headers on a WebSocket upgrade, so the session token
-	// is passed as ?token= and validated here before upgrading.
+	// is passed as ?token= and validated here before upgrading. HandleWebSocket
+	// checks it again while the connection is open.
 	app.Use("/ws", rateLimits.AuthFailureLimiter, func(c *fiber.Ctx) error {
 		if !fiberws.IsWebSocketUpgrade(c) {
 			return fiber.ErrUpgradeRequired
 		}
-		userID, err := authService.ValidateSessionToken(c, c.Query("token"))
+		userID, err := authService.ValidateSessionToken(c.Context(), c.Query("token"))
 		if err != nil {
 			return fiber.ErrUnauthorized
 		}
@@ -308,7 +309,10 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	})
 
 	app.Get("/ws", fiberws.New(func(conn *fiberws.Conn) {
-		websocketpkg.HandleWebSocket(conn, hub, db)
+		token := conn.Query("token")
+		websocketpkg.HandleWebSocket(conn, hub, db, func(ctx context.Context) (bool, error) {
+			return authService.SessionActive(ctx, token)
+		})
 	}))
 }
 

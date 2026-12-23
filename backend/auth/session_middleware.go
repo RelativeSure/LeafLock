@@ -1,6 +1,9 @@
 package auth
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
@@ -16,11 +19,12 @@ func bearerToken(c *fiber.Ctx) string {
 	return strings.TrimSpace(header[7:])
 }
 
-// authenticate resolves a session token to an active user.
-func (h *Handler) authenticate(c *fiber.Ctx, token string) (uuid.UUID, bool, error) {
+// authenticate resolves a session token to the session of an active user, and
+// whether that user is an admin.
+func (h *Handler) authenticate(c *fiber.Ctx, token string) (*Session, bool, error) {
 	session, err := h.service.session.GetSession(c.Context(), token)
 	if err != nil {
-		return uuid.Nil, false, err
+		return nil, false, err
 	}
 
 	// Re-check the user on every request so deleted accounts, password resets
@@ -31,19 +35,21 @@ func (h *Handler) authenticate(c *fiber.Ctx, token string) (uuid.UUID, bool, err
 		`SELECT COALESCE(is_admin, false) FROM users WHERE id = $1 AND deleted_at IS NULL AND session_epoch = $2`,
 		session.UserID, session.SessionEpoch).Scan(&isAdmin)
 	if err != nil {
-		return uuid.Nil, false, err
+		return nil, false, err
 	}
-	return session.UserID, isAdmin, nil
+	return session, isAdmin, nil
 }
 
-func setAuthLocals(c *fiber.Ctx, userID uuid.UUID, isAdmin bool, token string) {
-	c.Locals("user_id", userID)
+func setAuthLocals(c *fiber.Ctx, session *Session, isAdmin bool, token string) {
+	c.Locals("user_id", session.UserID)
+	c.Locals("session_epoch", session.SessionEpoch)
 	c.Locals("is_admin", isAdmin)
 	c.Locals("token", token)
 }
 
 // RequireSession rejects requests without a valid LeafLock session token and
-// stores user_id (uuid.UUID), is_admin and token in the request locals.
+// stores user_id (uuid.UUID), session_epoch (int), is_admin and token in the
+// request locals.
 func (h *Handler) RequireSession(c *fiber.Ctx) error {
 	token := bearerToken(c)
 	if token == "" {
@@ -53,7 +59,7 @@ func (h *Handler) RequireSession(c *fiber.Ctx) error {
 		})
 	}
 
-	userID, isAdmin, err := h.authenticate(c, token)
+	session, isAdmin, err := h.authenticate(c, token)
 	if err != nil {
 		return c.Status(fiber.StatusUnauthorized).JSON(ErrorResponse{
 			Error: "Invalid or expired session",
@@ -61,7 +67,7 @@ func (h *Handler) RequireSession(c *fiber.Ctx) error {
 		})
 	}
 
-	setAuthLocals(c, userID, isAdmin, token)
+	setAuthLocals(c, session, isAdmin, token)
 	return c.Next()
 }
 
@@ -69,25 +75,39 @@ func (h *Handler) RequireSession(c *fiber.Ctx) error {
 // otherwise lets the request through anonymously.
 func (h *Handler) OptionalSession(c *fiber.Ctx) error {
 	if token := bearerToken(c); token != "" {
-		if userID, isAdmin, err := h.authenticate(c, token); err == nil {
-			setAuthLocals(c, userID, isAdmin, token)
+		if session, isAdmin, err := h.authenticate(c, token); err == nil {
+			setAuthLocals(c, session, isAdmin, token)
 		}
 	}
 	return c.Next()
 }
 
-// ValidateSessionToken resolves a session token to a user ID. Used by
-// transports that cannot send headers, such as the WebSocket upgrade.
-func (s *Service) ValidateSessionToken(c *fiber.Ctx, token string) (uuid.UUID, error) {
-	session, err := s.session.GetSession(c.Context(), token)
+// ValidateSessionToken resolves a session token to a user ID, for the
+// WebSocket, which can't send headers. The error is ErrSessionEnded unless
+// Redis or the database failed.
+func (s *Service) ValidateSessionToken(ctx context.Context, token string) (uuid.UUID, error) {
+	session, err := s.session.GetSession(ctx, token)
 	if err != nil {
 		return uuid.Nil, err
 	}
-	var exists bool
-	if err := s.db.QueryRow(c.Context(),
+	var valid bool
+	if err := s.db.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL AND session_epoch = $2)`,
-		session.UserID, session.SessionEpoch).Scan(&exists); err != nil || !exists {
-		return uuid.Nil, fiber.ErrUnauthorized
+		session.UserID, session.SessionEpoch).Scan(&valid); err != nil {
+		return uuid.Nil, fmt.Errorf("failed to check the session's user: %w", err)
+	}
+	if !valid {
+		return uuid.Nil, ErrSessionEnded
 	}
 	return session.UserID, nil
+}
+
+// SessionActive reports whether the token still opens a session. An error
+// means Redis or the database failed, so the answer is unknown.
+func (s *Service) SessionActive(ctx context.Context, token string) (bool, error) {
+	_, err := s.ValidateSessionToken(ctx, token)
+	if errors.Is(err, ErrSessionEnded) {
+		return false, nil
+	}
+	return err == nil, err
 }

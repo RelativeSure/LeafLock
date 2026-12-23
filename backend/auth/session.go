@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -23,6 +24,10 @@ const (
 	sessionPrefix    = "session:"
 	mfaSessionPrefix = "mfa_session:"
 )
+
+// ErrSessionEnded means the token opens no valid session. Any other error means
+// the session could not be checked.
+var ErrSessionEnded = errors.New("session ended")
 
 // SessionManager handles session operations
 type SessionManager struct {
@@ -87,7 +92,8 @@ func (sm *SessionManager) CreateSession(ctx context.Context, userID uuid.UUID, i
 	return session, token, nil
 }
 
-// GetSession retrieves a session by token
+// GetSession retrieves a session by token. The error is ErrSessionEnded unless
+// Redis failed.
 func (sm *SessionManager) GetSession(ctx context.Context, token string) (*Session, error) {
 	tokenHash := sm.hashToken(token)
 	redisKey := sessionPrefix + tokenHash
@@ -95,7 +101,7 @@ func (sm *SessionManager) GetSession(ctx context.Context, token string) (*Sessio
 	// Get encrypted session from Redis
 	encryptedData, err := sm.redis.Get(ctx, redisKey).Bytes()
 	if err == redis.Nil {
-		return nil, fmt.Errorf("session not found or expired")
+		return nil, fmt.Errorf("%w: session not found or expired", ErrSessionEnded)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to get session: %w", err)
@@ -104,19 +110,19 @@ func (sm *SessionManager) GetSession(ctx context.Context, token string) (*Sessio
 	// Decrypt session
 	sessionData, err := sm.crypto.DecryptBytes(encryptedData)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decrypt session: %w", err)
+		return nil, fmt.Errorf("%w: failed to decrypt session: %w", ErrSessionEnded, err)
 	}
 
 	// Unmarshal session
 	var session Session
 	if err := json.Unmarshal(sessionData, &session); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal session: %w", err)
+		return nil, fmt.Errorf("%w: failed to unmarshal session: %w", ErrSessionEnded, err)
 	}
 
 	// Check expiration
 	if time.Now().UTC().After(session.ExpiresAt) {
 		_ = sm.DeleteSession(ctx, token) // Clean up expired session
-		return nil, fmt.Errorf("session expired")
+		return nil, fmt.Errorf("%w: session expired", ErrSessionEnded)
 	}
 
 	return &session, nil

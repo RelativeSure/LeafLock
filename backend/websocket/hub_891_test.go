@@ -49,7 +49,8 @@ func TestTwoTabsOfOneUserBothReceiveAndOutliveEachOther(t *testing.T) {
 	noteID, userID := uuid.New(), uuid.New()
 	tab1 := &Connection{ID: "tab1", UserID: userID, NoteID: noteID, Send: make(chan []byte, 8)}
 	tab2 := &Connection{ID: "tab2", UserID: userID, NoteID: noteID, Send: make(chan []byte, 8)}
-	other := &Connection{ID: "other", UserID: uuid.New(), NoteID: noteID, CanEdit: true, Send: make(chan []byte, 8)}
+	other := &Connection{ID: "other", UserID: uuid.New(), NoteID: noteID, Send: make(chan []byte, 8)}
+	other.CanEdit.Store(true)
 	addForTest(hub, tab1, tab2, other)
 
 	require.Len(t, hub.GetConnectedUsers(noteID), 2, "one entry per user, not per tab")
@@ -67,8 +68,9 @@ func TestTwoTabsOfOneUserBothReceiveAndOutliveEachOther(t *testing.T) {
 func TestReadOnlyCollaboratorCannotRelayEdits(t *testing.T) {
 	hub := NewHub()
 	noteID := uuid.New()
-	reader := &Connection{ID: "reader", UserID: uuid.New(), NoteID: noteID, CanEdit: false, Send: make(chan []byte, 8)}
-	owner := &Connection{ID: "owner", UserID: uuid.New(), NoteID: noteID, CanEdit: true, Send: make(chan []byte, 8)}
+	reader := &Connection{ID: "reader", UserID: uuid.New(), NoteID: noteID, Send: make(chan []byte, 8)}
+	owner := &Connection{ID: "owner", UserID: uuid.New(), NoteID: noteID, Send: make(chan []byte, 8)}
+	owner.CanEdit.Store(true)
 	addForTest(hub, reader, owner)
 
 	hub.relay(reader, WSMessage{Type: "edit", Content: "x"})
@@ -135,7 +137,7 @@ func TestWebSocketEndToEnd(t *testing.T) {
 		c.Locals("user_id", id)
 		return c.Next()
 	})
-	app.Get("/ws", fiberws.New(func(c *fiberws.Conn) { HandleWebSocket(c, hub, db) }))
+	app.Get("/ws", fiberws.New(func(c *fiberws.Conn) { HandleWebSocket(c, hub, db, alwaysActive) }))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	go func() { _ = app.Listener(ln) }()

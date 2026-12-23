@@ -123,5 +123,5 @@ All jobs use `context.Context` timeouts and emit structured logs through `utils`
 - Broadcasts fan out only to users with entries in the `collaborations` table; share-link viewers are excluded deliberately.
 
 <Aside type="caution">
-WebSocket traffic bypasses HTTP CSRF checks. Authorization depends on the `token` query parameter (validated before the upgrade in `routes.go`) and database membership.
+WebSocket traffic bypasses HTTP CSRF checks. Authorization depends on the `token` query parameter (validated before the upgrade in `routes.go`) and database membership. Both are checked again every 30 seconds while the connection is open.
 </Aside>

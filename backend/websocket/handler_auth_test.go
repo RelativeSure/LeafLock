@@ -35,13 +35,16 @@ func startWSServer(t *testing.T, db database.Database) (*Hub, string) {
 		}
 		return c.Next()
 	})
-	app.Get("/ws", fiberws.New(func(c *fiberws.Conn) { HandleWebSocket(c, hub, db) }))
+	app.Get("/ws", fiberws.New(func(c *fiberws.Conn) { HandleWebSocket(c, hub, db, alwaysActive) }))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	go func() { _ = app.Listener(ln) }()
 	t.Cleanup(func() { _ = app.Shutdown() })
 	return hub, "ws://" + ln.Addr().String() + "/ws"
 }
+
+// alwaysActive is the session check of a session that never ends.
+func alwaysActive(context.Context) (bool, error) { return true, nil }
 
 // requireRejected dials url and expects the server to close the connection
 // without registering it with the hub.
@@ -73,7 +76,7 @@ func requireRegistered(t *testing.T, hub *Hub, url string) bool {
 		hub.mu.RLock()
 		defer hub.mu.RUnlock()
 		for _, conn := range hub.connections {
-			canEdit = conn.CanEdit
+			canEdit = conn.CanEdit.Load()
 			return true
 		}
 		return false

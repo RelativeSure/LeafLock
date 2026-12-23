@@ -31,8 +31,8 @@ The server stores and returns ciphertext only. `title_encrypted` and `content_en
 | Endpoint | Notes |
 | --- | --- |
 | `GET /account/keys` | `{account_key_encrypted, public_key, private_key_encrypted}`; null until the first login |
-| `PUT /account/keys` | `{account_key_encrypted}`; 201, or 409 if the account already has a key |
-| `PUT /account/key-pair` | `{public_key, private_key_encrypted}`; 201, or 409 if the account already has a pair or has no account key |
+| `PUT /account/keys` | `{account_key_encrypted}`; 201, 409 if the account already has a key, or 401 if a password reset ended the session meanwhile |
+| `PUT /account/key-pair` | `{public_key, private_key_encrypted}`; 201, 409 if the account already has a pair or has no account key, or 401 as above |
 | `GET /notes` | `{notes}`: the user's notes, still encrypted, each with `key_encrypted`, `version`, `folder_id`, its tag names in `tags`, `is_shared` if another account has access, and `has_lost_access` if someone lost it in a password reset |
 | `POST /notes` | `{title_encrypted, content_encrypted, key_encrypted, encryption_version, is_pinned, pinned_order}`; returns `{note}` |
 | `GET /notes/:id/versions` | `{versions}`; see [note history rules](#note-history) |

@@ -167,7 +167,7 @@ const docTemplate = `{
                         }
                     },
                     "401": {
-                        "description": "Unauthorized",
+                        "description": "No valid session, or a password reset ended it during the request",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -270,7 +270,7 @@ const docTemplate = `{
                         }
                     },
                     "401": {
-                        "description": "Unauthorized",
+                        "description": "No valid session, or a password reset ended it during the request",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -563,7 +563,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Enable MFA after verifying TOTP code",
+                "description": "Enable MFA after verifying the account password and a TOTP code",
                 "consumes": [
                     "application/json"
                 ],
@@ -576,15 +576,12 @@ const docTemplate = `{
                 "summary": "Enable MFA",
                 "parameters": [
                     {
-                        "description": "TOTP code and secret",
+                        "description": "Secret from /auth/mfa/setup, a code for it, and the account password",
                         "name": "request",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "$ref": "#/definitions/auth.MFAEnableRequest"
                         }
                     }
                 ],
@@ -597,6 +594,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/auth.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Wrong password",
                         "schema": {
                             "$ref": "#/definitions/auth.ErrorResponse"
                         }
@@ -4533,6 +4536,25 @@ const docTemplate = `{
                     "additionalProperties": true
                 },
                 "error": {
+                    "type": "string"
+                }
+            }
+        },
+        "auth.MFAEnableRequest": {
+            "type": "object",
+            "required": [
+                "code",
+                "password",
+                "secret"
+            ],
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "password": {
+                    "type": "string"
+                },
+                "secret": {
                     "type": "string"
                 }
             }

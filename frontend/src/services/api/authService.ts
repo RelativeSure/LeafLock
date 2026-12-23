@@ -196,10 +196,11 @@ class AuthService extends ApiClient {
   }
 
   /** Returns the backup codes generated when MFA is enabled. */
-  async enableMFA(secret: string, code: string): Promise<string[]> {
+  async enableMFA(secret: string, code: string, password: string): Promise<string[]> {
     const response = await this.post<{ backup_codes?: string[] }>('/auth/mfa/enable', {
       secret,
       code,
+      password,
     })
     return response.backup_codes ?? []
   }

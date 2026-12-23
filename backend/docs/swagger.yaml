@@ -45,6 +45,19 @@ definitions:
       error:
         type: string
     type: object
+  auth.MFAEnableRequest:
+    properties:
+      code:
+        type: string
+      password:
+        type: string
+      secret:
+        type: string
+    required:
+    - code
+    - password
+    - secret
+    type: object
   auth.MFASetupResponse:
     properties:
       backup_codes:
@@ -795,7 +808,7 @@ paths:
             additionalProperties: true
             type: object
         "401":
-          description: Unauthorized
+          description: No valid session, or a password reset ended it during the request
           schema:
             additionalProperties: true
             type: object
@@ -862,7 +875,7 @@ paths:
             additionalProperties: true
             type: object
         "401":
-          description: Unauthorized
+          description: No valid session, or a password reset ended it during the request
           schema:
             additionalProperties: true
             type: object
@@ -1054,16 +1067,14 @@ paths:
     post:
       consumes:
       - application/json
-      description: Enable MFA after verifying TOTP code
+      description: Enable MFA after verifying the account password and a TOTP code
       parameters:
-      - description: TOTP code and secret
+      - description: Secret from /auth/mfa/setup, a code for it, and the account password
         in: body
         name: request
         required: true
         schema:
-          additionalProperties:
-            type: string
-          type: object
+          $ref: '#/definitions/auth.MFAEnableRequest'
       produces:
       - application/json
       responses:
@@ -1073,6 +1084,10 @@ paths:
             $ref: '#/definitions/auth.MFASetupResponse'
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/auth.ErrorResponse'
+        "401":
+          description: Wrong password
           schema:
             $ref: '#/definitions/auth.ErrorResponse'
         "409":

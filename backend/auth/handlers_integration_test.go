@@ -229,8 +229,8 @@ func TestAuthHandler_BeginMFASetup_InvalidRequest(t *testing.T) {
 	assert.True(t, resp.StatusCode >= 200 && resp.StatusCode < 600)
 }
 
-// TestAuthHandler_EnableMFA_MissingToken tests enable MFA without token
-func TestAuthHandler_EnableMFA_MissingToken(t *testing.T) {
+// TestAuthHandler_EnableMFA_UnknownUser checks that a user who doesn't exist gets 401
+func TestAuthHandler_EnableMFA_UnknownUser(t *testing.T) {
 	pool, cleanup := setupAuthTestDB(t)
 	defer cleanup()
 
@@ -262,7 +262,7 @@ func TestAuthHandler_EnableMFA_MissingToken(t *testing.T) {
 	resp, err := app.Test(req, -1)
 
 	require.NoError(t, err)
-	assert.True(t, resp.StatusCode == 400 || resp.StatusCode == 404 || resp.StatusCode == 500)
+	assert.Equal(t, 401, resp.StatusCode)
 }
 
 // TestAuthHandler_DisableMFA_Request tests disable MFA

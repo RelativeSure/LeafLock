@@ -332,26 +332,24 @@ func (h *Handler) BeginMFASetup(c *fiber.Ctx) error {
 	})
 }
 
-// EnableMFA enables MFA for a user after verifying the code
+// EnableMFA enables MFA for a user after verifying the password and the code
 // @Summary Enable MFA
-// @Description Enable MFA after verifying TOTP code
+// @Description Enable MFA after verifying the account password and a TOTP code
 // @Tags Authentication
 // @Security BearerAuth
 // @Accept json
 // @Produce json
-// @Param request body map[string]string true "TOTP code and secret"
+// @Param request body MFAEnableRequest true "Secret from /auth/mfa/setup, a code for it, and the account password"
 // @Success 200 {object} MFASetupResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse "Wrong password"
 // @Failure 409 {object} ErrorResponse "MFA is already enabled"
 // @Failure 500 {object} ErrorResponse
 // @Router /auth/mfa/enable [post]
 func (h *Handler) EnableMFA(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
 
-	var req struct {
-		Secret string `json:"secret"`
-		Code   string `json:"code"`
-	}
+	var req MFAEnableRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(ErrorResponse{
 			Error: utils.ErrInvalidBody,
@@ -359,7 +357,7 @@ func (h *Handler) EnableMFA(c *fiber.Ctx) error {
 		})
 	}
 
-	backupCodes, err := h.service.mfa.EnableMFA(c.Context(), userID, req.Secret, req.Code)
+	backupCodes, err := h.service.mfa.EnableMFA(c.Context(), userID, req.Password, req.Secret, req.Code)
 	if err != nil {
 		return mfaError(c, "EnableMFA", err)
 	}

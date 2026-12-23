@@ -614,6 +614,9 @@ func (suite *PasswordManagerTestSuite) TestCompletePasswordReset_Success() {
 			strings.Contains(sql, "DELETE FROM contact_keys") || strings.Contains(sql, "INSERT INTO lost_access")
 	}), userID).Return(int64(1), nil).Times(4)
 	mockTx.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
+		return strings.Contains(sql, "UPDATE password_reset_tokens") && strings.Contains(sql, "used = false")
+	}), mock.Anything).Return(int64(1), nil).Once()
+	mockTx.On("Exec", mock.Anything, mock.MatchedBy(func(sql string) bool {
 		return strings.Contains(sql, "UPDATE password_reset_tokens")
 	}), userID).Return(int64(1), nil)
 	mockTx.On("Commit", mock.Anything).Return(nil)

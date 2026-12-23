@@ -111,15 +111,36 @@ describe('ApiClient', () => {
     expect(safeRedirectToLogin).not.toHaveBeenCalled()
   })
 
-  it('treats a 401 from backup-code regeneration as a wrong password', async () => {
-    signIn()
-    fetchMock.mockResolvedValueOnce(jsonResponse(401, { error: 'invalid password' }))
+  it.each(['/auth/mfa/enable', '/auth/mfa/backup-codes/regenerate'])(
+    'keeps the session on a 401 from %s (wrong password)',
+    async (endpoint) => {
+      signIn()
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse(401, { error: 'invalid password', code: 'INVALID_CREDENTIALS' })
+      )
 
-    await expect(client.post('/auth/mfa/backup-codes/regenerate', {})).rejects.toMatchObject({
-      status: 401,
-    })
-    expect(useAuthStore.getState().token).toBe('tok-123')
-  })
+      await expect(client.post(endpoint, {})).rejects.toMatchObject({
+        status: 401,
+        code: 'INVALID_CREDENTIALS',
+      })
+      expect(useAuthStore.getState().token).toBe('tok-123')
+      expect(safeRedirectToLogin).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['/auth/mfa/enable', '/auth/mfa/backup-codes/regenerate'])(
+    'signs out on a 401 from %s when the session has ended',
+    async (endpoint) => {
+      signIn()
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse(401, { error: 'Invalid or expired session', code: 'INVALID_TOKEN' })
+      )
+
+      await expect(client.post(endpoint, {})).rejects.toMatchObject({ code: 'SESSION_EXPIRED' })
+      expect(useAuthStore.getState().token).toBeNull()
+      expect(safeRedirectToLogin).toHaveBeenCalled()
+    }
+  )
 
   it('shares one in-flight request between identical GETs', async () => {
     let resolve: (r: Response) => void = () => undefined
@@ -238,6 +259,7 @@ describe('ApiClient', () => {
     expect(isPublicEndpoint('/auth/login')).toBe(true)
     expect(isPublicEndpoint('/auth/password/reset-confirm')).toBe(true)
     expect(isPublicEndpoint('/auth/logout')).toBe(false)
+    expect(isPublicEndpoint('/auth/mfa/disable')).toBe(false)
     expect(isPublicEndpoint('/notes')).toBe(false)
   })
 })
