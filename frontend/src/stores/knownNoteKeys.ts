@@ -57,17 +57,17 @@ async function readSeenKey(note: NoteKeyFields): Promise<SeenKey> {
 }
 
 const isKnown = (known: KnownKeys[string] | undefined, seen: SeenKey) =>
-  known?.[1] === seen.keyId && known[0] === seen.keyEpoch
+  known?.[0] === seen.keyEpoch && known[1] === seen.keyId && known[2] === seen.sender
 
 /** False for a key that may be older than the one this device knows. */
 function isCurrent(all: KnownKeys, noteOfKey: Map<string, string>, seen: SeenKey): boolean {
   const known = all[seen.noteId]
+  // A note keeps its owner, so the server made this key or got it elsewhere
+  if (known && known[2] !== seen.sender) return false
   // A key keeps its number
   if (known?.[1] === seen.keyId) return known[0] === seen.keyEpoch
   // Every note has its own keys, so this is another note, returned with a new ID
   if ((noteOfKey.get(seen.keyId) ?? seen.noteId) !== seen.noteId) return false
-  // A note keeps its owner, so the server made this key or got it elsewhere
-  if (known && known[2] !== seen.sender) return false
   // Only its maker can say that a key is not the note's first
   if (seen.keyEpoch > 1 && !seen.bound) return false
   return !known || seen.keyEpoch > known[0]

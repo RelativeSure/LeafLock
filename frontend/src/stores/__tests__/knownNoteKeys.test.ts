@@ -173,6 +173,13 @@ describe('the note keys this device knows', () => {
     me.signIn()
     await checkNoteKey(shared)
     await expect(checkNoteKey(fromServer)).rejects.toThrow('someone else')
+    // The same key, passed on by someone else who has it
+    owner.signIn()
+    const toServer = { ...note, ...(await encryptNoteKeyFor(note, server.publicKey)) }
+    server.signIn()
+    const passedOn = { ...note, ...(await encryptNoteKeyFor(toServer, me.publicKey)) }
+    me.signIn()
+    await expect(checkNoteKey(passedOn)).rejects.toThrow('someone else')
     const own = await newNote('own')
     await checkNoteKey(own)
     await expect(checkNoteKey({ ...fromServer, id: 'own' })).rejects.toBeInstanceOf(DecryptionError)
