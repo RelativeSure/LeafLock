@@ -170,7 +170,22 @@ func TestCreateAPIKeyValidationAPI(t *testing.T) {
 	_, err := f.pool.Exec(context.Background(), `
 		INSERT INTO api_keys (user_id, name, key_hash, access, session_epoch, expires_at)
 		SELECT id, 'x', sha256((id::text || i)::bytea), 'read', 1, NOW()
-		FROM users, generate_series(1, 19) i WHERE id = $1`, u.id)
+		FROM users, generate_series(1, 18) i WHERE id = $1`, u.id)
 	require.NoError(t, err)
+
+	// 19 keys now: of requests sent together, only one may get the last place
+	codes := make(chan int, 6)
+	for range cap(codes) {
+		go func() { codes <- create("together", "read", 30, apiTestPassword) }()
+	}
+	created := 0
+	for range cap(codes) {
+		if code := <-codes; code == 201 {
+			created++
+		} else {
+			require.Equal(t, 409, code)
+		}
+	}
+	require.Equal(t, 1, created)
 	require.Equal(t, 409, create("one too many", "read", 30, apiTestPassword))
 }

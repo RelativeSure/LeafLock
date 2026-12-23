@@ -232,22 +232,14 @@ func (h *Handler) CreateAPIKey(c *fiber.Ctx) error {
 	}
 
 	var passwordHash string
-	var count int
-	if err := h.service.db.QueryRow(ctx, `
-		SELECT password_hash, (SELECT COUNT(*) FROM api_keys WHERE user_id = $1)
-		FROM users WHERE id = $1`, userID).Scan(&passwordHash, &count); err != nil {
+	if err := h.service.db.QueryRow(ctx,
+		`SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&passwordHash); err != nil {
 		return failed(err)
 	}
 	if !crypto.VerifyPassword(req.Password, passwordHash) {
 		// 403, not 401: the web app treats 401 as an expired session and signs out
 		return c.Status(fiber.StatusForbidden).JSON(ErrorResponse{
 			Error: "Invalid password", Code: ErrCodeInvalidCredentials,
-		})
-	}
-	if count >= maxAPIKeys {
-		return c.Status(fiber.StatusConflict).JSON(ErrorResponse{
-			Error: fmt.Sprintf("You can have at most %d API keys. Revoke one first.", maxAPIKeys),
-			Code:  ErrCodeTooManyAPIKeys,
 		})
 	}
 
@@ -257,22 +249,47 @@ func (h *Handler) CreateAPIKey(c *fiber.Ctx) error {
 	}
 	key := apiKeyPrefix + base64.RawURLEncoding.EncodeToString(random)
 
-	// The epoch keeps out a request that was already running when the password
-	// was reset
-	created := APIKey{Name: req.Name, Access: req.Access}
-	err := h.service.db.QueryRow(ctx, `
-		INSERT INTO api_keys (user_id, name, key_hash, access, session_epoch, expires_at)
-		SELECT id, $3, $4, $5, session_epoch, NOW() + make_interval(days => $6)
-		FROM users WHERE id = $1 AND session_epoch = $2
-		RETURNING id, created_at, expires_at`,
-		userID, c.Locals("session_epoch").(int), req.Name, hashAPIKey(key), req.Access, req.ExpiresInDays).
-		Scan(&created.ID, &created.CreatedAt, &created.ExpiresAt)
+	tx, err := h.service.db.Begin(ctx)
+	if err != nil {
+		return failed(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// The lock makes requests of one user wait for each other, so they can't
+	// pass the limit together. The epoch keeps out a request that was already
+	// running when the password was reset.
+	var epoch int
+	err = tx.QueryRow(ctx, `SELECT session_epoch FROM users WHERE id = $1 AND session_epoch = $2 FOR UPDATE`,
+		userID, c.Locals("session_epoch").(int)).Scan(&epoch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c.Status(fiber.StatusUnauthorized).JSON(ErrorResponse{
 			Error: "Invalid or expired session", Code: ErrCodeInvalidToken,
 		})
 	}
 	if err != nil {
+		return failed(err)
+	}
+	var count int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM api_keys WHERE user_id = $1`, userID).Scan(&count); err != nil {
+		return failed(err)
+	}
+	if count >= maxAPIKeys {
+		return c.Status(fiber.StatusConflict).JSON(ErrorResponse{
+			Error: fmt.Sprintf("You can have at most %d API keys. Revoke one first.", maxAPIKeys),
+			Code:  ErrCodeTooManyAPIKeys,
+		})
+	}
+
+	created := APIKey{Name: req.Name, Access: req.Access}
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO api_keys (user_id, name, key_hash, access, session_epoch, expires_at)
+		VALUES ($1, $2, $3, $4, $5, NOW() + make_interval(days => $6))
+		RETURNING id, created_at, expires_at`,
+		userID, req.Name, hashAPIKey(key), req.Access, epoch, req.ExpiresInDays).
+		Scan(&created.ID, &created.CreatedAt, &created.ExpiresAt); err != nil {
+		return failed(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return failed(err)
 	}
 
