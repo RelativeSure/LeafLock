@@ -15,7 +15,7 @@ These limits follow the user, not the network. People who share an office addres
 | --- | --- | --- |
 | `standardCRUD` | 100 per minute | Notes, versions, folders, tags, templates, saving settings, listing and revoking share links, revoking an API key |
 | `collaboration` | 50 per minute | Sharing with people, `/collaborations` |
-| `lightweight` | 200 per minute | Reading settings, profile, activity, `/account/keys`, API keys and MFA status |
+| `lightweight` | 200 per minute | Reading settings, profile, activity, `/account/keys`, API keys and MFA status, tickets for live editing |
 | `auth` | 10 per 5 minutes | Turning MFA on or off, new backup codes, creating an API key |
 | `importExport` | 10 per 5 minutes | `GET /account/export`, `DELETE /account` |
 | `shareLinkCreate` | 10 per 15 minutes | `POST /notes/:id/share-links` |
@@ -54,6 +54,8 @@ Measured in December 2026 (#853) with Chromium, one tab, on the Compose stack. T
 | Pause before each word for a minute (40 words) | 4 |
 
 Typing is what counts. The editor saves when typing pauses for one second (`AUTOSAVE_DELAY_MS` in `frontend/src/components/dashboard/note-editor.tsx`), so one tab can't save more than 60 times a minute. Before #853 it was half a second, and someone who paused before each word saved 38 times a minute.
+
+Live editing sends changes over the [WebSocket](/api/websocket/#limits), which has its own limit. Only the person who typed saves, one second after they stop and at least every 5 seconds.
 
 ## Change or debug a limit
 

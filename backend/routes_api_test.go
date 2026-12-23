@@ -622,8 +622,9 @@ func TestOpenWebSocketIsCheckedAgainAPI(t *testing.T) {
 	// open connects and returns a channel that gets the read error at the end
 	open := func(t *testing.T, u apiUser, note uuid.UUID) <-chan error {
 		t.Helper()
-		c, _, err := fastws.DefaultDialer.Dial(
-			fmt.Sprintf("ws://%s/ws?note_id=%s&token=%s", ln.Addr(), note, u.token), nil)
+		var out struct{ Ticket string }
+		require.Equal(t, 200, f.do(t, "POST", "/notes/"+note.String()+"/live", u.token, "", &out))
+		c, _, err := fastws.DefaultDialer.Dial(fmt.Sprintf("ws://%s/ws?ticket=%s", ln.Addr(), out.Ticket), nil)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = c.Close() })
 		ended := make(chan error, 1)
@@ -693,4 +694,57 @@ func TestOpenWebSocketIsCheckedAgainAPI(t *testing.T) {
 			t.Fatal("still open")
 		}
 	})
+}
+
+func TestLiveTicketAPI(t *testing.T) {
+	f := newAPIFixture(t)
+	ctx := context.Background()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	go func() { _ = f.app.Listener(ln) }()
+	t.Cleanup(func() { _ = f.app.Shutdown() })
+	owner, stranger := f.user(t), f.user(t)
+	var note uuid.UUID
+	require.NoError(t, f.pool.QueryRow(ctx, `
+		INSERT INTO notes (workspace_id, title_encrypted, content_encrypted, content_hash, created_by)
+		SELECT id, 't', 'c', 'h', owner_id FROM workspaces WHERE owner_id = $1 LIMIT 1 RETURNING id`, owner.id).Scan(&note))
+	path := "/notes/" + note.String() + "/live"
+
+	ticket := func() string {
+		var out struct{ Ticket string }
+		require.Equal(t, 200, f.do(t, "POST", path, owner.token, "", &out))
+		return out.Ticket
+	}
+	// status opens /ws and returns the HTTP status of the answer
+	status := func(query string) int {
+		c, resp, err := fastws.DefaultDialer.Dial(fmt.Sprintf("ws://%s/ws?%s", ln.Addr(), query), nil)
+		if err == nil {
+			_ = c.Close()
+		}
+		require.NotNil(t, resp)
+		return resp.StatusCode
+	}
+
+	require.Equal(t, 404, f.do(t, "POST", path, stranger.token, "", nil))
+	require.Equal(t, 404, f.do(t, "POST", "/notes/nope/live", owner.token, "", nil))
+
+	used := ticket()
+	require.Equal(t, 101, status("ticket="+used))
+	require.Equal(t, 401, status("ticket="+used), "a ticket works once")
+	require.Equal(t, 401, status(""))
+	require.Equal(t, 401, status("note_id="+note.String()+"&token="+owner.token), "a session token in the URL")
+
+	expired := ticket()
+	f.mr.FastForward(31 * time.Second)
+	require.Equal(t, 401, status("ticket="+expired))
+
+	loggedOut := ticket()
+	for _, key := range f.mr.Keys() {
+		if value, err := f.mr.Get(key); err == nil {
+			require.NotContains(t, key+value, loggedOut)
+			require.NotContains(t, key+value, owner.token)
+		}
+	}
+	require.Equal(t, 200, f.do(t, "POST", "/auth/logout", owner.token, "", nil))
+	require.Equal(t, 401, status("ticket="+loggedOut))
 }

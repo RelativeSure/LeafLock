@@ -28,7 +28,7 @@ LeafLock is a privacy-first notes application with end-to-end encryption, sharin
 - **Local Authentication**: Argon2id passwords, Redis-backed sessions, TOTP MFA with backup codes
 - End-to-end encryption handled on the client
 - Zero-knowledge architecture for the backend
-- Notes shared with other accounts, or through read-only links
+- Notes shared with other accounts, edited together live, or through read-only links
 - Rich text editor with Markdown and code blocks
 - Offline support with automatic sync when connectivity returns
 

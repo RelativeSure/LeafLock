@@ -148,6 +148,8 @@ const LABEL = {
   // Followed by the note's ID and the ID of its key
   linkProof: 'leaflock:v2:link-access:',
   knownKeys: 'leaflock:v2:known-note-keys',
+  // Followed by the kind of message, the note's ID and what the message belongs to
+  live: 'leaflock:v2:live:',
 } as const
 
 /** Returns base64(nonce || ciphertext). */
@@ -690,6 +692,28 @@ export async function encryptNoteChanges(
     title: title === undefined ? undefined : await encryptTextWithKey(title, noteKey, LABEL.title),
     content:
       content === undefined ? undefined : await encryptTextWithKey(content, noteKey, LABEL.content),
+  }
+}
+
+/** Encrypts the messages of live editing with a note's key. */
+export interface LiveCipher {
+  /**
+   * `context` is the ID of the editing session, or for 'state' the random value
+   * of whoever asked. The server can't pass a message off as part of another one.
+   */
+  seal: (kind: 'edit' | 'saved' | 'state', context: string, message: Uint8Array) => string
+  /** Throws DecryptionError when kind, context, note or key differ from seal(). */
+  open: (kind: 'edit' | 'saved' | 'state', context: string, payload: string) => Uint8Array
+}
+
+/** Call checkNoteKey() for the note first. */
+export async function openLiveCipher(note: EncryptedNoteKey & { id: string }): Promise<LiveCipher> {
+  const noteKey = await openNoteKey(note, requireStoredKey())
+  const s = await getSodium()
+  const label = (kind: string, context: string) => `${LABEL.live}${kind}:${note.id}:${context}`
+  return {
+    seal: (kind, context, message) => seal(s, message, noteKey, label(kind, context)),
+    open: (kind, context, payload) => open(s, payload, noteKey, label(kind, context)),
   }
 }
 

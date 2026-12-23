@@ -28,19 +28,19 @@ func TestSlowClientIsDroppedOnceAndHubKeepsRunning(t *testing.T) {
 
 	noteID := uuid.New()
 	slow := &Connection{ID: "slow", UserID: uuid.New(), NoteID: noteID, Send: make(chan []byte, 1)}
-	hub.register <- slow
+	hub.RegisterConnection(slow)
 	waitFor(t, func() bool { return len(hub.GetConnectedUsers(noteID)) == 1 })
 
 	slow.Send <- []byte("fill") // buffer full
-	hub.broadcastToNote(noteID, WSMessage{Type: "edit"}, "")
+	_ = hub.broadcastToNote(noteID, WSMessage{Type: "edit"}, "")
 	waitFor(t, func() bool { return len(hub.GetConnectedUsers(noteID)) == 0 })
 
-	hub.unregister <- slow // the writer and reader both do this as they exit
-	hub.unregister <- slow
+	hub.UnregisterConnection(slow) // the writer and reader both do this as they exit
+	hub.UnregisterConnection(slow)
 
 	// Run is still alive and serving
 	next := &Connection{ID: "next", UserID: uuid.New(), NoteID: noteID, Send: make(chan []byte, 8)}
-	hub.register <- next
+	hub.RegisterConnection(next)
 	waitFor(t, func() bool { return len(hub.GetConnectedUsers(noteID)) == 1 })
 }
 
@@ -50,18 +50,18 @@ func TestTwoTabsOfOneUserBothReceiveAndOutliveEachOther(t *testing.T) {
 	tab1 := &Connection{ID: "tab1", UserID: userID, NoteID: noteID, Send: make(chan []byte, 8)}
 	tab2 := &Connection{ID: "tab2", UserID: userID, NoteID: noteID, Send: make(chan []byte, 8)}
 	other := &Connection{ID: "other", UserID: uuid.New(), NoteID: noteID, Send: make(chan []byte, 8)}
-	other.CanEdit.Store(true)
+	other.CanEdit = true
 	addForTest(hub, tab1, tab2, other)
 
 	require.Len(t, hub.GetConnectedUsers(noteID), 2, "one entry per user, not per tab")
 
-	hub.relay(other, WSMessage{Type: "edit", Content: "x"})
+	_ = hub.relay(other, WSMessage{Type: "edit", Content: "x"})
 	require.Len(t, tab1.Send, 1)
 	require.Len(t, tab2.Send, 1)
 
 	require.True(t, hub.remove(tab2))
 	require.False(t, hub.remove(tab2), "a second removal is a no-op")
-	hub.relay(other, WSMessage{Type: "edit", Content: "y"})
+	_ = hub.relay(other, WSMessage{Type: "edit", Content: "y"})
 	require.Len(t, tab1.Send, 2, "closing one tab leaves the other connected")
 }
 
@@ -70,16 +70,16 @@ func TestReadOnlyCollaboratorCannotRelayEdits(t *testing.T) {
 	noteID := uuid.New()
 	reader := &Connection{ID: "reader", UserID: uuid.New(), NoteID: noteID, Send: make(chan []byte, 8)}
 	owner := &Connection{ID: "owner", UserID: uuid.New(), NoteID: noteID, Send: make(chan []byte, 8)}
-	owner.CanEdit.Store(true)
+	owner.CanEdit = true
 	addForTest(hub, reader, owner)
 
-	hub.relay(reader, WSMessage{Type: "edit", Content: "x"})
-	hub.relay(reader, WSMessage{Type: "unknown"})
+	_ = hub.relay(reader, WSMessage{Type: "edit", Content: "x"})
+	_ = hub.relay(reader, WSMessage{Type: "unknown"})
 	require.Len(t, owner.Send, 0, "edits and unknown types from a reader are dropped")
 
-	hub.relay(reader, WSMessage{Type: "cursor", Content: 3})
+	_ = hub.relay(reader, WSMessage{Type: "cursor", Content: 3})
 	require.Len(t, owner.Send, 1, "cursor still goes through")
-	hub.relay(owner, WSMessage{Type: "edit", Content: "y"})
+	_ = hub.relay(owner, WSMessage{Type: "edit", Content: "y"})
 	require.Len(t, reader.Send, 1)
 }
 
@@ -93,11 +93,13 @@ type accessDB struct {
 type accessRow struct {
 	isOwner    bool
 	permission *string
+	keyEpoch   int
 }
 
 func (r accessRow) Scan(dest ...interface{}) error {
 	*dest[0].(*bool) = r.isOwner
 	*dest[1].(**string) = r.permission
+	*dest[2].(*int) = r.keyEpoch
 	return nil
 }
 
@@ -134,6 +136,7 @@ func TestWebSocketEndToEnd(t *testing.T) {
 		if err != nil {
 			return fiber.ErrUnauthorized
 		}
+		c.Locals("note_id", uuid.MustParse(c.Query("note_id")))
 		c.Locals("user_id", id)
 		return c.Next()
 	})
@@ -226,7 +229,7 @@ func nextNonPresence(t *testing.T, c *fastws.Conn) WSMessage {
 		require.NoError(t, err)
 		var msg WSMessage
 		require.NoError(t, json.Unmarshal(data, &msg))
-		if msg.Type != "presence" {
+		if msg.Type != "presence" && msg.Type != "welcome" {
 			return msg
 		}
 	}

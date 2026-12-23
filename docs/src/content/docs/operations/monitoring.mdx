@@ -34,7 +34,7 @@ On Kubernetes, the chart adds a `metrics` port to the backend Pod and Service, a
 | `leaflock_db_connections_active`, `leaflock_db_connections_idle` | | The PostgreSQL pool, read at scrape time |
 | `leaflock_redis_connections_active` | | The Redis pool, read at scrape time |
 | `leaflock_redis_operations_total` | `operation` (command name: `get`, `set`, ...) | Every Redis command, through `metrics.RedisHook` |
-| `leaflock_websocket_connections` | | The WebSocket hub, on connect and disconnect. The web app doesn't open `/ws` yet, so expect 0. |
+| `leaflock_websocket_connections` | | Open live editing connections in this replica: one for each tab with a shared note open. |
 
 `endpoint` is the route template, such as `/api/v1/notes/:id`, never the URL. Requests that match no route share `endpoint="unmatched"`. The health checks are registered before the middleware (`server/app.go`), so probes aren't counted. `status_code` is the status the client receives, including errors that handlers return.
 

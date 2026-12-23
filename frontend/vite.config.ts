@@ -111,6 +111,7 @@ export default defineConfig({
           })
         },
       },
+      '/ws': { target: devProxyTarget, changeOrigin: true, ws: true },
     },
   },
   test: {

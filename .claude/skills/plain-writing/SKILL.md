@@ -12,7 +12,7 @@ Text in this repo is read by people deciding what the code does, and by agents t
 Check claims against the code before writing them. Use `rg` in `backend/` and `frontend/src`, read the handler, look at `routes.go` and `schema.go`. Past mistakes in this repo show the pattern:
 
 - Comments in `handlers/share_links.go` said tokens were stored as salted hashes. They were stored raw.
-- The note editor's header promised AES-256 and real-time collaboration. It uses XChaCha20-Poly1305 and has no collaboration.
+- The note editor's header promised AES-256 and real-time collaboration. It used XChaCha20-Poly1305 and had no collaboration then.
 - Docs pages listed `JWT_SECRET`, `/api/v1/health` and a `/metrics` endpoint. None of them exist.
 
 If you can't verify something, leave it out or say plainly that it's planned and link the issue.

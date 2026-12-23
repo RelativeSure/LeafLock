@@ -21,6 +21,7 @@ import (
 // CollaborationHandler shares notes with other accounts. The owner's browser
 // encrypts the note key for the other person's public key (#837).
 type CollaborationHandler struct {
+	noteChangeListener
 	db                  database.Database
 	notificationService ShareNotificationService
 }
@@ -518,6 +519,7 @@ func (h *CollaborationHandler) UpdateCollaborator(c *fiber.Ctx) error {
 	if result.RowsAffected() == 0 {
 		return c.Status(404).JSON(fiber.Map{"error": "Collaborator not found"})
 	}
+	h.announceChange(noteID)
 
 	h.auditLog(userID, "update_collaborator", fiber.Map{
 		"note_id":     noteID,
@@ -630,6 +632,7 @@ func (h *CollaborationHandler) RemoveCollaborator(c *fiber.Ctx) error {
 	if err := tx.Commit(ctx); err != nil {
 		return failed(err)
 	}
+	h.announceChange(noteID)
 
 	// Log the action
 	h.auditLog(userID, "remove_collaborator", fiber.Map{
