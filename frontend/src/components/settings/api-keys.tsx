@@ -108,9 +108,9 @@ function CreateKeyDialog({ onClose, onCreated }: { onClose: () => void; onCreate
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !creating && onClose()}>
-      {/* A click outside must not close the only view of a new key */}
-      <DialogContent onInteractOutside={(event) => key && event.preventDefault()}>
+    // Only Done closes the one view of a new key, not Escape or a click outside
+    <Dialog open onOpenChange={(open) => !open && !creating && !key && onClose()}>
+      <DialogContent showCloseButton={!key}>
         {key ? (
           <div className="space-y-4">
             <DialogHeader>

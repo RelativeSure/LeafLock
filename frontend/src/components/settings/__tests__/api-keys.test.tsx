@@ -50,6 +50,10 @@ describe('ApiKeys', () => {
       expires_in_days: 90,
       password: 'pw',
     })
+    // Only Done closes it: the key can't be shown again
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+    expect(within(dialog).getByLabelText('API key')).toHaveValue('llk_new')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
     expect(screen.queryByDisplayValue('llk_new')).not.toBeInTheDocument()
     expect(authServiceMock.getApiKeys).toHaveBeenCalledTimes(2)
