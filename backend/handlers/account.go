@@ -249,7 +249,7 @@ func (h *AccountHandler) ExportData(c *fiber.Ctx) error {
 	// Fetch all notes owned by the user
 	notes := []map[string]interface{}{}
 	notesRows, err := h.db.Query(ctx, `
-		SELECT n.id, n.title_encrypted, n.content_encrypted, n.folder_id, n.created_at, n.updated_at, k.key_encrypted
+		SELECT n.id, n.title_encrypted, n.content_encrypted, n.folder_id, n.created_at, n.updated_at, k.key_encrypted, n.key_epoch
 		FROM notes n
 		JOIN workspaces w ON n.workspace_id = w.id
 		LEFT JOIN note_keys k ON k.note_id = n.id AND k.user_id = w.owner_id AND k.key_epoch = n.key_epoch
@@ -265,10 +265,11 @@ func (h *AccountHandler) ExportData(c *fiber.Ctx) error {
 	for notesRows.Next() {
 		var id uuid.UUID
 		var titleEnc, contentEnc, keyEnc []byte
+		var keyEpoch int
 		var folderID *uuid.UUID
 		var createdAt, updatedAt time.Time
 
-		if err := notesRows.Scan(&id, &titleEnc, &contentEnc, &folderID, &createdAt, &updatedAt, &keyEnc); err != nil {
+		if err := notesRows.Scan(&id, &titleEnc, &contentEnc, &folderID, &createdAt, &updatedAt, &keyEnc, &keyEpoch); err != nil {
 			continue
 		}
 
@@ -277,6 +278,7 @@ func (h *AccountHandler) ExportData(c *fiber.Ctx) error {
 			"title_encrypted":   titleEnc,
 			"content_encrypted": contentEnc,
 			"key_encrypted":     encodeKey(keyEnc),
+			"key_epoch":         keyEpoch,
 			"created_at":        createdAt.Format(time.RFC3339),
 			"updated_at":        updatedAt.Format(time.RFC3339),
 		}

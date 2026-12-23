@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Lock, TagIcon, FileText, X, ShieldCheck } from 'lucide-react'
+import { OldKeyRefusedError } from '@/stores/knownNoteKeys'
 import { onBeforeLock } from '@/stores/unlockStore'
 import { SaveTemplateDialog } from './save-template-dialog'
 import { VersionHistoryDialog } from './version-history-dialog'
@@ -55,10 +56,14 @@ const timestampTitle = () =>
     minute: '2-digit',
   })
 
-const saveErrorMessage = (error: unknown) =>
-  (error as { code?: string })?.code === 'READ_ONLY'
+const saveErrorMessage = (error: unknown) => {
+  if (error instanceof OldKeyRefusedError) {
+    return 'Not saved: the server returned an older key. Copy your text to keep it.'
+  }
+  return (error as { code?: string })?.code === 'READ_ONLY'
     ? 'You can only read this note now. Copy your text to keep it.'
     : 'Failed to save note'
+}
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
 

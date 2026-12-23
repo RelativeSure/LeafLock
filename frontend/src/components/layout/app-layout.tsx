@@ -14,6 +14,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useNotesStore } from '@/stores/notesStore'
 import { useSwipeDrawer } from '@/hooks/use-swipe-drawer'
 import { useNoteIndexSync } from '@/hooks/use-note-index'
+import { useKnownNoteKeys } from '@/hooks/use-known-note-keys'
 import { useLostAccessRefresh } from '@/hooks/use-lost-access-refresh'
 import { AppSidebar } from './app-sidebar'
 
@@ -35,6 +36,7 @@ function AppLayoutContent() {
   useSwipeDrawer(isMobile, openMobile, setOpenMobile)
   useNoteIndexSync()
   useLostAccessRefresh()
+  useKnownNoteKeys()
 
   return (
     <>

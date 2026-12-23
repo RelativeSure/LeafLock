@@ -7,7 +7,8 @@ import {
   openOwnerLink,
   type ShareLinkParts,
 } from '@/lib/encryption-utils'
-import { isOwnLink } from '@/stores/contactKeys'
+import { getProofContext, isOwnLink } from '@/stores/contactKeys'
+import { checkNoteKey } from '@/stores/knownNoteKeys'
 import { getOwnNote, removeAccess, retryIfChanged } from '@/stores/noteKeyRotation'
 import { ensureUnlocked } from '@/stores/unlockStore'
 
@@ -20,17 +21,15 @@ export async function createShareLink(noteId: string, options: ShareLinkOptions)
   await ensureUnlocked()
   return retryIfChanged(async () => {
     const note = await getOwnNote(noteId)
-    const { token, secret, keyEncrypted, ownerLinkEncrypted } = await createShareLinkKeys(
-      note.keyEncrypted
-    )
-    const keyEpoch = note.keyEpoch ?? 0
+    const keyId = await checkNoteKey(note)
+    const { token, secret, keyEncrypted, ownerLinkEncrypted } = await createShareLinkKeys(note)
     await socialService.createShareLink(noteId, {
       ...options,
       token,
       key_encrypted: keyEncrypted,
       owner_link_encrypted: ownerLinkEncrypted,
-      access_proof: await createLinkProof({ noteId, keyEpoch }, token),
-      key_epoch: keyEpoch,
+      access_proof: await createLinkProof({ noteId, keyId }, token),
+      key_epoch: note.keyEpoch ?? 0,
     })
     return linkUrl({ token, secret })
   })
@@ -46,7 +45,7 @@ export async function getActiveLinks(noteId: string): Promise<NoteLink[]> {
     getOwnNote(noteId),
     socialService.getNoteShareLinks(noteId),
   ])
-  const current = { noteId, keyEpoch: note.keyEpoch ?? 0 }
+  const current = await getProofContext(note)
   return Promise.all(
     links
       .filter((link) => link.is_active)
@@ -55,7 +54,7 @@ export async function getActiveLinks(noteId: string): Promise<NoteLink[]> {
 }
 
 async function checkOwn(
-  note: { noteId: string; keyEpoch: number },
+  note: { noteId: string; keyId: string },
   link: ShareLink
 ): Promise<boolean> {
   if (!link.owner_link_encrypted) return false

@@ -41,6 +41,8 @@ const { encryptText } = vi.hoisted(() => ({
   encryptText: vi.fn<(text: string) => Promise<string>>(),
 }))
 
+// Has its own tests
+vi.mock('@/stores/knownNoteKeys', () => ({ checkNoteKey: vi.fn(async () => 'key1') }))
 vi.mock('@/lib/encryption-utils', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/encryption-utils')>()
   return {

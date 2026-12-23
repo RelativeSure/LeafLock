@@ -211,6 +211,7 @@ func TestListShareLinks(t *testing.T) {
 			// What the browser needs to show the note's title
 			require.Equal(t, b64([]byte("t")), link["title_encrypted"])
 			require.Equal(t, b64(testEncryptedKey), link["note_key_encrypted"])
+			require.Equal(t, float64(1), link["note_key_epoch"])
 		} else {
 			require.Equal(t, b64(make([]byte, ownerLinkSize)), link["owner_link_encrypted"])
 			require.Equal(t, b64(testProof), link["access_proof"])

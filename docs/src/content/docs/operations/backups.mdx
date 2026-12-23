@@ -56,5 +56,6 @@ With `externalDatabase`, use your provider's backups or run `pg_dump` against it
 1. Start the backend. It runs migrations at startup, so a dump from an older version is brought up to the current schema.
 2. Check `curl http://localhost:8080/api/v1/health/ready`.
 3. Log in and open a note to confirm it decrypts.
+4. Tell your users. If someone was removed from a note or a link was revoked after the backup was made, they have access again. LeafLock asks "Use an older key for this note?" when the note is saved in a browser that knows the newer key. Users can accept, and should then remove the person or revoke the link again.
 
 Test a restore into a scratch database now and then. A dump you've never restored is a guess.

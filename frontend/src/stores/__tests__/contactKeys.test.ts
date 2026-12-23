@@ -14,6 +14,11 @@ import { PeopleRefusedError, usePeoplePromptStore } from '@/stores/contactKeys'
 import { useNotesStore } from '@/stores/notesStore'
 
 vi.mock('@/stores/unlockStore', () => ({ ensureUnlocked: vi.fn(), onBeforeLock: vi.fn() }))
+vi.mock('@/stores/knownNoteKeys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/stores/knownNoteKeys')>()),
+  checkNoteKey: vi.fn(async (note: { keyEpoch?: number }) => `key${note.keyEpoch}`),
+  rememberOwnKey: vi.fn(),
+}))
 vi.mock('@/lib/encryption-utils', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/encryption-utils')>()),
   encryptNoteKeyFor: vi.fn(async (_note, key: string) => ({
@@ -22,13 +27,14 @@ vi.mock('@/lib/encryption-utils', async (importOriginal) => ({
   })),
   encryptContactKey: vi.fn(async (_email, key: string) => `sealed:${key}`),
   createAccessProof: vi.fn(
-    async ({ noteId, keyEpoch, email }: AccessGrant, key: string) =>
-      `${noteId}/${keyEpoch}/${email}/${key}`
+    async ({ noteId, keyId, email }: AccessGrant, key: string) =>
+      `${noteId}/${keyId}/${email}/${key}`
   ),
   openContactKey: vi.fn(),
   openAccessProof: vi.fn(),
   rotateNoteKey: vi.fn(),
   createLinkProof: vi.fn(),
+  readNoteKeyId: vi.fn(async () => ({ keyId: 'key1', bound: true })),
   decryptNoteWithStoredKey: vi.fn(),
 }))
 
@@ -44,7 +50,7 @@ const person = (
   permission: 'read',
   publicKey,
   contactKeyEncrypted: remembered && `sealed:${remembered}`,
-  accessProof: given && `n1/${epoch}/${id}@x.io/${given}`,
+  accessProof: given && `n1/key${epoch}/${id}@x.io/${given}`,
 })
 const refused = (code: string) => Object.assign(new Error(code), { code })
 
@@ -69,8 +75,8 @@ beforeEach(() => {
     if (!sealed.startsWith('sealed:')) throw new DecryptionError()
     return sealed.slice(7)
   })
-  vi.mocked(openAccessProof).mockImplementation(async ({ noteId, keyEpoch, email }, proof) => {
-    const grant = `${noteId}/${keyEpoch}/${email}/`
+  vi.mocked(openAccessProof).mockImplementation(async ({ noteId, keyId, email }, proof) => {
+    const grant = `${noteId}/${keyId}/${email}/`
     if (!proof.startsWith(grant)) throw new DecryptionError()
     return proof.slice(grant.length)
   })
@@ -78,6 +84,7 @@ beforeEach(() => {
     title: 't',
     content: 'c',
     keyEncrypted: 'k2',
+    keyId: 'key2',
     links: [],
     people: staying.map(({ userId }) => ({ userId, keyEncrypted: `new-${userId}` })),
   }))
@@ -91,7 +98,7 @@ describe('sharing with someone', () => {
     expect(share.mock.lastCall?.[1]).toMatchObject({
       recipient_public_key: 'pk',
       contact_key_encrypted: 'sealed:pk',
-      access_proof: 'n1/1/a@x.io/pk',
+      access_proof: 'n1/key1/a@x.io/pk',
     })
   })
 
@@ -145,7 +152,7 @@ describe('a new note key for those who keep access', () => {
       {
         user_id: 'stays',
         key_encrypted: 'new-stays',
-        access_proof: 'n1/2/stays@x.io/pk',
+        access_proof: 'n1/key2/stays@x.io/pk',
         contact_key_encrypted: undefined,
       },
     ])

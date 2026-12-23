@@ -95,7 +95,7 @@ func (s *collabTest) call(as uuid.UUID, method, path string, body any) (int, map
 }
 
 var (
-	friendsKey     = bytes.Repeat([]byte{5}, encryptedKeySize)
+	friendsKey     = bytes.Repeat([]byte{5}, personKeySize)
 	testContactKey = bytes.Repeat([]byte{7}, encryptedKeySize)
 	testProof      = bytes.Repeat([]byte{9}, encryptedKeySize)
 )
@@ -165,6 +165,7 @@ func TestShareNoteValidation(t *testing.T) {
 		"person's key has changed": {fiber.Map{"recipient_public_key": b64(testPublicKey(9))}, 409},
 		"no sender key":            {fiber.Map{"sender_public_key": ""}, 400},
 		"own key has changed":      {fiber.Map{"sender_public_key": b64(testPublicKey(9))}, 409},
+		"key without its note":     {fiber.Map{"key_encrypted": b64(testEncryptedKey)}, 400},
 		"no remembered key":        {fiber.Map{"contact_key_encrypted": ""}, 400},
 		"no proof":                 {fiber.Map{"access_proof": ""}, 400},
 		"with oneself":             {fiber.Map{"user_email": s.email(s.owner)}, 400},
@@ -268,12 +269,12 @@ func TestRemoveCollaboratorGivesTheNoteANewKey(t *testing.T) {
 	}))
 	require.Equal(t, 201, status)
 
-	othersKey := bytes.Repeat([]byte{6}, encryptedKeySize)
+	othersKey := bytes.Repeat([]byte{6}, personKeySize)
 	with := func(people ...uuid.UUID) fiber.Map {
 		body := rotation(1)
 		keys := []fiber.Map{}
 		for _, id := range people {
-			keys = append(keys, fiber.Map{"user_id": id, "key_encrypted": b64(othersKey), "access_proof": b64(othersKey)})
+			keys = append(keys, fiber.Map{"user_id": id, "key_encrypted": b64(othersKey), "access_proof": b64(testProof)})
 		}
 		body["rotation"].(fiber.Map)["collaborators"] = keys
 		body["rotation"].(fiber.Map)["sender_public_key"] = b64(testPublicKey(1))

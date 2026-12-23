@@ -105,6 +105,8 @@ export interface NoteVersion {
   content: string
   /** The key that encrypted this version, encrypted with the account key. */
   keyEncrypted?: string | null
+  /** Which of the note's keys that is. */
+  keyEpoch?: number
   createdAt: string
   createdBy: string
   changeDescription?: string
@@ -211,6 +213,7 @@ export interface ShareLink {
   /** Only in GET /share-links, with note_key_encrypted: the note title as stored (#878) */
   title_encrypted?: string
   note_key_encrypted?: string | null
+  note_key_epoch?: number
   expires_at?: string
   max_uses?: number
   use_count: number
@@ -283,7 +286,7 @@ export function normalizeNoteResponse(raw: unknown): Note {
 
 /**
  * `GET /notes/:id/versions` returns `{id, version_number, created_at, created_by}`;
- * `GET /notes/:id/versions/:version` adds `title_encrypted`, `content_encrypted` and `key_encrypted`.
+ * `GET /notes/:id/versions/:version` adds `title_encrypted`, `content_encrypted`, `key_encrypted` and `key_epoch`.
  */
 export function normalizeNoteVersion(raw: unknown, noteId: string): NoteVersion {
   const v = (raw ?? {}) as Record<string, unknown>
@@ -295,6 +298,7 @@ export function normalizeNoteVersion(raw: unknown, noteId: string): NoteVersion 
     title: str(v.title_encrypted) || str(v.title),
     content: str(v.content_encrypted) || str(v.content),
     keyEncrypted: str(v.key_encrypted) || null,
+    keyEpoch: typeof v.key_epoch === 'number' ? v.key_epoch : undefined,
     createdAt: str(v.created_at) || str(v.createdAt) || new Date().toISOString(),
     createdBy: str(v.created_by) || str(v.createdBy),
     changeDescription: str(v.change_description) || undefined,

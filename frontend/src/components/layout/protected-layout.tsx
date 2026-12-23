@@ -3,6 +3,7 @@ import { useAuthStore } from '@/stores/authStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { isOnAuthRoute, safeRedirectToLogin } from '@/lib/navigation'
 import AppLayout from './app-layout'
+import { OldKeyPrompt } from './old-key-prompt'
 import { PeoplePrompt } from './people-prompt'
 import { UnlockPrompt } from './unlock-prompt'
 
@@ -62,6 +63,7 @@ export const ProtectedLayout: React.FC = () => {
       {/* Every note-creation path waits on this one prompt (stores/unlockStore) */}
       <UnlockPrompt />
       <PeoplePrompt />
+      <OldKeyPrompt />
     </>
   )
 }

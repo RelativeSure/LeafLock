@@ -17,6 +17,8 @@ export interface NoteVersion {
   content: string
   /** The key that encrypted this version, encrypted with the account key. */
   keyEncrypted?: string | null
+  /** Which of the note's keys that is. */
+  keyEpoch?: number
   createdAt: string
   createdBy: string
   changeDescription?: string

@@ -18,6 +18,11 @@ import { PeopleRefusedError, usePeoplePromptStore } from '@/stores/contactKeys'
 import { createShareLink, getActiveLinks, revokeShareLink } from '@/stores/shareLinks'
 
 vi.mock('@/stores/unlockStore', () => ({ ensureUnlocked: vi.fn(), onBeforeLock: vi.fn() }))
+vi.mock('@/stores/knownNoteKeys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/stores/knownNoteKeys')>()),
+  checkNoteKey: vi.fn(async (note: { keyEpoch?: number }) => `key${note.keyEpoch}`),
+  rememberOwnKey: vi.fn(),
+}))
 vi.mock('@/lib/encryption-utils', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/encryption-utils')>()),
   createShareLinkKeys: vi.fn(),
@@ -27,11 +32,12 @@ vi.mock('@/lib/encryption-utils', async (importOriginal) => ({
   createLinkProof: vi.fn(),
   openLinkProof: vi.fn(),
   openOwnerLink: vi.fn(),
+  readNoteKeyId: vi.fn(async () => ({ keyId: 'key4', bound: true })),
   decryptNoteWithStoredKey: vi.fn(),
 }))
 
 const note = { id: 'n1', keyEncrypted: 'key', keyEpoch: 4, version: 7 } as Note
-const link = (id: string, active = true, proof: string | null = `n1:4:token-${id}`) =>
+const link = (id: string, active = true, proof: string | null = `n1:key4:token-${id}`) =>
   ({
     id,
     is_active: active,
@@ -39,7 +45,7 @@ const link = (id: string, active = true, proof: string | null = `n1:4:token-${id
     owner_link_encrypted: active ? `owner-${id}` : null,
     access_proof: active ? proof : null,
   }) as ShareLink
-const grantId = ({ noteId, keyEpoch, email }: AccessGrant) => `${noteId}:${keyEpoch}:${email}`
+const grantId = ({ noteId, keyId, email }: AccessGrant) => `${noteId}:${keyId}:${email}`
 const refused = (code: string) => Object.assign(new Error(code), { code })
 
 const create = vi.spyOn(socialService, 'createShareLink')
@@ -63,7 +69,7 @@ describe('share links', () => {
         permission: 'read',
         publicKey: 'pk1',
         contactKeyEncrypted: null,
-        accessProof: 'n1:4:a@x.io:pk1',
+        accessProof: 'n1:key4:a@x.io:pk1',
       },
     ])
     revoke.mockResolvedValue(undefined)
@@ -80,10 +86,10 @@ describe('share links', () => {
       proof.replace(`${grantId(g)}:`, '')
     )
     vi.mocked(createLinkProof).mockImplementation(
-      async ({ noteId, keyEpoch }, token) => `${noteId}:${keyEpoch}:${token}`
+      async ({ noteId, keyId }, token) => `${noteId}:${keyId}:${token}`
     )
-    vi.mocked(openLinkProof).mockImplementation(async ({ noteId, keyEpoch }, proof) => {
-      const start = `${noteId}:${keyEpoch}:`
+    vi.mocked(openLinkProof).mockImplementation(async ({ noteId, keyId }, proof) => {
+      const start = `${noteId}:${keyId}:`
       if (!proof.startsWith(start)) throw new DecryptionError()
       return proof.slice(start.length)
     })
@@ -95,6 +101,7 @@ describe('share links', () => {
       title: 't2',
       content: 'c2',
       keyEncrypted: 'k2',
+      keyId: 'key5',
       links: links.map(({ id }) => ({ id, keyEncrypted: `${id}2` })),
       people: [{ userId: 'u1', keyEncrypted: 'u1-key' }],
     }))
@@ -109,7 +116,7 @@ describe('share links', () => {
       token: 'tok',
       key_encrypted: 'link-key',
       owner_link_encrypted: 'owner',
-      access_proof: 'n1:4:tok',
+      access_proof: 'n1:key4:tok',
       key_epoch: 4,
       expires_in: '7d',
     })
@@ -128,9 +135,11 @@ describe('share links', () => {
       title_encrypted: 't2',
       content_encrypted: 'c2',
       key_encrypted: 'k2',
-      // The proofs are for the new key epoch
-      share_links: [{ id: 'b', key_encrypted: 'b2', access_proof: 'n1:5:token-b' }],
-      collaborators: [{ user_id: 'u1', key_encrypted: 'u1-key', access_proof: 'n1:5:a@x.io:pk1' }],
+      // The proofs are for the new key
+      share_links: [{ id: 'b', key_encrypted: 'b2', access_proof: 'n1:key5:token-b' }],
+      collaborators: [
+        { user_id: 'u1', key_encrypted: 'u1-key', access_proof: 'n1:key5:a@x.io:pk1' },
+      ],
     })
     expect(adoptNewKey).toHaveBeenCalledWith('n1')
   })
@@ -156,9 +165,9 @@ describe('share links', () => {
 
   it.each([
     ['has no proof', link('b', true, null)],
-    ['was active under an earlier key', link('b', true, 'n1:3:token-b')],
-    ['belongs to another note', link('b', true, 'n2:4:token-b')],
-    ['comes with the proof of another link', link('b', true, 'n1:4:token-a')],
+    ['was active under an earlier key', link('b', true, 'n1:key3:token-b')],
+    ['belongs to another note', link('b', true, 'n2:key4:token-b')],
+    ['comes with the proof of another link', link('b', true, 'n1:key4:token-a')],
   ])('asks before a link that %s gets the new key', async (_what, suspect) => {
     setLinks(link('a'), suspect, link('c'))
     const outcome = expect(revokeShareLink('n1', 'a')).rejects.toBeInstanceOf(PeopleRefusedError)
@@ -181,7 +190,7 @@ describe('share links', () => {
     await revoking
     expect(revoke).toHaveBeenCalledTimes(2)
     expect(revoke.mock.lastCall?.[1]?.share_links).toEqual([
-      { id: 'b', key_encrypted: 'b2', access_proof: 'n1:5:token-b' },
+      { id: 'b', key_encrypted: 'b2', access_proof: 'n1:key5:token-b' },
     ])
   })
 
@@ -198,7 +207,7 @@ describe('share links', () => {
   })
 
   it('lists active links and says which ones the user made', async () => {
-    setLinks(link('gone', false), link('a'), link('b', true, 'n1:3:token-b'), {
+    setLinks(link('gone', false), link('a'), link('b', true, 'n1:key3:token-b'), {
       ...link('c'),
       owner_link_encrypted: 'damaged',
     })

@@ -1,4 +1,5 @@
 import sodium from 'libsodium-wrappers-sumo'
+import { logger } from '@/lib/logger'
 
 // 2: each note has its own key (#837). 1 used the password-derived key directly.
 export const ENCRYPTION_VERSION = 2
@@ -132,6 +133,8 @@ export async function deriveKey(password: string, saltInput: string): Promise<st
 // example a title as content (#837).
 const LABEL = {
   accountKey: 'leaflock:v2:account-key',
+  // Followed by the note's ID and the key epoch, except for a note's first key:
+  // that is made before the note has an ID
   noteKey: 'leaflock:v2:note-key',
   privateKey: 'leaflock:v2:private-key',
   title: 'leaflock:v2:title',
@@ -140,10 +143,11 @@ const LABEL = {
   ownerLink: 'leaflock:v2:owner-link',
   // Followed by the person's email address
   contactKey: 'leaflock:v2:contact-key:',
-  // Followed by the note's ID, its key epoch and the person's email address
+  // Followed by the note's ID, the ID of its key and the person's email address
   accessProof: 'leaflock:v2:access:',
-  // Followed by the note's ID and its key epoch
+  // Followed by the note's ID and the ID of its key
   linkProof: 'leaflock:v2:link-access:',
+  knownKeys: 'leaflock:v2:known-note-keys',
 } as const
 
 /** Returns base64(nonce || ciphertext). */
@@ -281,15 +285,15 @@ export async function openContactKey(email: string, encrypted: string): Promise<
   return openKey(encrypted, requireStoredKey(), contactLabel(email))
 }
 
-/** Whom a note key was given to: this note, this key of it, this person. */
+/** Whom a note key was given to: this note, this key of it (`readNoteKeyId`), this person. */
 export interface AccessGrant {
   noteId: string
-  keyEpoch: number
+  keyId: string
   email: string
 }
 
-const accessLabel = ({ noteId, keyEpoch, email }: AccessGrant) =>
-  `${LABEL.accessProof}${noteId}:${keyEpoch}:${email.trim().toLowerCase()}`
+const accessLabel = ({ noteId, keyId, email }: AccessGrant) =>
+  `${LABEL.accessProof}${noteId}:${keyId}:${email.trim().toLowerCase()}`
 
 /**
  * Records that the user gave this public key access. Only someone with the
@@ -322,6 +326,11 @@ export async function publicKeyCode(publicKey: string): Promise<string> {
 export interface EncryptedNoteKey {
   keyEncrypted?: string | null
   senderPublicKey?: string | null
+  /** Which of the note's keys this is; the first is 1. */
+  keyEpoch?: number
+  /** The note. A version has its own `id`, so `noteId` goes first. */
+  noteId?: string
+  id?: string
 }
 
 /** A note or note version as stored. */
@@ -337,38 +346,120 @@ function openPrivateKey(s: typeof sodium, accountKey: string): Uint8Array {
   return open(s, encrypted, accountKey, LABEL.privateKey)
 }
 
-async function openNoteKey(stored: EncryptedNoteKey, accountKey: string): Promise<string> {
+const boundLabel = (noteId: string, keyEpoch: number) => `${LABEL.noteKey}:${noteId}:${keyEpoch}`
+
+/** Goes into a collaborator's copy next to the key: crypto_box takes no label. */
+const boundTag = (s: typeof sodium, noteId: string, keyEpoch: number) =>
+  s.crypto_generichash(20, boundLabel(noteId, keyEpoch), null)
+
+/**
+ * Opens a note key. `bound` means that whoever made it says it is this key of
+ * this note, so the server can't pass off an old key as a newer one (#1005).
+ */
+async function readNoteKey(
+  stored: EncryptedNoteKey,
+  accountKey: string
+): Promise<{ key: string; bound: boolean }> {
   if (!stored.keyEncrypted) {
     throw new DecryptionError('This note has no key')
   }
-  if (!stored.senderPublicKey) return openKey(stored.keyEncrypted, accountKey, LABEL.noteKey)
+  const noteId = stored.noteId ?? stored.id ?? ''
+  const keyEpoch = stored.keyEpoch ?? 1
+  if (!stored.senderPublicKey) {
+    if (keyEpoch > 1) {
+      try {
+        const label = boundLabel(noteId, keyEpoch)
+        return { key: await openKey(stored.keyEncrypted, accountKey, label), bound: true }
+      } catch (error) {
+        if (!(error instanceof DecryptionError)) throw error
+      }
+    }
+    return { key: await openKey(stored.keyEncrypted, accountKey, LABEL.noteKey), bound: false }
+  }
 
   const s = await getSodium()
   const privateKey = openPrivateKey(s, accountKey)
   try {
     const box = s.from_base64(stored.keyEncrypted, s.base64_variants.ORIGINAL)
-    const noteKey = s.crypto_box_open_easy(
+    const message = s.crypto_box_open_easy(
       box.slice(s.crypto_box_NONCEBYTES),
       box.slice(0, s.crypto_box_NONCEBYTES),
       s.from_base64(stored.senderPublicKey, s.base64_variants.ORIGINAL),
       privateKey
     )
-    return s.to_base64(noteKey, s.base64_variants.ORIGINAL)
+    // Keys shared before #1005 have no tag
+    const bound = message.length > 32
+    if (bound && !s.memcmp(message.slice(32), boundTag(s, noteId, keyEpoch))) {
+      throw new DecryptionError()
+    }
+    return { key: s.to_base64(message.slice(0, 32), s.base64_variants.ORIGINAL), bound }
   } catch {
     throw new DecryptionError()
   }
 }
 
-/** Encrypts a note key for someone's public key, from this user. */
+const openNoteKey = async (stored: EncryptedNoteKey, accountKey: string) =>
+  (await readNoteKey(stored, accountKey)).key
+
+/** A hash that tells note keys apart. It doesn't reveal the key. */
+const keyIdOf = (s: typeof sodium, noteKey: string) =>
+  s.to_base64(
+    s.crypto_generichash(16, s.from_base64(noteKey, s.base64_variants.ORIGINAL), null),
+    s.base64_variants.URLSAFE_NO_PADDING
+  )
+
+/** Which key a note has, and whether its maker says it is this key of this note. */
+export async function readNoteKeyId(
+  note: EncryptedNoteKey
+): Promise<{ keyId: string; bound: boolean }> {
+  const { key, bound } = await readNoteKey(note, requireStoredKey())
+  return { keyId: keyIdOf(await getSodium(), key), bound }
+}
+
+/**
+ * Changes a value in localStorage that is encrypted with the account key.
+ * `change` gets null when there is none. A hash of the account key is part of the
+ * name: the server chooses the user ID, so it could make the browser look elsewhere. Without an await between reading
+ * and writing, two tabs can't overwrite each other's change.
+ */
+export async function updateSealedStorage<T>(prefix: string, change: (current: T | null) => T) {
+  const s = await getSodium()
+  const accountKey = requireStoredKey()
+  const name = `${prefix}:${s.to_hex(s.crypto_generichash(16, LABEL.knownKeys, s.from_base64(accountKey, s.base64_variants.ORIGINAL)))}`
+  const stored = window.localStorage.getItem(name)
+  let current: T | null = null
+  if (stored) {
+    try {
+      current = JSON.parse(s.to_string(open(s, stored, accountKey, LABEL.knownKeys))) as T
+    } catch (error) {
+      if (!(error instanceof DecryptionError)) throw error
+    }
+  }
+  const next = change(current)
+  if (next !== current) {
+    const text = s.from_string(JSON.stringify(next))
+    try {
+      window.localStorage.setItem(name, seal(s, text, accountKey, LABEL.knownKeys))
+    } catch (error) {
+      // Storage is full or blocked. That must not stop the user from saving.
+      logger.warn('Failed to store the known note keys:', error)
+    }
+  }
+}
+
+/** Encrypts this key of this note for someone's public key, from this user. */
 function sealForPerson(
   s: typeof sodium,
-  noteKey: string,
+  { noteKey, noteId, keyEpoch }: { noteKey: string; noteId: string; keyEpoch: number },
   publicKey: string,
   accountKey: string
 ): string {
   const nonce = s.randombytes_buf(s.crypto_box_NONCEBYTES)
+  const message = new Uint8Array(52)
+  message.set(s.from_base64(noteKey, s.base64_variants.ORIGINAL))
+  message.set(boundTag(s, noteId, keyEpoch), 32)
   const box = s.crypto_box_easy(
-    s.from_base64(noteKey, s.base64_variants.ORIGINAL),
+    message,
     nonce,
     s.from_base64(publicKey, s.base64_variants.ORIGINAL),
     openPrivateKey(s, accountKey)
@@ -389,14 +480,19 @@ function ownPublicKey(s: typeof sodium, accountKey: string): string {
 
 /** The note's key, encrypted for the person with this public key. */
 export async function encryptNoteKeyFor(
-  note: EncryptedNoteKey,
+  note: EncryptedNoteKey & { id: string },
   publicKey: string
 ): Promise<{ keyEncrypted: string; senderPublicKey: string }> {
   const accountKey = requireStoredKey()
   const noteKey = await openNoteKey(note, accountKey)
   const s = await getSodium()
   return {
-    keyEncrypted: sealForPerson(s, noteKey, publicKey, accountKey),
+    keyEncrypted: sealForPerson(
+      s,
+      { noteKey, noteId: note.id, keyEpoch: note.keyEpoch ?? 1 },
+      publicKey,
+      accountKey
+    ),
     senderPublicKey: ownPublicKey(s, accountKey),
   }
 }
@@ -618,13 +714,10 @@ function sealForLink(s: typeof sodium, noteKey: string, secret: Uint8Array): str
  * link itself, encrypted with the account key, so the owner can copy it later.
  */
 export async function createShareLinkKeys(
-  noteKeyEncrypted: string | null | undefined
+  note: EncryptedNoteKey
 ): Promise<ShareLinkParts & { keyEncrypted: string; ownerLinkEncrypted: string }> {
   const accountKey = requireStoredKey()
-  if (!noteKeyEncrypted) {
-    throw new DecryptionError('This note has no key')
-  }
-  const noteKey = await openKey(noteKeyEncrypted, accountKey, LABEL.noteKey)
+  const noteKey = await openNoteKey(note, accountKey)
   const s = await getSodium()
   const token = s.randombytes_buf(32)
   const secret = s.randombytes_buf(32)
@@ -649,8 +742,8 @@ export async function openOwnerLink(ownerLinkEncrypted: string): Promise<ShareLi
   }
 }
 
-const linkProofLabel = ({ noteId, keyEpoch }: Omit<AccessGrant, 'email'>) =>
-  `${LABEL.linkProof}${noteId}:${keyEpoch}`
+const linkProofLabel = ({ noteId, keyId }: Omit<AccessGrant, 'email'>) =>
+  `${LABEL.linkProof}${noteId}:${keyId}`
 
 /**
  * Records that the user made the link with this token for this note and hasn't
@@ -704,23 +797,28 @@ export async function decryptSharedNote(
 /**
  * Gives a note a new key: encrypts it again, and encrypts the new key for the
  * owner, for each link that stays active and for each person who keeps access.
+ * The server gives the new key the next epoch.
  */
 export async function rotateNoteKey(
-  note: EncryptedNote,
+  note: EncryptedNote & { id: string },
   links: { id: string; secret: string }[],
   people: { userId: string; publicKey: string }[] = []
 ): Promise<{
   title: string
   content: string
   keyEncrypted: string
+  keyId: string
   links: { id: string; keyEncrypted: string }[]
   people: { userId: string; keyEncrypted: string }[]
   senderPublicKey?: string
 }> {
   const accountKey = requireStoredKey()
   const plain = await decryptNoteWithKey(note, accountKey)
-  const encrypted = await encryptNewNote(plain)
-  const noteKey = await openKey(encrypted.keyEncrypted, accountKey, LABEL.noteKey)
+  const keyEpoch = (note.keyEpoch ?? 1) + 1
+  const { key: noteKey, encrypted: keyEncrypted } = await createKey(
+    accountKey,
+    boundLabel(note.id, keyEpoch)
+  )
   const s = await getSodium()
   const rotated = []
   for (const link of links) {
@@ -734,11 +832,14 @@ export async function rotateNoteKey(
     })
   }
   return {
-    ...encrypted,
+    title: await encryptTextWithKey(plain.title, noteKey, LABEL.title),
+    content: await encryptTextWithKey(plain.content, noteKey, LABEL.content),
+    keyEncrypted,
+    keyId: keyIdOf(s, noteKey),
     links: rotated,
     people: people.map(({ userId, publicKey }) => ({
       userId,
-      keyEncrypted: sealForPerson(s, noteKey, publicKey, accountKey),
+      keyEncrypted: sealForPerson(s, { noteKey, noteId: note.id, keyEpoch }, publicKey, accountKey),
     })),
     senderPublicKey: people.length > 0 ? ownPublicKey(s, accountKey) : undefined,
   }

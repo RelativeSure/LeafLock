@@ -21,6 +21,7 @@ import {
   openContactKey,
   openLinkProof,
   openOwnerLink,
+  readNoteKeyId,
   publicKeyCode,
   rotateNoteKey,
 } from '../encryption-utils'
@@ -117,7 +118,7 @@ describe('account and note keys', () => {
 
   it('makes a share link that opens the note without the account key', async () => {
     const note = await encryptNewNote(plain)
-    const link = await createShareLinkKeys(note.keyEncrypted)
+    const link = await createShareLinkKeys(note)
     // Sizes the server checks: decodeKey and ownerLinkSize in backend/handlers
     expect(atob(link.keyEncrypted)).toHaveLength(72)
     expect(atob(link.ownerLinkEncrypted)).toHaveLength(104)
@@ -138,9 +139,13 @@ describe('account and note keys', () => {
 
   it('gives a note a new key that remaining links can use and revoked ones cannot', async () => {
     const note = await encryptNewNote(plain)
-    const kept = await createShareLinkKeys(note.keyEncrypted)
-    const revoked = await createShareLinkKeys(note.keyEncrypted)
-    const next = await rotateNoteKey(note, [{ id: 'kept', secret: kept.secret }])
+    const kept = await createShareLinkKeys(note)
+    const revoked = await createShareLinkKeys(note)
+    const next = {
+      ...(await rotateNoteKey({ ...note, id: 'n1' }, [{ id: 'kept', secret: kept.secret }])),
+      id: 'n1',
+      keyEpoch: 2,
+    }
 
     await expect(decryptNoteWithStoredKey(next)).resolves.toEqual(plain)
     await expect(
@@ -174,13 +179,14 @@ describe('account and note keys', () => {
     expect(atob(owner.publicKey)).toHaveLength(32)
 
     owner.signIn()
-    const note = await encryptNewNote(plain)
+    const note = { ...(await encryptNewNote(plain)), id: 'n1' }
     const shared = {
       ...note,
       ...(await encryptNoteKeyFor(note, friend.publicKey)),
     }
     expect(shared.senderPublicKey).toBe(owner.publicKey)
-    expect(atob(shared.keyEncrypted)).toHaveLength(72)
+    // personKeySize in backend/handlers/keys.go
+    expect(atob(shared.keyEncrypted)).toHaveLength(92)
 
     friend.signIn()
     await expect(decryptNoteWithStoredKey(shared)).resolves.toEqual(plain)
@@ -204,9 +210,13 @@ describe('account and note keys', () => {
   it('gives the new note key to the people who keep access', async () => {
     const [owner, kept, removed] = [await person(), await person(), await person()]
     owner.signIn()
-    const note = await encryptNewNote(plain)
+    const note = { ...(await encryptNewNote(plain)), id: 'n1' }
     const { keyEncrypted: oldKey } = await encryptNoteKeyFor(note, removed.publicKey)
-    const next = await rotateNoteKey(note, [], [{ userId: 'kept', publicKey: kept.publicKey }])
+    const next = {
+      ...(await rotateNoteKey(note, [], [{ userId: 'kept', publicKey: kept.publicKey }])),
+      id: 'n1',
+      keyEpoch: 2,
+    }
     expect(next.people.map((p) => p.userId)).toEqual(['kept'])
     expect(next.senderPublicKey).toBe(owner.publicKey)
 
@@ -221,6 +231,31 @@ describe('account and note keys', () => {
       await expect(
         decryptNoteWithStoredKey({ ...next, keyEncrypted: key, senderPublicKey })
       ).rejects.toBeInstanceOf(DecryptionError)
+    }
+  })
+
+  it('says which key of which note a new key is, to the owner and to others', async () => {
+    const [owner, friend] = [await person(), await person()]
+    owner.signIn()
+    const first = { ...(await encryptNewNote(plain)), id: 'n1', keyEpoch: 1 }
+    await expect(readNoteKeyId(first)).resolves.toMatchObject({ bound: false })
+    const next = await rotateNoteKey(first, [], [{ userId: 'f', publicKey: friend.publicKey }])
+    const own = { id: 'n1', keyEpoch: 2, keyEncrypted: next.keyEncrypted }
+    const theirs = {
+      ...own,
+      keyEncrypted: next.people[0].keyEncrypted,
+      senderPublicKey: owner.publicKey,
+    }
+    await expect(readNoteKeyId(own)).resolves.toEqual({ keyId: next.keyId, bound: true })
+    // An old key served as a newer one can be opened, but isn't bound
+    await expect(readNoteKeyId({ ...first, keyEpoch: 3 })).resolves.toMatchObject({ bound: false })
+    for (const other of [{ id: 'n2' }, { keyEpoch: 3 }]) {
+      await expect(readNoteKeyId({ ...own, ...other })).rejects.toBeInstanceOf(DecryptionError)
+    }
+    friend.signIn()
+    await expect(readNoteKeyId(theirs)).resolves.toEqual({ keyId: next.keyId, bound: true })
+    for (const other of [{ id: 'n2' }, { keyEpoch: 3 }]) {
+      await expect(readNoteKeyId({ ...theirs, ...other })).rejects.toBeInstanceOf(DecryptionError)
     }
   })
 
@@ -240,15 +275,15 @@ describe('account and note keys', () => {
     )
   })
 
-  it('proves a link for one note, one key epoch and one account only', async () => {
+  it('proves a link for one note, one key and one account only', async () => {
     const [owner, stranger] = [await person(), await person()]
     owner.signIn()
-    const link = await createShareLinkKeys((await encryptNewNote(plain)).keyEncrypted)
-    const current = { noteId: 'n1', keyEpoch: 2 }
+    const link = await createShareLinkKeys(await encryptNewNote(plain))
+    const current = { noteId: 'n1', keyId: 'k2' }
     const proof = await createLinkProof(current, link.token)
     expect(atob(proof)).toHaveLength(72)
     await expect(openLinkProof(current, proof)).resolves.toBe(link.token)
-    for (const other of [{ noteId: 'n2' }, { keyEpoch: 3 }]) {
+    for (const other of [{ noteId: 'n2' }, { keyId: 'k3' }]) {
       await expect(openLinkProof({ ...current, ...other }, proof)).rejects.toBeInstanceOf(
         DecryptionError
       )
@@ -257,16 +292,16 @@ describe('account and note keys', () => {
     await expect(openLinkProof(current, proof)).rejects.toBeInstanceOf(DecryptionError)
   })
 
-  it('proves access for one note, one key epoch, one address and one account only', async () => {
+  it('proves access for one note, one key, one address and one account only', async () => {
     const [owner, friend, stranger] = [await person(), await person(), await person()]
     owner.signIn()
-    const grant = { noteId: 'n1', keyEpoch: 2, email: 'Friend@Example.com' }
+    const grant = { noteId: 'n1', keyId: 'k2', email: 'Friend@Example.com' }
     const proof = await createAccessProof(grant, friend.publicKey)
     expect(atob(proof)).toHaveLength(72)
     await expect(openAccessProof({ ...grant, email: 'friend@example.com ' }, proof)).resolves.toBe(
       friend.publicKey
     )
-    for (const other of [{ noteId: 'n2' }, { keyEpoch: 3 }, { email: 'other@example.com' }]) {
+    for (const other of [{ noteId: 'n2' }, { keyId: 'k3' }, { email: 'other@example.com' }]) {
       await expect(openAccessProof({ ...grant, ...other }, proof)).rejects.toBeInstanceOf(
         DecryptionError
       )

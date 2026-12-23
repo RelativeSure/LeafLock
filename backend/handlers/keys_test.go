@@ -204,6 +204,8 @@ func TestNoteVersionKeepsTheKeyItWasEncryptedWith(t *testing.T) {
 	require.Equal(t, b64(newKey), body["key_encrypted"])
 	_, body = call(t, userID, "GET", path+"/versions/1", nil)
 	require.Equal(t, b64(testEncryptedKey), body["key_encrypted"])
+	require.Equal(t, float64(1), body["key_epoch"])
 	_, body = call(t, userID, "GET", path+"/versions/2", nil)
 	require.Equal(t, b64(newKey), body["key_encrypted"])
+	require.Equal(t, float64(2), body["key_epoch"])
 }

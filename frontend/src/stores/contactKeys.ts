@@ -20,8 +20,10 @@ import {
   openContactKey,
   openLinkProof,
   openOwnerLink,
+  readNoteKeyId,
 } from '@/lib/encryption-utils'
-import type { Collaborator, ShareLink } from '@/services/api'
+import type { Collaborator, Note, ShareLink } from '@/services/api'
+import { OldKeyRefusedError } from '@/stores/knownNoteKeys'
 
 export interface PersonToConfirm {
   email: string
@@ -51,9 +53,11 @@ export class PeopleRefusedError extends Error {
   }
 }
 
-/** The user closed the unlock prompt or did not confirm someone or a link: no error to show. */
+/** The user closed the unlock prompt, or did not confirm someone, a link or an older key: no error to show. */
 export const isUserCancel = (error: unknown): boolean =>
-  error instanceof EncryptionLockedError || error instanceof PeopleRefusedError
+  error instanceof EncryptionLockedError ||
+  error instanceof PeopleRefusedError ||
+  error instanceof OldKeyRefusedError
 
 /** Null instead of DecryptionError, and for a missing value. */
 async function openOrNull<T>(
@@ -69,12 +73,22 @@ async function openOrNull<T>(
   }
 }
 
+/** The note and its key, for reading proofs. No proof is valid if the note can't be decrypted. */
+export async function getProofContext(note: Note): Promise<{ noteId: string; keyId: string }> {
+  try {
+    return { noteId: note.id, keyId: (await readNoteKeyId(note)).keyId }
+  } catch (error) {
+    if (error instanceof DecryptionError) return { noteId: note.id, keyId: '' }
+    throw error
+  }
+}
+
 const getRememberedKey = (email: string, encrypted: string | null) =>
   openOrNull(encrypted, (value) => openContactKey(email, value))
 
 /** The public key this person's access was given to, or null when nothing shows that. */
 export const getKeyWithAccess = (
-  note: { noteId: string; keyEpoch: number },
+  note: { noteId: string; keyId: string },
   person: Pick<Collaborator, 'email' | 'accessProof'>
 ) =>
   openOrNull(person.accessProof, (proof) =>
@@ -94,7 +108,7 @@ export async function checkRecipient(
 
 /** Those who can't get a new key of this note without asking the user. */
 export async function findUnconfirmed(
-  note: { noteId: string; keyEpoch: number },
+  note: { noteId: string; keyId: string },
   people: (Pick<Collaborator, 'email' | 'contactKeyEncrypted' | 'accessProof'> & {
     publicKey: string
   })[]
@@ -114,7 +128,7 @@ export async function findUnconfirmed(
 
 /** Whether the user made the link with this token for this note. */
 export const isOwnLink = async (
-  note: { noteId: string; keyEpoch: number },
+  note: { noteId: string; keyId: string },
   link: Pick<ShareLink, 'access_proof'>,
   token: string
 ): Promise<boolean> =>
@@ -125,7 +139,7 @@ export const isOwnLink = async (
  * user's answer first. A link that can't be read stops the key change.
  */
 export async function readLinks(
-  note: { noteId: string; keyEpoch: number },
+  note: { noteId: string; keyId: string },
   links: ShareLink[]
 ): Promise<{ parts: (LinkToConfirm & { secret: string })[]; unconfirmed: LinkToConfirm[] }> {
   const all = await Promise.all(

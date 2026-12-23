@@ -305,7 +305,7 @@ func (h *ShareLinksHandler) GetAllUserShareLinks(c *fiber.Ctx) error {
 	ctx := context.Background()
 
 	rows, err := h.db.Query(ctx, `
-		SELECT sl.id, sl.note_id, n.title_encrypted, k.key_encrypted,
+		SELECT sl.id, sl.note_id, n.title_encrypted, k.key_encrypted, n.key_epoch,
 			   sl.expires_at, sl.max_uses, sl.use_count, sl.is_active,
 			   sl.password_hash IS NOT NULL as has_password,
 			   sl.created_at, sl.last_accessed_at
@@ -327,11 +327,11 @@ func (h *ShareLinksHandler) GetAllUserShareLinks(c *fiber.Ctx) error {
 		var titleEncrypted, noteKeyEnc []byte
 		var expiresAt, lastAccessedAt *time.Time
 		var maxUses *int
-		var useCount int
+		var useCount, keyEpoch int
 		var isActive, hasPassword bool
 		var createdAt time.Time
 
-		if err := rows.Scan(&linkID, &noteID, &titleEncrypted, &noteKeyEnc,
+		if err := rows.Scan(&linkID, &noteID, &titleEncrypted, &noteKeyEnc, &keyEpoch,
 			&expiresAt, &maxUses, &useCount, &isActive, &hasPassword,
 			&createdAt, &lastAccessedAt); err != nil {
 			continue
@@ -344,6 +344,7 @@ func (h *ShareLinksHandler) GetAllUserShareLinks(c *fiber.Ctx) error {
 			"note_id":            noteID.String(),
 			"title_encrypted":    titleEncrypted,
 			"note_key_encrypted": encodeKey(noteKeyEnc),
+			"note_key_epoch":     keyEpoch,
 			"use_count":          useCount,
 			"is_active":          isActive,
 			"has_password":       hasPassword,
