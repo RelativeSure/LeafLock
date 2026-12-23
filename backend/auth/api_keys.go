@@ -75,7 +75,14 @@ type CreateAPIKeyResponse struct {
 	Key string `json:"key"`
 }
 
-func isAPIKey(token string) bool { return strings.HasPrefix(token, apiKeyPrefix) }
+// apiKeyLen is the prefix plus 32 random bytes in base64.
+var apiKeyLen = len(apiKeyPrefix) + base64.RawURLEncoding.EncodedLen(32)
+
+// isAPIKey also checks the length: a session token is random base64, so it can
+// start with the prefix, but it is always shorter than a key.
+func isAPIKey(token string) bool {
+	return len(token) == apiKeyLen && strings.HasPrefix(token, apiKeyPrefix)
+}
 
 // hashAPIKey uses a fast hash: the key has 256 random bits, and this runs on
 // every request.
