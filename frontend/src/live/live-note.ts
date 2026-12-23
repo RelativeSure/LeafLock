@@ -1,5 +1,6 @@
+import { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
-import type { LiveCipher } from '@/lib/encryption-utils'
+import type { LiveCipher, LiveKind } from '@/lib/encryption-utils'
 import { DecryptionError } from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
 import type { LiveMessage, LiveSocket } from '@/services/api/liveService'
@@ -48,6 +49,26 @@ interface StateHeader extends SavedHeader {
   savedSeen: Seen
 }
 
+interface CursorHeader {
+  /** The Yjs client ID of the sender's document. */
+  client: number
+  /** Positions in the document, or null when the sender isn't in the text. */
+  cursor: { anchor: unknown; head: unknown } | null
+}
+
+export interface Person {
+  userId: string
+  name: string
+  color: string
+}
+
+/** Another tab with the note open. */
+interface Peer extends CursorHeader {
+  lastSeen: number
+  /** Null until the name is known. */
+  person: Person | null
+}
+
 /** connecting: not editable yet. offline: editable, others don't see it until later. */
 export type LiveStatus = 'connecting' | 'live' | 'offline'
 export type LiveSaveStatus = 'idle' | 'saving' | 'saved' | 'error'
@@ -70,11 +91,15 @@ export interface LiveBackend {
   isConflict: (error: unknown) => boolean
   /** The title of a note that has text but no title. */
   defaultTitle: () => string
+  /** Both values come from the server, so nobody can pass as someone else. */
+  describePerson: (userId: string, isOwner: boolean) => Promise<Person>
 }
 
 export interface LiveEvents {
   /** A document to show, replacing the one before. */
-  onDocument: (doc: Y.Doc) => void
+  onDocument: (doc: Y.Doc, awareness: Awareness) => void
+  /** Who else has the note open. Someone with two tabs is there twice. */
+  onPeople: (people: Person[]) => void
   onTitle: (title: string) => void
   onStatus: (status: LiveStatus) => void
   onSaveStatus: (status: LiveSaveStatus) => void
@@ -89,6 +114,11 @@ export interface LiveEvents {
 }
 
 const SEND_DELAY_MS = 100
+const CURSOR_DELAY_MS = 200
+/** Browsers run timers in a hidden tab only once a minute. */
+const SIGN_OF_LIFE_MS = 60_000
+/** For a tab whose server went away without saying so. */
+const GONE_AFTER_MS = 3.5 * SIGN_OF_LIFE_MS
 const SAVE_DELAY_MS = 1000
 /** Someone else's typing doesn't put off a save, and one's own only this long. */
 const SAVE_AT_LATEST_MS = 5000
@@ -118,6 +148,19 @@ const merge = (a: Seen, b: Seen): Seen => {
 const onlyKeyChanged = (from: Note, to: Note) =>
   (to.version ?? 0) - (from.version ?? 0) === (to.keyEpoch ?? 1) - (from.keyEpoch ?? 1)
 
+/** Someone's cursor could be anything, and the editor fails on a malformed one. */
+function isPosition(cursor: CursorHeader['cursor'], doc: Y.Doc): boolean {
+  if (!cursor) return false
+  try {
+    for (const position of [cursor.anchor, cursor.head]) {
+      Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(position), doc)
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
 const savedText = ({ title, content, version, keyEpoch, updatedAt }: Note): SavedText => ({
   title,
   content,
@@ -144,6 +187,10 @@ function unpack<T>(packed: Uint8Array): { header: T; update: Uint8Array } {
 
 export class LiveNote {
   private doc: Y.Doc | null = null
+  /** Holds the cursors for the editor: the own one, and those of `peers`. */
+  private awareness: Awareness | null = null
+  /** By connection ID. */
+  private readonly peers = new Map<string, Peer>()
   private session: string | null = null
   private readonly tab = randomId()
   private ownChanges = 0
@@ -168,6 +215,8 @@ export class LiveNote {
   /** Own changes that were not sent or counted yet. */
   private pending: Uint8Array[] = []
   private sendTimer: number | undefined
+  private cursorTimer: number | undefined
+  private lifeTimer: number | undefined
   private saveTimer: number | undefined
   private answerTimer: number | undefined
   private connectTimer: number | undefined
@@ -193,6 +242,12 @@ export class LiveNote {
   start() {
     this.events.onStatus('connecting')
     this.connectTimer = window.setTimeout(() => void this.goOffline(), CONNECT_TIMEOUT_MS)
+    this.lifeTimer = window.setInterval(() => {
+      this.sendCursor()
+      for (const [id, { lastSeen }] of this.peers) {
+        if (Date.now() - lastSeen > GONE_AFTER_MS) this.removePeer(id)
+      }
+    }, SIGN_OF_LIFE_MS)
     void this.connect()
   }
 
@@ -203,6 +258,8 @@ export class LiveNote {
     window.clearTimeout(this.connectTimer)
     window.clearTimeout(this.reconnectTimer)
     window.clearTimeout(this.answerTimer)
+    window.clearTimeout(this.cursorTimer)
+    window.clearInterval(this.lifeTimer)
     if (this.conflict) await this.overwrite()
     else await this.settle()
     window.clearTimeout(this.sendTimer)
@@ -292,6 +349,7 @@ export class LiveNote {
     this.waiting = []
     this.cipher = null
     window.clearTimeout(this.answerTimer)
+    for (const id of [...this.peers.keys()]) this.removePeer(id)
   }
 
   private connectLater() {
@@ -357,8 +415,11 @@ export class LiveNote {
         return this.onEdit(message)
       case 'saved':
         return this.onSaved(message)
+      case 'cursor':
+        return this.onCursor(message)
       case 'presence': {
         const { status, can_edit } = message.content as { status: string; can_edit: boolean }
+        if (status === 'offline') this.removePeer(message.connection_id ?? '')
         // Only editors have a document to give, so readers wait for the first one
         if (status === 'online' && can_edit && !this.canEdit && !this.asking) {
           this.ask([message.connection_id ?? ''])
@@ -535,6 +596,7 @@ export class LiveNote {
     window.clearTimeout(this.connectTimer)
     this.events.onStatus('live')
     this.waiting.splice(0).forEach((message) => this.onHello(message))
+    this.sendCursor()
     if (this.hasUnsaved()) this.saveLater()
   }
 
@@ -580,6 +642,83 @@ export class LiveNote {
     this.markSaved(seen)
   }
 
+  // --- People and cursors ---
+
+  private onCursor(message: LiveMessage) {
+    const { connection_id: id, user_id: userId } = message
+    if (!this.joined || !this.session || !this.doc || !id || !userId) return
+    const { header } = unpack<CursorHeader>(
+      this.cipher!.open('cursor', this.session, message.content as string)
+    )
+    const { client } = header
+    const isTaken = [...this.peers].some(([other, peer]) => other !== id && peer.client === client)
+    if (client === this.doc.clientID || isTaken) return
+
+    const known = this.peers.get(id)
+    if (known && known.client !== client) this.removePeer(id)
+    const cursor = isPosition(header.cursor, this.doc) ? header.cursor : null
+    const peer: Peer = { client, cursor, lastSeen: Date.now(), person: known?.person ?? null }
+    this.peers.set(id, peer)
+    if (known) {
+      this.showCursor(peer)
+      return
+    }
+    // Someone new doesn't know about this tab either
+    this.sendCursor(id)
+    void this.backend.describePerson(userId, message.from_owner === true).then((person) => {
+      const current = this.peers.get(id)
+      if (!current || current.person) return
+      current.person = person
+      this.showCursor(current)
+      this.showPeople()
+    })
+  }
+
+  private showCursor({ client, cursor, person }: Peer) {
+    if (!this.awareness || !person) return
+    this.awareness.states.set(client, { cursor, user: person })
+    this.awareness.emit('change', [{ added: [], updated: [client], removed: [] }, 'remote'])
+  }
+
+  private showPeople() {
+    const people = [...this.peers.values()].flatMap(({ person }) => person ?? [])
+    this.events.onPeople(people)
+  }
+
+  private removePeer(id: string) {
+    const peer = this.peers.get(id)
+    if (!peer) return
+    this.peers.delete(id)
+    this.awareness?.states.delete(peer.client)
+    this.awareness?.emit('change', [{ added: [], updated: [], removed: [peer.client] }, 'remote'])
+    this.showPeople()
+  }
+
+  private sendCursor(to?: string) {
+    if (!this.joined || !this.session || !this.doc || !this.awareness) return
+    // The cursor may be in text the others don't have yet
+    this.flush()
+    const header: CursorHeader = {
+      client: this.doc.clientID,
+      cursor: (this.awareness.getLocalState()?.cursor as CursorHeader['cursor']) ?? null,
+    }
+    this.sendSealed('cursor', this.session, pack(header), to)
+  }
+
+  private makeAwareness(doc: Y.Doc): Awareness {
+    const awareness = new Awareness(doc)
+    // It would forget people in a hidden tab after 30 seconds. `lifeTimer` does this instead
+    clearInterval(awareness._checkInterval as ReturnType<typeof setInterval>)
+    awareness.on('change', (_changes: unknown, origin: unknown) => {
+      if (origin !== 'local' || this.closed || awareness !== this.awareness) return
+      this.cursorTimer ??= window.setTimeout(() => {
+        this.cursorTimer = undefined
+        this.sendCursor()
+      }, CURSOR_DELAY_MS)
+    })
+    return awareness
+  }
+
   // --- Document ---
 
   private makeDocument(text: NoteText) {
@@ -593,7 +732,9 @@ export class LiveNote {
 
   private showDocument(doc: Y.Doc) {
     const previous = this.doc
+    for (const id of [...this.peers.keys()]) this.removePeer(id)
     this.doc = doc
+    this.awareness = this.makeAwareness(doc)
     this.pending = []
     this.seen = { ...this.seen, [this.tab]: this.ownChanges }
     this.savedSeen = { ...this.savedSeen, [this.tab]: this.ownChanges }
@@ -602,7 +743,7 @@ export class LiveNote {
     })
     onTitleChange(doc, this.events.onTitle)
     this.events.onTitle(readTitle(doc))
-    this.events.onDocument(doc)
+    this.events.onDocument(doc, this.awareness)
     previous?.destroy()
   }
 
@@ -632,13 +773,8 @@ export class LiveNote {
     this.sendSealed('edit', this.session, pack(header, Y.encodeStateAsUpdate(this.doc)))
   }
 
-  private sendSealed(
-    type: 'edit' | 'state' | 'saved',
-    context: string,
-    packed: Uint8Array,
-    to?: string
-  ) {
-    if (!this.cipher || !this.canEdit) return
+  private sendSealed(type: LiveKind, context: string, packed: Uint8Array, to?: string) {
+    if (!this.cipher || (!this.canEdit && type !== 'cursor')) return
     this.send({ type, to, content: this.cipher.seal(type, context, packed) })
   }
 

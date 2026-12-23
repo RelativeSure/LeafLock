@@ -78,6 +78,7 @@ func HandleWebSocket(c *websocket.Conn, hub *Hub, db database.Database, sessionA
 		UserID:     userID,
 		NoteID:     noteID,
 		CanEdit:    access.canEdit,
+		IsOwner:    access.isOwner,
 		KeyEpoch:   access.keyEpoch,
 		Conn:       c,
 		Send:       make(chan []byte, sendBufferSize),
@@ -199,6 +200,7 @@ func (conn *Connection) sendClose(code int, reason string) {
 type noteAccess struct {
 	allowed  bool
 	canEdit  bool
+	isOwner  bool
 	keyEpoch int
 }
 
@@ -225,6 +227,7 @@ func getNoteAccess(ctx context.Context, db database.Database, noteID, userID uui
 	return noteAccess{
 		allowed:  isOwner || permission != nil,
 		canEdit:  isOwner || (permission != nil && *permission == "write"),
+		isOwner:  isOwner,
 		keyEpoch: keyEpoch,
 	}, nil
 }

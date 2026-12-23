@@ -8,6 +8,8 @@ import type { Note } from '@/types'
 // Live editing has its own tests (src/live); here a shared note has no connection
 const notLive = vi.hoisted(() => ({
   doc: null,
+  awareness: null,
+  people: [],
   status: 'offline',
   hasConflict: false,
   liveRef: { current: null },

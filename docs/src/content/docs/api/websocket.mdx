@@ -7,7 +7,7 @@ sidebar:
 
 import { Aside, Code } from '@astrojs/starlight/components';
 
-When a note is [shared with another account](/architecture/encryption/#sharing-with-another-account), everyone who has it open sees changes as they are typed. The browsers exchange encrypted changes over a WebSocket at `/ws`. The server passes them on and can't read them.
+When a note is [shared with another account](/architecture/encryption/#sharing-with-another-account), everyone who has it open sees changes as they are typed, who else is there, and where their cursors are. The browsers exchange encrypted changes over a WebSocket at `/ws`. The server passes them on and can't read them.
 
 Notes that aren't shared never open a connection. A shared note whose connection fails can still be edited: the editor shows "Live updates paused", saves as usual and connects again by itself.
 
@@ -34,7 +34,7 @@ Every 30 seconds (`RecheckInterval`) each connection checks its session and the 
 
 ## Messages
 
-Every frame is a JSON `WSMessage` (`backend/websocket/messages.go`). The server sets `note_id`, `user_id` and `connection_id`. With `to`, only that connection gets the message.
+Every frame is a JSON `WSMessage` (`backend/websocket/messages.go`). The server sets `note_id`, `user_id`, `connection_id` and `from_owner` (the sender owns the note), so nobody can pass as someone else. With `to`, only that connection gets the message.
 
 | `type` | Sent by | `content` |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ Every frame is a JSON `WSMessage` (`backend/websocket/messages.go`). The server 
 | `state` | editors | Encrypted: the whole document, for whoever sent the `hello` |
 | `edit` | editors | Encrypted: a change |
 | `saved` | editors | Encrypted: a version was saved, and which changes it contains |
-| `cursor` | anyone | Passed on, but the app doesn't send it yet ([#893](https://github.com/RelativeSure/LeafLock/issues/893)) |
+| `cursor` | anyone | Encrypted: where the sender's cursor is, if it is in the text. Also says that they are here |
 
 The server drops `state`, `edit` and `saved` from people who may only read, and ignores other types.
 
@@ -59,6 +59,12 @@ The app (`frontend/src/live/live-note.ts`) keeps the note as a [Yjs](https://git
 
 The [encryption page](/architecture/encryption/#live-editing) says what the messages are bound to.
 
+## Who else is there
+
+Above the note, the app shows everyone who has it open, and in the text their cursors and selections. Names follow what sharing already reveals: the owner sees the email address of each person, everyone else sees the owner's, and the others appear as "Another person" (`frontend/src/live/person.ts`).
+
+A cursor is sent at most 5 times a second. Every minute each tab repeats it, and a tab that was silent for 3.5 minutes disappears. That only matters when a replica crashes: otherwise the server says at once that someone left.
+
 ## Several replicas
 
 Replicas pass messages on through the Redis channel `leaflock:live`. The hash `live_note:<note id>` lists a note's connections. The messages in Redis are as encrypted as on the socket, and nothing is stored.
@@ -68,7 +74,7 @@ Replicas pass messages on through the Redis channel `leaflock:live`. The hash `l
 | Limit | Value | When exceeded |
 | --- | --- | --- |
 | Incoming frame | 2 MiB (`maxMessageBytes`) | The server closes the connection. The app stops live editing for a note this big and saves it as usual |
-| Messages from one connection | 300 in 10 seconds (`maxMessages`) | Closed with 1013. The app sends about 10 a second while someone types |
+| Messages from one connection | 300 in 10 seconds (`maxMessages`) | Closed with 1013. The app sends at most about 15 a second while someone types |
 | Waiting messages | 256 (`sendBufferSize`) | The client is too slow: the hub drops the connection |
 | One write | 10 seconds (`defaultWriteTimeout`) | The client doesn't read: the server closes the connection |
 

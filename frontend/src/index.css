@@ -193,6 +193,32 @@
 }
 
 /* TipTap: task lists */
+/* Someone else's cursor in a shared note, with their name above it */
+.live-caret {
+  position: relative;
+  margin-inline: -1px;
+  border-left: 2px solid var(--caret-color);
+  pointer-events: none;
+}
+.live-caret::after {
+  content: attr(data-name);
+  position: absolute;
+  bottom: 100%;
+  left: -2px;
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 0.25rem 0.25rem 0.25rem 0;
+  background: var(--caret-color);
+  color: white;
+  padding: 0 0.25rem;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  font-style: normal;
+  line-height: 1rem;
+}
+
 .ProseMirror ul[data-type='taskList'] {
   list-style: none;
   padding-left: 0;

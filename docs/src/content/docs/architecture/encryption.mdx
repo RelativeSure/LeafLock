@@ -79,9 +79,9 @@ This works only for what the browser has seen. In a new browser, or after its si
 
 ### Live editing
 
-Changes to a shared note travel between browsers encrypted with the note key ([WebSocket](/api/websocket/)). Their label is `leaflock:v2:live:<kind>:<note id>:<context>`. For `edit` and `saved` the context is the random ID of the editing session. For `state`, the whole document, it is a random value from the browser that asked. So the server can't pass off a message as another kind, or use it in another note or session.
+Changes to a shared note travel between browsers encrypted with the note key ([WebSocket](/api/websocket/)). Their label is `leaflock:v2:live:<kind>:<note id>:<context>`. For `edit`, `saved` and `cursor` the context is the random ID of the editing session. For `state`, the whole document, it is a random value from the browser that asked. So the server can't pass off a message as another kind, or use it in another note or session.
 
-The server sees who has a note open, when they type and how big each change is. It can hold back messages. Everyone who can read the note has its key, so only the server stops a reader's changes from reaching the others.
+The server sees who has a note open, when they type or move their cursor, and how big each change is. It can hold back messages. Everyone who can read the note has its key, so only the server stops a reader's changes from reaching the others.
 
 ### Share links
 

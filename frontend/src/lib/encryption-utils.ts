@@ -695,15 +695,17 @@ export async function encryptNoteChanges(
   }
 }
 
+export type LiveKind = 'edit' | 'saved' | 'state' | 'cursor'
+
 /** Encrypts the messages of live editing with a note's key. */
 export interface LiveCipher {
   /**
    * `context` is the ID of the editing session, or for 'state' the random value
    * of whoever asked. The server can't pass a message off as part of another one.
    */
-  seal: (kind: 'edit' | 'saved' | 'state', context: string, message: Uint8Array) => string
+  seal: (kind: LiveKind, context: string, message: Uint8Array) => string
   /** Throws DecryptionError when kind, context, note or key differ from seal(). */
-  open: (kind: 'edit' | 'saved' | 'state', context: string, payload: string) => Uint8Array
+  open: (kind: LiveKind, context: string, payload: string) => Uint8Array
 }
 
 /** Call checkNoteKey() for the note first. */

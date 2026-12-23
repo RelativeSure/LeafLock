@@ -10,6 +10,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NoteConflictError, isDraftNoteId, useNotesStore } from '../../stores/notesStore'
+import { useAuthStore } from '@/stores/authStore'
+import { LivePeople } from './live-people'
 import { useLiveNote } from '@/hooks/use-live-note'
 import { useNoteRefresh } from '@/hooks/use-note-refresh'
 import { moveCursor, readText, writeTitle } from '@/live/live-document'
@@ -150,6 +152,7 @@ export function NoteEditor() {
     isUnlocked &&
     (sharedWithMe || selectedNote.isShared)
   )
+  const ownId = useAuthStore((state) => state.user?.id)
   const titleInputRef = useRef<HTMLInputElement>(null)
   const titleCursorRef = useRef<[number, number] | null>(null)
   const showLiveTitle = (next: string) => {
@@ -168,6 +171,8 @@ export function NoteEditor() {
   }, [title])
   const {
     doc: liveDoc,
+    awareness: liveCursors,
+    people: livePeople,
     status: liveStatus,
     hasConflict: hasLiveConflict,
     liveRef,
@@ -699,6 +704,7 @@ export function NoteEditor() {
         </div>
 
         <div className="flex items-center gap-2">
+          <LivePeople people={livePeople} ownId={ownId} />
           {isLive && liveStatus === 'offline' && (
             <span className="text-xs whitespace-nowrap text-muted-foreground">
               Live updates paused
@@ -784,6 +790,7 @@ export function NoteEditor() {
             // The editor can't switch to another document
             key={liveDoc?.guid ?? 'own'}
             liveDoc={liveDoc}
+            liveCursors={liveCursors}
             content={displayContent}
             onChange={(html) => {
               if (html !== displayContent) {

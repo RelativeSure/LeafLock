@@ -8,6 +8,8 @@ type WSMessage struct {
 	// UserID and ConnectionID say who sent the message. The server sets them.
 	UserID       string `json:"user_id,omitempty"`
 	ConnectionID string `json:"connection_id,omitempty"`
+	// FromOwner is true when the sender owns the note. Also set by the server.
+	FromOwner bool `json:"from_owner,omitempty"`
 	// To is the only connection that gets the message; empty means all others.
 	To      string      `json:"to,omitempty"`
 	Content interface{} `json:"content,omitempty"`

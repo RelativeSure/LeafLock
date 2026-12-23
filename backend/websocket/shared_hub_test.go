@@ -65,15 +65,22 @@ func TestReplicasPassMessagesOn(t *testing.T) {
 	sender, same := openConnection(t, here, note, true), openConnection(t, here, note, false)
 	remote, otherNote := openConnection(t, there, note, true), openConnection(t, there, uuid.New(), true)
 
+	sender.IsOwner = true
 	require.NoError(t, here.relay(sender, WSMessage{Type: "edit", Content: "to all"}))
 	require.NoError(t, here.relay(sender, WSMessage{Type: "state", To: remote.ID, Content: "to one"}))
-	require.NoError(t, there.relay(remote, WSMessage{Type: "edit", Content: "last"}))
+	// Nobody can pass as someone else: the server fills these in
+	require.NoError(t, there.relay(remote, WSMessage{
+		Type: "edit", Content: "last", UserID: sender.UserID.String(), ConnectionID: sender.ID, FromOwner: true,
+	}))
 
 	require.Equal(t, "to all", next(t, same).Content)
-	require.Equal(t, "last", next(t, same).Content, "a message for someone else doesn't arrive")
+	last := next(t, same)
+	require.Equal(t, "last", last.Content, "a message for someone else doesn't arrive")
+	require.Equal(t, []any{remote.UserID.String(), remote.ID, false}, []any{last.UserID, last.ConnectionID, last.FromOwner})
 	got := next(t, remote)
 	require.Equal(t, "to all", got.Content)
 	require.Equal(t, sender.ID, got.ConnectionID)
+	require.True(t, got.FromOwner)
 	require.Equal(t, "to one", next(t, remote).Content)
 	require.Equal(t, "last", next(t, sender).Content)
 	require.Empty(t, otherNote.Send)

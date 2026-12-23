@@ -3,6 +3,8 @@
 import { useEditor, useEditorState, EditorContent, type Editor } from '@tiptap/react'
 import Placeholder from '@tiptap/extension-placeholder'
 import Collaboration from '@tiptap/extension-collaboration'
+import CollaborationCaret from '@tiptap/extension-collaboration-caret'
+import type { Awareness } from 'y-protocols/awareness'
 import type { Doc } from 'yjs'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
@@ -33,6 +35,15 @@ import { NoteLink } from './note-link/note-link-extension'
 
 const mod =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
+
+/** The name is drawn by CSS (index.css), so it isn't part of the note's text. */
+function renderCaret({ name, color }: Record<string, string>) {
+  const caret = document.createElement('span')
+  caret.className = 'live-caret'
+  caret.dataset.name = name.split('@')[0]
+  caret.style.setProperty('--caret-color', color)
+  return caret
+}
 
 interface Tool {
   label: string
@@ -195,6 +206,8 @@ interface RichTextEditorProps {
   readOnly?: boolean
   /** The text to edit together with others, instead of `content`. Needs its own `key`. */
   liveDoc?: Doc | null
+  /** Where the others' cursors are. Belongs to `liveDoc`. */
+  liveCursors?: Awareness | null
 }
 
 export function RichTextEditor({
@@ -204,6 +217,7 @@ export function RichTextEditor({
   disabled,
   readOnly = false,
   liveDoc,
+  liveCursors,
 }: RichTextEditorProps) {
   const editable = !disabled && !readOnly
   const editor = useEditor({
@@ -212,6 +226,14 @@ export function RichTextEditor({
         ? [
             ...liveNoteFormatting,
             Collaboration.configure({ document: liveDoc, field: CONTENT_FIELD }),
+            ...(liveCursors
+              ? [
+                  CollaborationCaret.configure({
+                    provider: { awareness: liveCursors },
+                    render: renderCaret,
+                  }),
+                ]
+              : []),
           ]
         : noteFormatting),
       Placeholder.configure({
