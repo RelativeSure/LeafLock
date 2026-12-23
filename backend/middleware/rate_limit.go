@@ -8,6 +8,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 	redisstorage "github.com/gofiber/storage/redis/v3"
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
 	"leaflock/utils"
@@ -15,31 +16,53 @@ import (
 	"leaflock/config"
 )
 
-// RateLimitConfig manages multiple rate limiting strategies for different endpoint categories
-// Provides granular control over request throttling based on operation sensitivity and resource usage
-// Thread-safe configuration for high-concurrency environments
+// RateLimitConfig holds one limiter per tier. Which routes use which tier is in
+// routes.go. Every tier has its own counter in Redis.
 type RateLimitConfig struct {
+	// Before anyone is signed in: counted per IP. A whole office can share one
+	// address, so the strict limits count only failed attempts. The limits on
+	// all attempts are there because each password check costs an Argon2 hash.
+	LoginLimiter            fiber.Handler
+	LoginFailureLimiter     fiber.Handler
+	MFAVerifyLimiter        fiber.Handler
+	MFAVerifyFailureLimiter fiber.Handler
+	ShareViewLimiter        fiber.Handler
+	ShareViewFailureLimiter fiber.Handler
+	// These always answer the same, so every request counts
+	PasswordResetLimiter fiber.Handler
+	RegisterLimiter      fiber.Handler
+
+	// Signed in: counted per user, on every network together
 	AuthLimiter            fiber.Handler
-	RegisterLimiter        fiber.Handler
-	MFAVerifyLimiter       fiber.Handler
-	AdminRecoveryLimiter   fiber.Handler
-	ShareLinkPublicLimiter fiber.Handler
 	ShareLinkCreateLimiter fiber.Handler
 	ImportExportLimiter    fiber.Handler
 	StandardCRUDLimiter    fiber.Handler
 	CollaborationLimiter   fiber.Handler
 	LightweightLimiter     fiber.Handler
+
 	// AuthFailureLimiter runs before session validation on protected routes
-	// and counts only failed requests, so junk tokens are throttled per IP
+	// and counts only failed requests per IP, so junk tokens are throttled
 	// without counting normal traffic.
 	AuthFailureLimiter fiber.Handler
 }
 
-// tierKey namespaces the per-IP counter by tier. Without a prefix every tier
-// shares one Redis key per IP, so ordinary CRUD traffic exhausts the auth limit.
-func tierKey(tier string) func(*fiber.Ctx) string {
+// ipKey counts per tier and client address. Without the tier in the key all
+// tiers would share one counter.
+func ipKey(tier string) func(*fiber.Ctx) string {
 	return func(c *fiber.Ctx) string {
 		return "rl:" + tier + ":" + utils.ClientIP(c)
+	}
+}
+
+// userKey counts per tier and user. RequireSession must run first; without a
+// user it falls back to the address.
+func userKey(tier string) func(*fiber.Ctx) string {
+	byIP := ipKey(tier)
+	return func(c *fiber.Ctx) string {
+		if userID, ok := c.Locals("user_id").(uuid.UUID); ok {
+			return "rl:" + tier + ":user:" + userID.String()
+		}
+		return byIP(c)
 	}
 }
 
@@ -49,166 +72,59 @@ const RelaxedLimitFactor = 10
 // NewRateLimitConfig creates all rate limiters using Redis storage.
 // mode is config.RateLimitModeStandard or config.RateLimitModeRelaxed.
 func NewRateLimitConfig(rdb *redis.Client, mode string) *RateLimitConfig {
-	// Create Redis storage instance for distributed rate limiting from existing client
 	storage := redisstorage.NewFromConnection(rdb)
 
 	factor := 1
 	if mode == config.RateLimitModeRelaxed {
 		factor = RelaxedLimitFactor
 	}
-	limit := func(n int) int { return n * factor }
 
-	// Tier 1: Auth Endpoints (Strictest - Prevent brute force)
-	authLimiter := limiter.New(limiter.Config{
-		Max:          limit(10),
-		Expiration:   5 * time.Minute,
-		KeyGenerator: tierKey("auth"),
-		Storage:      storage,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"error": "Too many authentication attempts. Please try again later.",
-			})
-		},
-	})
+	newLimiter := func(limit int, window time.Duration, key func(*fiber.Ctx) string, message string, onlyFailures bool) fiber.Handler {
+		return limiter.New(limiter.Config{
+			Max:                    limit * factor,
+			Expiration:             window,
+			KeyGenerator:           key,
+			Storage:                storage,
+			SkipSuccessfulRequests: onlyFailures,
+			LimitReached: func(c *fiber.Ctx) error {
+				return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
+					"error": message + " Please try again later.",
+				})
+			},
+		})
+	}
+	all := func(limit int, window time.Duration, key func(*fiber.Ctx) string, message string) fiber.Handler {
+		return newLimiter(limit, window, key, message, false)
+	}
+	failures := func(limit int, window time.Duration, key func(*fiber.Ctx) string, message string) fiber.Handler {
+		return newLimiter(limit, window, key, message, true)
+	}
 
-	registerLimiter := limiter.New(limiter.Config{
-		Max:          limit(5),
-		Expiration:   15 * time.Minute,
-		KeyGenerator: tierKey("register"),
-		Storage:      storage,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"error": "Too many registration attempts. Please try again later.",
-			})
-		},
-	})
-
-	mfaVerifyLimiter := limiter.New(limiter.Config{
-		Max:          limit(10),
-		Expiration:   5 * time.Minute,
-		KeyGenerator: tierKey("mfaVerify"),
-		Storage:      storage,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"error": "Too many MFA verification attempts. Please try again later.",
-			})
-		},
-	})
-
-	adminRecoveryLimiter := limiter.New(limiter.Config{
-		Max:          limit(3),
-		Expiration:   15 * time.Minute,
-		KeyGenerator: tierKey("adminRecovery"),
-		Storage:      storage,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"error": "Too many admin recovery attempts. Please try again later.",
-			})
-		},
-	})
-
-	// Tier 2: Public Share Links (Aggressive - Prevent abuse)
-	shareLinkPublicLimiter := limiter.New(limiter.Config{
-		Max:          limit(20),
-		Expiration:   5 * time.Minute,
-		KeyGenerator: tierKey("shareLinkPublic"),
-		Storage:      storage,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"error": "Too many share link requests. Please try again later.",
-			})
-		},
-	})
-
-	shareLinkCreateLimiter := limiter.New(limiter.Config{
-		Max:          limit(10),
-		Expiration:   15 * time.Minute,
-		KeyGenerator: tierKey("shareLinkCreate"),
-		Storage:      storage,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"error": "Too many share link creation requests. Please try again later.",
-			})
-		},
-	})
-
-	// Tier 3: Heavy Operations (Resource intensive)
-	importExportLimiter := limiter.New(limiter.Config{
-		Max:          limit(10),
-		Expiration:   5 * time.Minute,
-		KeyGenerator: tierKey("importExport"),
-		Storage:      storage,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"error": "Too many import/export requests. Please try again later.",
-			})
-		},
-	})
-
-	// Tier 4: Standard CRUD (Normal usage)
-	standardCRUDLimiter := limiter.New(limiter.Config{
-		Max:          limit(100),
-		Expiration:   time.Minute,
-		KeyGenerator: tierKey("standardCRUD"),
-		Storage:      storage,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"error": "Too many requests. Please try again later.",
-			})
-		},
-	})
-
-	collaborationLimiter := limiter.New(limiter.Config{
-		Max:          limit(50),
-		Expiration:   time.Minute,
-		KeyGenerator: tierKey("collaboration"),
-		Storage:      storage,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"error": "Too many collaboration requests. Please try again later.",
-			})
-		},
-	})
-
-	// Tier 5: Read-Only/Lightweight (Liberal)
-	lightweightLimiter := limiter.New(limiter.Config{
-		Max:          limit(200),
-		Expiration:   time.Minute,
-		KeyGenerator: tierKey("lightweight"),
-		Storage:      storage,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"error": "Too many requests. Please try again later.",
-			})
-		},
-	})
-
-	// Counts only failed responses (>= 400). 60 failures/min per IP is far
-	// above what a real client produces, but stops junk-token floods.
-	authFailureLimiter := limiter.New(limiter.Config{
-		Max:                    limit(60),
-		Expiration:             time.Minute,
-		KeyGenerator:           tierKey("authFailure"),
-		Storage:                storage,
-		SkipSuccessfulRequests: true,
-		LimitReached: func(c *fiber.Ctx) error {
-			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
-				"error": "Too many failed requests. Please try again later.",
-			})
-		},
-	})
-
+	const (
+		authMessage  = "Too many authentication attempts."
+		mfaMessage   = "Too many MFA verification attempts."
+		shareMessage = "Too many share link requests."
+	)
 	return &RateLimitConfig{
-		AuthFailureLimiter:     authFailureLimiter,
-		AuthLimiter:            authLimiter,
-		RegisterLimiter:        registerLimiter,
-		MFAVerifyLimiter:       mfaVerifyLimiter,
-		AdminRecoveryLimiter:   adminRecoveryLimiter,
-		ShareLinkPublicLimiter: shareLinkPublicLimiter,
-		ShareLinkCreateLimiter: shareLinkCreateLimiter,
-		ImportExportLimiter:    importExportLimiter,
-		StandardCRUDLimiter:    standardCRUDLimiter,
-		CollaborationLimiter:   collaborationLimiter,
-		LightweightLimiter:     lightweightLimiter,
+		LoginLimiter:            all(60, 5*time.Minute, ipKey("login"), authMessage),
+		LoginFailureLimiter:     failures(10, 5*time.Minute, ipKey("loginFailure"), authMessage),
+		MFAVerifyLimiter:        all(60, 5*time.Minute, ipKey("mfaVerify"), mfaMessage),
+		MFAVerifyFailureLimiter: failures(10, 5*time.Minute, ipKey("mfaVerifyFailure"), mfaMessage),
+		ShareViewLimiter:        all(200, 5*time.Minute, ipKey("shareView"), shareMessage),
+		ShareViewFailureLimiter: failures(20, 5*time.Minute, ipKey("shareViewFailure"), shareMessage),
+		PasswordResetLimiter:    all(10, 5*time.Minute, ipKey("passwordReset"), authMessage),
+		RegisterLimiter:         all(5, 15*time.Minute, ipKey("register"), "Too many registration attempts."),
+
+		AuthLimiter:            all(10, 5*time.Minute, userKey("auth"), authMessage),
+		ShareLinkCreateLimiter: all(10, 15*time.Minute, userKey("shareLinkCreate"), "Too many share link creation requests."),
+		ImportExportLimiter:    all(10, 5*time.Minute, userKey("importExport"), "Too many import/export requests."),
+		// One tab saves at most 60 times a minute (AUTOSAVE_DELAY_MS in the
+		// editor); everything else in the app adds a few requests (#853)
+		StandardCRUDLimiter:  all(100, time.Minute, userKey("standardCRUD"), "Too many requests."),
+		CollaborationLimiter: all(50, time.Minute, userKey("collaboration"), "Too many collaboration requests."),
+		LightweightLimiter:   all(200, time.Minute, userKey("lightweight"), "Too many requests."),
+
+		// 60 failures a minute is far above what a real client produces
+		AuthFailureLimiter: failures(60, time.Minute, ipKey("authFailure"), "Too many failed requests."),
 	}
 }
