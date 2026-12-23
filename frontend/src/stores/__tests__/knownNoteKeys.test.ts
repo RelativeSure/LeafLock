@@ -111,6 +111,18 @@ describe('the note keys this device knows', () => {
     await isRefused({ ...other, id: 'n3', keyEpoch: 4 })
   })
 
+  it('asks once about a known key that the server gives another number', async () => {
+    const first = await newNote()
+    await checkNoteKey(first)
+    await isRefused({ ...first, keyEpoch: 2 })
+    const checking = checkNoteKey({ ...first, keyEpoch: 2 })
+    await asked()
+    question()?.accept()
+    await checking
+    await checkNoteKey({ ...first, keyEpoch: 2 })
+    expect(question()).toBeNull()
+  })
+
   it('asks about a replaced key that comes back as another note', async () => {
     const first = await newNote()
     await checkNoteKey(first)
