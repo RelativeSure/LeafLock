@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
-	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
@@ -19,12 +19,23 @@ import (
 	"leaflock/crypto"
 )
 
+// stubSessions stands in for auth.Service in account deletion.
+type stubSessions struct {
+	deletedFor []uuid.UUID
+	err        error
+}
+
+func (s *stubSessions) DeleteUserSessions(_ context.Context, userID uuid.UUID) error {
+	s.deletedFor = append(s.deletedFor, userID)
+	return s.err
+}
+
 // AccountHandlerTestSuite tests AccountHandler
 type AccountHandlerTestSuite struct {
 	suite.Suite
 	handler   *AccountHandler
 	mockDB    *MockDB
-	redis     *redis.Client
+	sessions  *stubSessions
 	cryptoSvc *crypto.CryptoService
 	config    *config.Config
 	userID    uuid.UUID
@@ -33,11 +44,7 @@ type AccountHandlerTestSuite struct {
 func (suite *AccountHandlerTestSuite) SetupTest() {
 	suite.mockDB = &MockDB{}
 
-	// Use a real Redis client - Redis operations may fail in unit tests but won't crash
-	// The account deletion code handles Redis errors gracefully
-	suite.redis = redis.NewClient(&redis.Options{
-		Addr: "localhost:6379", // Will fail to connect but code handles it gracefully
-	})
+	suite.sessions = &stubSessions{}
 
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
@@ -47,21 +54,15 @@ func (suite *AccountHandlerTestSuite) SetupTest() {
 
 	suite.config = &config.Config{}
 
-	suite.handler = NewAccountHandler(suite.mockDB, suite.redis, suite.cryptoSvc, suite.config)
+	suite.handler = NewAccountHandler(suite.mockDB, suite.sessions, suite.config)
 	suite.userID = uuid.New()
 }
 
-func (suite *AccountHandlerTestSuite) TearDownTest() {
-	if suite.redis != nil {
-		_ = suite.redis.Close()
-	}
-}
-
 func (suite *AccountHandlerTestSuite) TestNewAccountHandler() {
-	handler := NewAccountHandler(suite.mockDB, suite.redis, suite.cryptoSvc, suite.config)
+	handler := NewAccountHandler(suite.mockDB, suite.sessions, suite.config)
 	suite.NotNil(handler)
 	suite.Equal(suite.mockDB, handler.db)
-	suite.Equal(suite.cryptoSvc, handler.crypto)
+	suite.Equal(suite.sessions, handler.sessions)
 	suite.Equal(suite.config, handler.config)
 }
 
@@ -229,9 +230,7 @@ func (suite *AccountHandlerTestSuite) TestDeleteAccount_Success() {
 	req := httptest.NewRequest("DELETE", "/account", bytes.NewBufferString(`{"password":"testpass"}`))
 	req.Header.Set("Content-Type", "application/json")
 
-	// Use longer timeout to accommodate Redis connection retries when Redis is unavailable
-	// The handler gracefully handles Redis failures after DB commit succeeds
-	resp, err := app.Test(req, 10000) // 10 second timeout
+	resp, err := app.Test(req, -1)
 	suite.NoError(err)
 	suite.Equal(200, resp.StatusCode)
 
@@ -239,6 +238,7 @@ func (suite *AccountHandlerTestSuite) TestDeleteAccount_Success() {
 	err = json.NewDecoder(resp.Body).Decode(&result)
 	suite.NoError(err)
 	suite.True(result["success"].(bool))
+	suite.Equal([]uuid.UUID{suite.userID}, suite.sessions.deletedFor)
 }
 
 func (suite *AccountHandlerTestSuite) TestDeleteAccount_TransactionBeginError() {

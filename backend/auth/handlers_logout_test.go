@@ -33,7 +33,7 @@ func TestHandlerLogoutSuccess(t *testing.T) {
 
 	ctx := context.Background()
 	userID := uuid.New()
-	sessionData, sessionToken, err := session.CreateSession(ctx, userID, "127.0.0.1", "agent", true)
+	sessionData, sessionToken, err := session.CreateSession(ctx, userID, "127.0.0.1", "agent", true, 1)
 	require.NoError(t, err)
 	require.NotNil(t, sessionData)
 
@@ -89,7 +89,7 @@ func TestHandlerLogoutInternalError(t *testing.T) {
 
 	ctx := context.Background()
 	userID := uuid.New()
-	sessionData, sessionToken, err := session.CreateSession(ctx, userID, "127.0.0.1", "agent", true)
+	sessionData, sessionToken, err := session.CreateSession(ctx, userID, "127.0.0.1", "agent", true, 1)
 	require.NoError(t, err)
 	require.NotNil(t, sessionData)
 

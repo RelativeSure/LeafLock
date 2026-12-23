@@ -45,12 +45,13 @@ type Service struct {
 }
 
 type sessionManager interface {
-	CreateSession(ctx context.Context, userID uuid.UUID, ipAddress, userAgent string, mfaVerified bool) (*Session, string, error)
-	CreateMFASession(ctx context.Context, userID uuid.UUID, email, ipAddress, userAgent string, mfaEnabled bool) (string, error)
+	CreateSession(ctx context.Context, userID uuid.UUID, ipAddress, userAgent string, mfaVerified bool, sessionEpoch int) (*Session, string, error)
+	CreateMFASession(ctx context.Context, userID uuid.UUID, email, ipAddress, userAgent string, mfaEnabled bool, sessionEpoch int) (string, error)
 	GetMFASession(ctx context.Context, token string) (*MFASession, error)
 	DeleteMFASession(ctx context.Context, token string) error
 	DeleteSession(ctx context.Context, token string) error
 	GetSession(ctx context.Context, token string) (*Session, error)
+	DeleteUserSessions(ctx context.Context, userID uuid.UUID) error
 }
 
 const defaultEncryptionVersion = 2
@@ -111,19 +112,20 @@ func (s *Service) Register(ctx context.Context, email, password string) (*AuthRe
 
 	// Insert user
 	userID := uuid.Must(uuid.NewV7())
+	var sessionEpoch int
 	insertUserQuery := `
 		INSERT INTO users (
 			id, email_hash, email_plaintext, email_search_hash,
 			password_hash, salt,
 			created_at, updated_at
 		) VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
-		RETURNING id
+		RETURNING id, session_epoch
 	`
 
 	err = tx.QueryRow(ctx, insertUserQuery,
 		userID, emailHash[:], email, searchHash[:],
 		passwordHash, salt,
-	).Scan(&userID)
+	).Scan(&userID, &sessionEpoch)
 	if err != nil {
 		if strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "unique") {
 			return nil, ErrEmailAlreadyExists
@@ -192,7 +194,7 @@ func (s *Service) Register(ctx context.Context, email, password string) (*AuthRe
 	ipAddress := utils.GetClientIPFromContext(ctx)
 	userAgent := utils.GetUserAgentFromContext(ctx)
 
-	session, _, err := s.session.CreateSession(ctx, userID, ipAddress, userAgent, false)
+	session, _, err := s.session.CreateSession(ctx, userID, ipAddress, userAgent, false, sessionEpoch)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create session: %w", err)
 	}
@@ -218,10 +220,11 @@ func (s *Service) Login(ctx context.Context, email, password, mfaCode string) (*
 	emailBytes := []byte(strings.ToLower(strings.TrimSpace(email)))
 	searchHash := sha256.Sum256(append(emailBytes, []byte("search-salt")...))
 
-	// Look up user
+	// Look up user. session_epoch must come from the same read as password_hash:
+	// if a reset commits after it, the new session has the old epoch.
 	query := `
 		SELECT id, password_hash, salt, mfa_enabled, mfa_secret_encrypted,
-		       failed_attempts, locked_until, is_admin
+		       failed_attempts, locked_until, is_admin, session_epoch
 		FROM users
 		WHERE email_search_hash = $1 AND deleted_at IS NULL
 	`
@@ -234,10 +237,11 @@ func (s *Service) Login(ctx context.Context, email, password, mfaCode string) (*
 	var failedAttempts int
 	var lockedUntil *time.Time
 	var isAdmin bool
+	var sessionEpoch int
 
 	err := s.db.QueryRow(ctx, query, searchHash[:]).Scan(
 		&userID, &passwordHash, &salt, &mfaEnabled, &mfaSecretEncrypted,
-		&failedAttempts, &lockedUntil, &isAdmin,
+		&failedAttempts, &lockedUntil, &isAdmin, &sessionEpoch,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("invalid credentials")
@@ -286,14 +290,14 @@ func (s *Service) Login(ctx context.Context, email, password, mfaCode string) (*
 			}
 
 			// MFA verified, create full session
-			return s.createAuthResponse(ctx, userID, isAdmin, true)
+			return s.createAuthResponse(ctx, userID, isAdmin, true, sessionEpoch)
 		}
 
 		// MFA required but code not provided, create MFA session
 		ipAddress := utils.GetClientIPFromContext(ctx)
 		userAgent := utils.GetUserAgentFromContext(ctx)
 
-		sessionToken, err := s.session.CreateMFASession(ctx, userID, email, ipAddress, userAgent, true)
+		sessionToken, err := s.session.CreateMFASession(ctx, userID, email, ipAddress, userAgent, true, sessionEpoch)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create MFA session: %w", err)
 		}
@@ -309,7 +313,7 @@ func (s *Service) Login(ctx context.Context, email, password, mfaCode string) (*
 	}
 
 	// No MFA, create full session
-	response, err := s.createAuthResponse(ctx, userID, isAdmin, false)
+	response, err := s.createAuthResponse(ctx, userID, isAdmin, false, sessionEpoch)
 	if err != nil {
 		return nil, err
 	}
@@ -331,18 +335,23 @@ func (s *Service) VerifyMFA(ctx context.Context, sessionToken, code string) (*Au
 		return nil, fmt.Errorf("invalid or expired MFA session")
 	}
 
-	// Get user's MFA secret
+	// Get user's MFA secret. A password reset since the password was checked
+	// changed session_epoch; stop here, before a backup code is used up.
 	var mfaSecretEncrypted []byte
-	var isAdmin bool
+	var isAdmin, epochMatches bool
 	query := `
-		SELECT mfa_secret_encrypted, is_admin
+		SELECT mfa_secret_encrypted, is_admin, session_epoch = $2
 		FROM users
 		WHERE id = $1 AND mfa_enabled = true
 	`
 
-	err = s.db.QueryRow(ctx, query, mfaSession.UserID).Scan(&mfaSecretEncrypted, &isAdmin)
+	err = s.db.QueryRow(ctx, query, mfaSession.UserID, mfaSession.SessionEpoch).
+		Scan(&mfaSecretEncrypted, &isAdmin, &epochMatches)
 	if err != nil {
 		return nil, fmt.Errorf("MFA not enabled")
+	}
+	if !epochMatches {
+		return nil, fmt.Errorf("invalid or expired MFA session")
 	}
 
 	// Decrypt secret using MFA manager's crypto
@@ -364,8 +373,9 @@ func (s *Service) VerifyMFA(ctx context.Context, sessionToken, code string) (*Au
 	// Delete MFA session
 	_ = s.session.DeleteMFASession(ctx, sessionToken)
 
-	// Create full session
-	response, err := s.createAuthResponse(ctx, mfaSession.UserID, isAdmin, true)
+	// Create full session with the pending login's epoch, not a fresh one: a
+	// reset may have committed since the check above
+	response, err := s.createAuthResponse(ctx, mfaSession.UserID, isAdmin, true, mfaSession.SessionEpoch)
 	if err != nil {
 		return nil, err
 	}
@@ -387,9 +397,14 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	return nil
 }
 
+// DeleteUserSessions removes a user's sessions and pending MFA logins from Redis.
+func (s *Service) DeleteUserSessions(ctx context.Context, userID uuid.UUID) error {
+	return s.session.DeleteUserSessions(ctx, userID)
+}
+
 // Helper functions
 
-func (s *Service) createAuthResponse(ctx context.Context, userID uuid.UUID, isAdmin, mfaVerified bool) (*AuthResponse, error) {
+func (s *Service) createAuthResponse(ctx context.Context, userID uuid.UUID, isAdmin, mfaVerified bool, sessionEpoch int) (*AuthResponse, error) {
 	// Get workspace ID
 	var workspaceID uuid.UUID
 	workspaceQuery := `
@@ -410,7 +425,7 @@ func (s *Service) createAuthResponse(ctx context.Context, userID uuid.UUID, isAd
 	ipAddress := utils.GetClientIPFromContext(ctx)
 	userAgent := utils.GetUserAgentFromContext(ctx)
 
-	session, sessionToken, err := s.session.CreateSession(ctx, userID, ipAddress, userAgent, mfaVerified)
+	session, sessionToken, err := s.session.CreateSession(ctx, userID, ipAddress, userAgent, mfaVerified, sessionEpoch)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create session: %w", err)
 	}

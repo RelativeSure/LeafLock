@@ -30,6 +30,7 @@ docker compose exec -T postgres pg_dump -U postgres -Fc leaflock > leaflock-$(da
 # Restore into the running database
 docker compose stop backend
 docker compose exec -T postgres pg_restore -U postgres -d leaflock --clean --if-exists < leaflock-2026-12-15.dump
+docker compose exec redis redis-cli FLUSHDB
 docker compose start backend`}
   language="bash"
 />
@@ -45,9 +46,12 @@ With the bundled PostgreSQL and a release named `leaflock`, the pod is `leaflock
 kubectl -n leaflock scale deploy/leaflock-backend --replicas=0
 kubectl -n leaflock exec -i leaflock-postgresql-0 -- \\
   pg_restore -U notes -d notes --clean --if-exists < leaflock-2026-12-15.dump
+kubectl -n leaflock exec leaflock-redis-0 -- redis-cli FLUSHDB
 kubectl -n leaflock scale deploy/leaflock-backend --replicas=2`}
   language="bash"
 />
+
+`FLUSHDB` logs everyone out. Don't skip it: the restore also brings back old values of `users.session_epoch`, so sessions that a password reset ended could work again.
 
 With `externalDatabase`, use your provider's backups or run `pg_dump` against it directly.
 
@@ -57,5 +61,6 @@ With `externalDatabase`, use your provider's backups or run `pg_dump` against it
 2. Check `curl http://localhost:8080/api/v1/health/ready`.
 3. Log in and open a note to confirm it decrypts.
 4. Tell your users. If someone was removed from a note or a link was revoked after the backup was made, they have access again. LeafLock asks "Use an older key for this note?" when the note is saved in a browser that knows the newer key. Users can accept, and should then remove the person or revoke the link again.
+5. If someone reset their password after the backup was made, the old password works again. Tell them to reset it again.
 
 Test a restore into a scratch database now and then. A dump you've never restored is a guess.

@@ -61,6 +61,7 @@ Metrics: with `ENABLE_METRICS=true`, Prometheus metrics are at `/metrics` on a s
 - Local auth only: Argon2id passwords, opaque 256-bit session tokens stored encrypted in Redis for 24h, TOTP MFA with 10 backup codes, account lock after 5 failed logins (15 min).
 - `RequireSession` / `OptionalSession` (`auth/session_middleware.go`) put `user_id` (`uuid.UUID`), `is_admin` and `token` in the request locals. Read the user as `c.Locals("user_id").(uuid.UUID)`, never `.(string)`.
 - Register protected routes through `protected` (`authedRouter` in `routes.go`). Never use `api.Group("", middleware)`: an empty-prefix group mounts the middleware on all of `/api/v1`, which blocks public routes registered after it (`/share/:token`) and turns unknown paths into 401.
+- A session is valid only while its `session_epoch` equals `users.session_epoch`. Any code that changes `password_hash` must raise the column in the same statement. Login reads it in the same query as `password_hash` and passes it on to the session and the pending MFA login: never read it again later, or a login during a reset keeps a valid session.
 - `POST /auth/register` always returns 202 (no account enumeration). Clients log in afterwards.
 - WebSocket: `/ws?note_id=<uuid>&token=<session token>`, validated during the HTTP upgrade.
 

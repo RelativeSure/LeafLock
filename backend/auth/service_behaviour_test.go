@@ -130,14 +130,14 @@ func (m *mockTx) Conn() *pgx.Conn {
 }
 
 type mockSessionManager struct {
-	createSession func(ctx context.Context, userID uuid.UUID, ipAddress, userAgent string, mfaVerified bool) (*Session, string, error)
+	createSession func(ctx context.Context, userID uuid.UUID, ipAddress, userAgent string, mfaVerified bool, sessionEpoch int) (*Session, string, error)
 	mu            sync.Mutex
 	lastSession   *Session
 }
 
-func (m *mockSessionManager) CreateSession(ctx context.Context, userID uuid.UUID, ipAddress, userAgent string, mfaVerified bool) (*Session, string, error) {
+func (m *mockSessionManager) CreateSession(ctx context.Context, userID uuid.UUID, ipAddress, userAgent string, mfaVerified bool, sessionEpoch int) (*Session, string, error) {
 	if m.createSession != nil {
-		session, token, err := m.createSession(ctx, userID, ipAddress, userAgent, mfaVerified)
+		session, token, err := m.createSession(ctx, userID, ipAddress, userAgent, mfaVerified, sessionEpoch)
 		if session != nil {
 			m.mu.Lock()
 			m.lastSession = session
@@ -158,7 +158,7 @@ func (m *mockSessionManager) CreateSession(ctx context.Context, userID uuid.UUID
 	return s, testToken, nil
 }
 
-func (m *mockSessionManager) CreateMFASession(ctx context.Context, userID uuid.UUID, email, ipAddress, userAgent string, mfaEnabled bool) (string, error) {
+func (m *mockSessionManager) CreateMFASession(ctx context.Context, userID uuid.UUID, email, ipAddress, userAgent string, mfaEnabled bool, sessionEpoch int) (string, error) {
 	return "mfa-token", nil
 }
 
@@ -176,6 +176,10 @@ func (m *mockSessionManager) DeleteSession(ctx context.Context, token string) er
 
 func (m *mockSessionManager) GetSession(ctx context.Context, token string) (*Session, error) {
 	return nil, fmt.Errorf("session not found")
+}
+
+func (m *mockSessionManager) DeleteUserSessions(ctx context.Context, userID uuid.UUID) error {
+	return nil
 }
 
 func TestCreateAuthResponsePopulatesFields(t *testing.T) {
@@ -217,7 +221,7 @@ func TestCreateAuthResponsePopulatesFields(t *testing.T) {
 	ctx = context.WithValue(ctx, utils.ContextKeyClientIP, "127.0.0.1")
 	ctx = context.WithValue(ctx, utils.ContextKeyUserAgent, "unit-test")
 
-	resp, err := service.createAuthResponse(ctx, userID, true, true)
+	resp, err := service.createAuthResponse(ctx, userID, true, true, 1)
 	if err != nil {
 		t.Fatalf("createAuthResponse returned error: %v", err)
 	}

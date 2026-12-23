@@ -33,6 +33,7 @@ type apiFixture struct {
 	app  *fiber.App
 	pool *pgxpool.Pool
 	auth *auth.Service
+	mr   *miniredis.Miniredis
 }
 
 type apiUser struct {
@@ -56,7 +57,8 @@ func newAPIFixture(t *testing.T) apiFixture {
 	}
 	t.Cleanup(pool.Close)
 
-	rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	cfg := &appconfig.Config{
 		AllowedOrigins: []string{"*"},
 		AuthSecret:     strings.Repeat("r", 32),
@@ -66,7 +68,7 @@ func newAPIFixture(t *testing.T) apiFixture {
 	}
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
 	setupRoutes(app, pool, rdb, cfg, time.Now(), appserver.NewReadyState(nil, cfg, rdb))
-	return apiFixture{app: app, pool: pool, auth: auth.NewService(pool, rdb, cfg.AuthSecret)}
+	return apiFixture{app: app, pool: pool, auth: auth.NewService(pool, rdb, cfg.AuthSecret), mr: mr}
 }
 
 // do sends a request and decodes a JSON response body into out, if given.
@@ -413,4 +415,105 @@ func TestMFAAPI(t *testing.T) {
 		require.Equal(t, 400, f.do(t, "POST", "/auth/mfa/disable", u.token, `{"code":"123456"}`, &errBody))
 		require.Equal(t, "MFA_NOT_ENABLED", errBody.Code)
 	})
+}
+
+// enableMFA turns MFA on for u and returns the backup codes.
+func (f apiFixture) enableMFA(t *testing.T, u apiUser) []string {
+	t.Helper()
+	var setup struct {
+		Secret string `json:"secret"`
+	}
+	require.Equal(t, 200, f.do(t, "POST", "/auth/mfa/setup", u.token, "", &setup))
+	code, err := totp.GenerateCode(setup.Secret, time.Now())
+	require.NoError(t, err)
+	var codes struct {
+		BackupCodes []string `json:"backup_codes"`
+	}
+	require.Equal(t, 200, f.do(t, "POST", "/auth/mfa/enable", u.token,
+		fmt.Sprintf(`{"secret":%q,"code":%q}`, setup.Secret, code), &codes))
+	return codes.BackupCodes
+}
+
+// pendingMFA signs in with the password only and returns the pending token.
+func (f apiFixture) pendingMFA(t *testing.T, creds string) string {
+	t.Helper()
+	var login struct {
+		MFARequired  bool   `json:"mfa_required"`
+		SessionToken string `json:"session_token"`
+	}
+	require.Equal(t, 200, f.do(t, "POST", "/auth/login", "", creds, &login))
+	require.True(t, login.MFARequired)
+	return login.SessionToken
+}
+
+func TestPasswordResetEndsSessionsAPI(t *testing.T) {
+	f := newAPIFixture(t)
+	ctx := context.Background()
+	alice, bob := f.user(t, false), f.user(t, false)
+	backupCodes := f.enableMFA(t, alice)
+	pending := f.pendingMFA(t, alice.creds)
+	verify := func(pending string, out any) int {
+		return f.do(t, "POST", "/auth/mfa/verify", "",
+			fmt.Sprintf(`{"session_token":%q,"code":%q}`, pending, backupCodes[0]), out)
+	}
+	require.Equal(t, 200, f.do(t, "GET", "/profile", alice.token, "", nil))
+
+	resetToken, err := auth.NewPasswordManager(f.pool).CreateResetToken(ctx, alice.id, "", "")
+	require.NoError(t, err)
+	const newPassword = "New-Api-Test-Passw0rd!"
+	require.Equal(t, 200, f.do(t, "POST", "/auth/password/reset-confirm", "",
+		fmt.Sprintf(`{"token":%q,"new_password":%q}`, resetToken, newPassword), nil))
+
+	require.Equal(t, 401, f.do(t, "GET", "/profile", alice.token, "", nil), "the old session")
+	require.Equal(t, 401, f.do(t, "PUT", "/account/keys", alice.token, `{}`, nil), "the old session can't store a key")
+	var errBody struct {
+		Code string `json:"code"`
+	}
+	require.Equal(t, 401, verify(pending, &errBody), "the pending MFA login")
+	require.Equal(t, "EXPIRED_TOKEN", errBody.Code)
+	require.Equal(t, 200, f.do(t, "GET", "/profile", bob.token, "", nil), "another user's session stays valid")
+	require.Equal(t, 401, f.do(t, "POST", "/auth/login", "", alice.creds, nil), "the old password")
+
+	// The refused attempt above must not have used up the backup code
+	var email string
+	require.NoError(t, f.pool.QueryRow(ctx, `SELECT email_plaintext FROM users WHERE id = $1`, alice.id).Scan(&email))
+	var login struct {
+		Token string `json:"token"`
+	}
+	require.Equal(t, 200, verify(f.pendingMFA(t, fmt.Sprintf(`{"email":%q,"password":%q}`, email, newPassword)), &login))
+	require.Equal(t, 200, f.do(t, "GET", "/profile", login.Token, "", nil), "a login after the reset")
+}
+
+func TestDeleteAccountRemovesSessionsFromRedisAPI(t *testing.T) {
+	f := newAPIFixture(t)
+	alice, bob := f.user(t, false), f.user(t, false)
+	require.Equal(t, 200, f.do(t, "POST", "/auth/login", "", alice.creds, nil))
+	f.enableMFA(t, alice)
+	f.pendingMFA(t, alice.creds)
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(context.Background(), `DELETE FROM audit_log WHERE resource_id = $1`, alice.id)
+	})
+
+	stored := func() (sessions, pending int) {
+		for _, key := range f.mr.Keys() {
+			switch {
+			case strings.HasPrefix(key, "session:"):
+				sessions++
+			case strings.HasPrefix(key, "mfa_session:"):
+				pending++
+			}
+		}
+		return sessions, pending
+	}
+	sessions, pending := stored()
+	require.Equal(t, 5, sessions, "three of alice's and two of bob's: user() stores one at registration and one at login")
+	require.Equal(t, 1, pending)
+
+	require.Equal(t, 200, f.do(t, "DELETE", "/account", alice.token, `{"password":"Api-Test-Passw0rd!"}`, nil))
+
+	sessions, pending = stored()
+	require.Equal(t, 2, sessions, "only bob's are left")
+	require.Zero(t, pending)
+	require.Equal(t, 401, f.do(t, "GET", "/profile", alice.token, "", nil))
+	require.Equal(t, 200, f.do(t, "GET", "/profile", bob.token, "", nil))
 }

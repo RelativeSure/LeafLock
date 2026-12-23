@@ -17,7 +17,7 @@ Authentication lives in `backend/auth/` and is wired up in `backend/routes.go`.
 | TOTP | 6 digits, 30 s period, SHA-1, issuer `LeafLock`; secret stored encrypted in `users.mfa_secret_encrypted` | `auth/mfa.go` |
 | Backup codes | 10 codes, `XXXX-XXXX-XXXX`, Argon2id-hashed with a per-user salt, single use; accepted with or without dashes, in any case | `auth/mfa.go` |
 | Account lockout | 5 failed logins lock the account for 15 min (`users.failed_attempts`, `users.locked_until`) | `auth/service.go` |
-| Password reset | Reset tokens expire after 15 min | `auth/password.go` |
+| Password reset | Reset tokens expire after 15 min. A reset ends every session and pending MFA login of the user | `auth/password.go` |
 
 Users turn MFA on in **Settings > Security** (`frontend/src/components/settings/two-factor-auth.tsx`): scan the QR code or type the key, confirm a code, save the backup codes. The same card makes new backup codes and turns MFA off.
 
@@ -25,12 +25,16 @@ Users turn MFA on in **Settings > Security** (`frontend/src/components/settings/
 
 Clients send the session token as `Authorization: Bearer <token>`. The middleware in `backend/auth/session_middleware.go`:
 
-- `RequireSession` returns 401 if the token is missing, unknown or expired. On success it sets the locals `user_id` (`uuid.UUID`), `is_admin` and `token`.
+- `RequireSession` returns 401 if the token is missing, unknown or expired, or if the password was reset after the login. On success it sets the locals `user_id` (`uuid.UUID`), `is_admin` and `token`.
 - `OptionalSession` sets the same locals when a valid token is present and otherwise lets the request through anonymously. No route uses it since `GET /announcements` was removed (#861).
 
-Both re-read `users.is_admin` and `users.deleted_at` on every request, so deleting a user or changing `is_admin` takes effect immediately. `RequireAdminMiddleware` (`auth/middleware.go`) then gates admin-only routes on `is_admin`.
+Both re-read `users.is_admin`, `users.deleted_at` and `users.session_epoch` on every request, so deleting a user, resetting a password or changing `is_admin` takes effect immediately. `RequireAdminMiddleware` (`auth/middleware.go`) then gates admin-only routes on `is_admin`.
 
-The WebSocket endpoint cannot send headers, so it takes the token as a query parameter and validates it before the upgrade:
+A password reset raises `users.session_epoch` in the same statement that changes the password. Each session and pending MFA login stores the number that login read together with the password hash, and is refused when it no longer matches. This doesn't depend on Redis, and a login that runs during the reset can't leave a valid session behind. The old session data stays in Redis, encrypted and unusable, until it expires.
+
+Deleting an account through `DELETE /account` also removes the user's sessions and pending MFA logins from Redis (`DeleteUserSessions` in `auth/session.go`). If Redis fails at that moment, the backend logs a warning and the data expires within 24 hours.
+
+The WebSocket endpoint cannot send headers, so it takes the token as a query parameter and validates it with the same checks before the upgrade. A connection that is already open is not checked again:
 
 <Code code={`GET /ws?note_id=<note uuid>&token=<session token>`} language="text" />
 
@@ -86,7 +90,7 @@ With MFA enabled and no `mfa_code`, login returns a pending session instead. Sen
 
 `encryption_salt` is the user's salt (`users.salt`). The browser derives a key from it and the password, and opens the account key from `GET /account/keys` with that. See [Encryption](/architecture/encryption/#keys).
 
-A password reset removes the account key and the key pair, so notes written before it can no longer be read. The user also loses the notes others shared with them; the owners can share those again after the user's next login.
+A password reset signs the user out everywhere and removes the account key and the key pair, so notes written before it can no longer be read. The user also loses the notes others shared with them; the owners can share those again after the user's next login.
 
 Errors use `{error, code}` (`auth/models.go`): 401 `INVALID_CREDENTIALS` or `INVALID_MFA_CODE`, 403 `ACCOUNT_LOCKED`.
 
@@ -125,7 +129,7 @@ LeafLock creates no default admin account. Promote a user directly in PostgreSQL
 
 ## Troubleshooting
 
-- **401 on every request after a deploy**: `AUTH_SECRET` changed, or Redis was flushed. Users must log in again.
+- **401 on every request after a deploy**: `AUTH_SECRET` changed, Redis was flushed, or it was the first deploy with `users.session_epoch`, which refuses sessions made before it. Users must log in again. While old backends still run during that deploy, logins they serve are refused as well, and password resets they serve don't end other sessions: repeat such a reset afterwards.
 - **403 `ACCOUNT_LOCKED`**: wait 15 minutes, or run `UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = '<uuid>';`
 - **WebSocket closes immediately**: the `token` query parameter is missing or expired, or the user has no access to `note_id`.
 - **429 on login**: see the auth tier in [Rate Limits](/api/rate-limits/); counters are stored in Redis as `rl:<tier>:<ip>`.

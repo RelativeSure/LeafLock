@@ -54,6 +54,7 @@ CREATE TABLE users (
     password_hash TEXT NOT NULL,          -- Argon2id
     salt BYTEA NOT NULL,
     account_key_encrypted BYTEA,          -- from the browser; NULL until the first login
+    session_epoch INTEGER NOT NULL DEFAULT 1, -- raised by a password reset; older sessions are refused
     mfa_secret_encrypted BYTEA,           -- server key (AUTH_SECRET)
     mfa_enabled BOOLEAN DEFAULT false,
     failed_attempts INT DEFAULT 0,

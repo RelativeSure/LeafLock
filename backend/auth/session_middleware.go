@@ -23,12 +23,13 @@ func (h *Handler) authenticate(c *fiber.Ctx, token string) (uuid.UUID, bool, err
 		return uuid.Nil, false, err
 	}
 
-	// Re-check the user on every request so deleted accounts and admin
-	// changes take effect immediately instead of at session expiry.
+	// Re-check the user on every request so deleted accounts, password resets
+	// (session_epoch) and admin changes take effect immediately instead of at
+	// session expiry.
 	var isAdmin bool
 	err = h.service.db.QueryRow(c.Context(),
-		`SELECT COALESCE(is_admin, false) FROM users WHERE id = $1 AND deleted_at IS NULL`,
-		session.UserID).Scan(&isAdmin)
+		`SELECT COALESCE(is_admin, false) FROM users WHERE id = $1 AND deleted_at IS NULL AND session_epoch = $2`,
+		session.UserID, session.SessionEpoch).Scan(&isAdmin)
 	if err != nil {
 		return uuid.Nil, false, err
 	}
@@ -84,8 +85,8 @@ func (s *Service) ValidateSessionToken(c *fiber.Ctx, token string) (uuid.UUID, e
 	}
 	var exists bool
 	if err := s.db.QueryRow(c.Context(),
-		`SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL)`,
-		session.UserID).Scan(&exists); err != nil || !exists {
+		`SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND deleted_at IS NULL AND session_epoch = $2)`,
+		session.UserID, session.SessionEpoch).Scan(&exists); err != nil || !exists {
 		return uuid.Nil, fiber.ErrUnauthorized
 	}
 	return session.UserID, nil

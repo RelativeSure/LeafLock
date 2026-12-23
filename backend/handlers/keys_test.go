@@ -26,7 +26,7 @@ func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 func keysTestApp(pool *pgxpool.Pool) func(t *testing.T, as uuid.UUID, method, path string, body any) (int, map[string]any) {
 	cryptoService := crypto.NewCryptoService(make([]byte, 32))
 	notes := NewNotesHandler(pool, cryptoService)
-	account := NewAccountHandler(pool, nil, cryptoService, &config.Config{})
+	account := NewAccountHandler(pool, nil, &config.Config{})
 	return func(t *testing.T, as uuid.UUID, method, path string, body any) (int, map[string]any) {
 		t.Helper()
 		app := fiber.New()

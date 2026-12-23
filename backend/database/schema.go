@@ -67,6 +67,11 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS email_search_hash BYTEA UNIQUE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS account_key_encrypted BYTEA;
 ALTER TABLE users DROP COLUMN IF EXISTS master_key_encrypted;
 
+-- Raised by every password change. A session holds the value from its login and
+-- is refused when it differs. Starts at 1, so a session without a value (0) is
+-- refused too.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS session_epoch INTEGER NOT NULL DEFAULT 1;
+
 -- Add storage tracking columns for file import limits
 ALTER TABLE users ADD COLUMN IF NOT EXISTS storage_used BIGINT DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS storage_limit BIGINT DEFAULT 5242880; -- 5MB default limit

@@ -134,7 +134,7 @@ Changing `AUTH_SECRET` logs everyone out and makes MFA secrets and templates unr
 
 ## Authentication
 
-Sessions use opaque 256-bit tokens sent as `Authorization: Bearer <token>`; there are no JWTs. `RequireSession` (`backend/auth/session_middleware.go`) looks the session up in Redis and puts `user_id`, `is_admin` and `token` in the request locals. See [Authentication](/features/authentication/).
+Sessions use opaque 256-bit tokens sent as `Authorization: Bearer <token>`; there are no JWTs. `RequireSession` (`backend/auth/session_middleware.go`) looks the session up in Redis, checks in PostgreSQL that the user still exists and hasn't reset the password since the login, and puts `user_id`, `is_admin` and `token` in the request locals. See [Authentication](/features/authentication/).
 
 ## What this protects against
 
