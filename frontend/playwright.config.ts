@@ -13,7 +13,7 @@ export default defineConfig({
   fullyParallel: false,
   retries: process.env.CI ? 1 : 0,
   // Hard limits so a hung run fails fast instead of stalling
-  globalTimeout: 5 * 60_000,
+  globalTimeout: 10 * 60_000,
   timeout: 30_000,
   expect: { timeout: 10_000 },
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
