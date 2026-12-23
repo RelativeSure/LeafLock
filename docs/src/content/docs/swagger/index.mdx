@@ -15,7 +15,7 @@ With `make up`, open `http://localhost:3000/api/v1/docs`, or port 8080 for the b
 ## Call an endpoint
 
 1. Run `POST /auth/login` in Swagger UI and copy `token` from the response. With MFA on, `POST /auth/mfa/verify` returns it.
-2. Click **Authorize** and paste the token.
+2. Click **Authorize** and paste the token, or an [API key](/api/api-keys/).
 3. Open an endpoint, click **Try it out**, then **Execute**. The request goes to the server you opened the page on, with your real data.
 
 With curl:
@@ -26,7 +26,7 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/notes
 
 ## Limits for API clients
 
-- A session token works for 24 hours. There are no API keys, so a script has to log in again.
+- A session token works for 24 hours. For a script, make an [API key](/api/api-keys/) instead.
 - Notes come back as ciphertext, and the server can't encrypt one for you. A client that reads or writes notes has to do what the browser does: see [Encryption](/architecture/encryption/).
 - Requests count toward the user's [rate limits](/api/rate-limits/), together with the app.
 

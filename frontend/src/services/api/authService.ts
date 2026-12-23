@@ -1,5 +1,11 @@
 import { ApiClient, ApiError } from './apiClient'
-import { RegisterResponse, MFAStatusResponse, MFASetupResponse } from './types'
+import {
+  ApiKey,
+  CreateApiKeyRequest,
+  RegisterResponse,
+  MFAStatusResponse,
+  MFASetupResponse,
+} from './types'
 import { useAuthStore, type User } from '@/stores/authStore'
 import {
   createAccountKey,
@@ -215,6 +221,19 @@ class AuthService extends ApiClient {
       { password }
     )
     return response.backup_codes ?? []
+  }
+
+  async getApiKeys(): Promise<ApiKey[]> {
+    return (await this.get<{ api_keys?: ApiKey[] }>('/api-keys')).api_keys ?? []
+  }
+
+  /** Returns the key, which the server can't show again. A wrong password is a 403. */
+  async createApiKey(body: CreateApiKeyRequest): Promise<string> {
+    return (await this.post<{ key: string }>('/api-keys', body)).key
+  }
+
+  async revokeApiKey(id: string): Promise<void> {
+    await this.delete(`/api-keys/${id}`)
   }
 
   private async deriveAndStoreSalt(password: string, salt: string): Promise<string | null> {

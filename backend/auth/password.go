@@ -293,6 +293,8 @@ func (pm *PasswordManager) CompletePasswordReset(ctx context.Context, token, new
 		`DELETE FROM collaborations WHERE user_id = $1`,
 		`DELETE FROM note_keys WHERE user_id = $1 AND sender_public_key IS NOT NULL`,
 		`DELETE FROM contact_keys WHERE user_id = $1`,
+		// Already refused, because session_epoch changed
+		`DELETE FROM api_keys WHERE user_id = $1`,
 	} {
 		if _, err := tx.Exec(ctx, query, userID); err != nil {
 			return fmt.Errorf("failed to remove what the old keys opened: %w", err)

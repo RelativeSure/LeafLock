@@ -56,7 +56,7 @@ func TestSchemaMovesRowIDsToUUIDv7(t *testing.T) {
 		defaults[table] = def
 	}
 	require.NoError(t, rows.Err())
-	require.Len(t, defaults, 16)
+	require.Len(t, defaults, 17)
 	for table, def := range defaults {
 		require.Equal(t, "uuidv7()", def, "default of %s.id", table)
 	}

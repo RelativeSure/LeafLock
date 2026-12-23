@@ -33,6 +33,7 @@ import { logger } from '@/lib/logger'
 import { useEncryption } from '@/lib/encryption-context'
 import { authService } from '@/services/api'
 import { AccountActivity } from './account-activity'
+import { ApiKeys } from './api-keys'
 import { DeleteAccount } from './delete-account'
 import { SharingKeyCard } from './sharing-key-card'
 import { TwoFactorAuth } from './two-factor-auth'
@@ -353,6 +354,8 @@ export function SettingsPage() {
       <SharingKeyCard />
 
       <TwoFactorAuth />
+
+      <ApiKeys />
 
       <AccountActivity />
 
