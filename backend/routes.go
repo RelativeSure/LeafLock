@@ -160,8 +160,11 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	profileHandler := handlers.NewProfileHandler(db)
 
 	// WebSocket hub, used by /ws below
-	hub := websocketpkg.NewHub()
+	hub := websocketpkg.NewSharedHub(rdb)
 	go hub.Run()
+	notesHandler.OnNoteChanged(hub.NoteChanged)
+	collabHandler.OnNoteChanged(hub.NoteChanged)
+	shareLinksHandler.OnNoteChanged(hub.NoteChanged)
 
 	// API group
 	api := app.Group("/api/v1")
@@ -254,6 +257,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 
 	// Collaboration routes
 	protected.Post("/notes/:id/share", rateLimits.CollaborationLimiter, collabHandler.ShareNote)
+	protected.Post("/notes/:id/live", rateLimits.LightweightLimiter, websocketpkg.TicketHandler(db, authService))
 	protected.Get("/notes/:id/collaborators", rateLimits.CollaborationLimiter, collabHandler.GetCollaborators)
 	protected.Post("/notes/:id/share/recipient", rateLimits.CollaborationLimiter, collabHandler.FindRecipient)
 	protected.Put("/notes/:id/collaborators/:userId", rateLimits.CollaborationLimiter, collabHandler.UpdateCollaborator)
@@ -289,24 +293,25 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	// Audit log routes
 	protected.Get("/audit-logs", rateLimits.LightweightLimiter, auditLogHandler.GetUserAuditLogs)
 
-	// WebSocket endpoint
-	// Browsers cannot set headers on a WebSocket upgrade, so the session token
-	// is passed as ?token= and validated here before upgrading. HandleWebSocket
-	// checks it again while the connection is open.
+	// WebSocket for live editing. The ticket comes from POST /notes/:id/live.
+	// HandleWebSocket checks the session behind it again while the connection is
+	// open.
 	app.Use("/ws", rateLimits.AuthFailureLimiter, func(c *fiber.Ctx) error {
 		if !fiberws.IsWebSocketUpgrade(c) {
 			return fiber.ErrUpgradeRequired
 		}
-		userID, err := authService.ValidateSessionToken(c.Context(), c.Query("token"))
+		ticket, err := authService.RedeemLiveTicket(c.Context(), c.Query("ticket"))
 		if err != nil {
 			return fiber.ErrUnauthorized
 		}
-		c.Locals("user_id", userID)
+		c.Locals("user_id", ticket.UserID)
+		c.Locals("note_id", ticket.NoteID)
+		c.Locals("token", ticket.SessionToken)
 		return c.Next()
 	})
 
 	app.Get("/ws", fiberws.New(func(conn *fiberws.Conn) {
-		token := conn.Query("token")
+		token, _ := conn.Locals("token").(string)
 		websocketpkg.HandleWebSocket(conn, hub, db, func(ctx context.Context) (bool, error) {
 			return authService.SessionActive(ctx, token)
 		})

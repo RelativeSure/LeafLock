@@ -52,6 +52,8 @@ type sessionManager interface {
 	DeleteSession(ctx context.Context, token string) error
 	GetSession(ctx context.Context, token string) (*Session, error)
 	DeleteUserSessions(ctx context.Context, userID uuid.UUID) error
+	CreateLiveTicket(ctx context.Context, sessionToken string, noteID uuid.UUID) (string, error)
+	TakeLiveTicket(ctx context.Context, ticket string) (*LiveTicket, error)
 }
 
 const defaultEncryptionVersion = 2

@@ -106,14 +106,6 @@ All handlers receive pgx pools directly—no ORM—so transactional logic lives 
 
 All jobs use `context.Context` timeouts and emit structured logs through `utils`.
 
-## WebSocket Collaboration
+## Live editing
 
-`websocket/hub.go` orchestrates real-time sessions:
-
-- Fiber upgrades to `/ws`; `websocket.HandleWebSocket` registers clients.
-- Every message includes the collaborator UUID and note ID; authorization is validated via pgx queries.
-- Broadcasts fan out only to users with entries in the `collaborations` table; share-link viewers are excluded deliberately.
-
-<Aside type="caution">
-WebSocket traffic bypasses HTTP CSRF checks. Authorization depends on the `token` query parameter (validated before the upgrade in `routes.go`) and database membership. Both are checked again every 30 seconds while the connection is open.
-</Aside>
+`websocket/hub.go` passes encrypted messages between the people who have a shared note open, through Redis when they are on different replicas. `routes.go` redeems the ticket from `POST /notes/:id/live` before the upgrade, and `websocket/handler.go` checks the access to the note then and every 30 seconds. Handlers that change who has access call `announceChange` (`handlers/note_changed.go`), which makes open connections check at once. Share links can't open a connection. See [WebSocket](/api/websocket/).

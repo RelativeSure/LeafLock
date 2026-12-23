@@ -712,6 +712,11 @@ definitions:
     required:
     - name
     type: object
+  websocket.TicketResponse:
+    properties:
+      ticket:
+        type: string
+    type: object
 info:
   contact: {}
   description: A secure notes application with end-to-end encryption and collaboration
@@ -1930,6 +1935,43 @@ paths:
       summary: Move a note to a folder
       tags:
       - Folders
+  /notes/{id}/live:
+    post:
+      description: Returns a ticket for GET /ws?ticket=... that works once, within
+        30 seconds, for this note
+      parameters:
+      - description: Note ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/websocket.TicketResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties: true
+            type: object
+        "404":
+          description: Note not found
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get a ticket for live editing
+      tags:
+      - Collaboration
   /notes/{id}/lost-access/{userId}:
     delete:
       description: For the owner, when a user lost access by resetting their password

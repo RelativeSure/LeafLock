@@ -112,6 +112,12 @@ interface NotesState {
    */
   refreshNote: (noteId: string, hasEdits: () => boolean) => Promise<'current' | 'updated' | 'gone'>
 
+  /** Fetches a note for live editing and checks its key. The store keeps the text it has. */
+  fetchForLive: (noteId: string) => Promise<Note>
+
+  /** Takes a saved state of a note that is edited live. The open document already has its text. */
+  takeLiveState: (note: Note) => void
+
   /** Takes a note out of the store without deleting it. */
   dropNote: (noteId: string) => void
 
@@ -824,6 +830,18 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       }
       return 'updated'
     }),
+
+  fetchForLive: async (noteId) => {
+    const fresh = await contentService.getNote(noteId)
+    const known = get().notes.find((note) => note.id === noteId)
+    if (known) checkSameSender(known, fresh)
+    await checkNoteKey(fresh)
+    return fresh
+  },
+
+  takeLiveState: (note) => {
+    applyToNote(set, note.id, { ...storedState(note), permission: note.permission })
+  },
 
   dropNote: (noteId: string) => {
     set((state) => ({

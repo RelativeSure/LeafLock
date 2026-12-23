@@ -19,6 +19,7 @@ import (
 
 // NotesHandler handles note-related requests
 type NotesHandler struct {
+	noteChangeListener
 	db     database.Database
 	crypto *crypto.CryptoService
 }
@@ -557,6 +558,8 @@ func (h *NotesHandler) DeleteNote(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"error": "Note not found"})
 	}
 
+	h.announceChange(noteID)
+
 	// Record metrics
 	metrics.IncrementNoteOperation("delete")
 
@@ -1033,6 +1036,7 @@ func (h *NotesHandler) BulkDeleteNotes(c *fiber.Ctx) error {
 
 			if result.RowsAffected() > 0 {
 				successful++
+				h.announceChange(noteID)
 			} else {
 				failed++
 			}

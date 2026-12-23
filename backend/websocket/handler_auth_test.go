@@ -20,8 +20,8 @@ import (
 )
 
 // startWSServer serves HandleWebSocket at /ws. The stand-in for the session
-// check in routes.go sets user_id only when ?user= is a UUID, so a request
-// without it reaches the handler unauthenticated.
+// check in routes.go sets user_id and note_id only when ?user= and ?note_id= are
+// UUIDs, so a request without them reaches the handler as it is.
 func startWSServer(t *testing.T, db database.Database) (*Hub, string) {
 	t.Helper()
 	hub := NewHub()
@@ -32,6 +32,9 @@ func startWSServer(t *testing.T, db database.Database) (*Hub, string) {
 	app.Use("/ws", func(c *fiber.Ctx) error {
 		if id, err := uuid.Parse(c.Query("user")); err == nil {
 			c.Locals("user_id", id)
+		}
+		if id, err := uuid.Parse(c.Query("note_id")); err == nil {
+			c.Locals("note_id", id)
 		}
 		return c.Next()
 	})
@@ -76,7 +79,7 @@ func requireRegistered(t *testing.T, hub *Hub, url string) bool {
 		hub.mu.RLock()
 		defer hub.mu.RUnlock()
 		for _, conn := range hub.connections {
-			canEdit = conn.CanEdit.Load()
+			canEdit = conn.CanEdit
 			return true
 		}
 		return false
@@ -94,10 +97,10 @@ func TestHandleWebSocketRejectsMissingUserAndBadNoteID(t *testing.T) {
 	owner, noteID := uuid.New(), uuid.New()
 	hub, url := startWSServer(t, accessDB{owner: owner})
 
-	t.Run("no user_id in the locals", func(t *testing.T) {
+	t.Run("no user", func(t *testing.T) {
 		requireRejected(t, hub, fmt.Sprintf("%s?note_id=%s", url, noteID))
 	})
-	t.Run("note_id is not a UUID", func(t *testing.T) {
+	t.Run("no note", func(t *testing.T) {
 		requireRejected(t, hub, fmt.Sprintf("%s?note_id=nope&user=%s", url, owner))
 	})
 }

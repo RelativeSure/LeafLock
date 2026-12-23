@@ -77,6 +77,12 @@ The list is in `localStorage` as `leaflock-note-keys:<hash of the account key>`,
 
 This works only for what the browser has seen. In a new browser, or after its site data is deleted, the server can still return an old state. The same goes for a browser that hasn't seen a key change made on another device. All of this also assumes that the server delivers the real LeafLock app: changed JavaScript could read every note.
 
+### Live editing
+
+Changes to a shared note travel between browsers encrypted with the note key ([WebSocket](/api/websocket/)). Their label is `leaflock:v2:live:<kind>:<note id>:<context>`. For `edit` and `saved` the context is the random ID of the editing session. For `state`, the whole document, it is a random value from the browser that asked. So the server can't pass off a message as another kind, or use it in another note or session.
+
+The server sees who has a note open, when they type and how big each change is. It can hold back messages. Everyone who can read the note has its key, so only the server stops a reader's changes from reaching the others.
+
 ### Share links
 
 A link is `https://<host>/share/<token>#<link secret>`. Browsers don't send the part after `#`, so the server never receives the secret.

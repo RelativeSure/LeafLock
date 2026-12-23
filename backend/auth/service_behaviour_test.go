@@ -178,6 +178,14 @@ func (m *mockSessionManager) GetSession(ctx context.Context, token string) (*Ses
 	return nil, fmt.Errorf("session not found")
 }
 
+func (m *mockSessionManager) CreateLiveTicket(context.Context, string, uuid.UUID) (string, error) {
+	return "", nil
+}
+
+func (m *mockSessionManager) TakeLiveTicket(context.Context, string) (*LiveTicket, error) {
+	return nil, ErrSessionEnded
+}
+
 func (m *mockSessionManager) DeleteUserSessions(ctx context.Context, userID uuid.UUID) error {
 	return nil
 }

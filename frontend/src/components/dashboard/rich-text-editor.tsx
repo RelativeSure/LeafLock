@@ -2,10 +2,13 @@
 
 import { useEditor, useEditorState, EditorContent, type Editor } from '@tiptap/react'
 import Placeholder from '@tiptap/extension-placeholder'
+import Collaboration from '@tiptap/extension-collaboration'
+import type { Doc } from 'yjs'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { noteFormatting } from './note-formatting'
+import { CONTENT_FIELD } from '@/live/live-document'
+import { liveNoteFormatting, noteFormatting } from './note-formatting'
 import { LinkDialog } from './link-dialog'
 import {
   Bold,
@@ -190,6 +193,8 @@ interface RichTextEditorProps {
   disabled?: boolean
   /** Shows the text without the toolbar, and takes no input. */
   readOnly?: boolean
+  /** The text to edit together with others, instead of `content`. Needs its own `key`. */
+  liveDoc?: Doc | null
 }
 
 export function RichTextEditor({
@@ -198,17 +203,23 @@ export function RichTextEditor({
   placeholder,
   disabled,
   readOnly = false,
+  liveDoc,
 }: RichTextEditorProps) {
   const editable = !disabled && !readOnly
   const editor = useEditor({
     extensions: [
-      ...noteFormatting,
+      ...(liveDoc
+        ? [
+            ...liveNoteFormatting,
+            Collaboration.configure({ document: liveDoc, field: CONTENT_FIELD }),
+          ]
+        : noteFormatting),
       Placeholder.configure({
         placeholder: placeholder || 'Start writing...',
       }),
       NoteLink,
     ],
-    content,
+    content: liveDoc ? undefined : content,
     editorProps: {
       attributes: {
         'aria-label': 'Note body',
@@ -239,12 +250,12 @@ export function RichTextEditor({
 
   useEffect(() => {
     // A destroyed editor has a null schema, so getHTML() would throw.
-    if (editor && !editor.isDestroyed && content !== editor.getHTML()) {
+    if (editor && !liveDoc && !editor.isDestroyed && content !== editor.getHTML()) {
       // Disable emitUpdate to prevent triggering onChange during programmatic updates
       // This prevents spurious auto-saves when syncing editor with external content
       editor.commands.setContent(content, { emitUpdate: false })
     }
-  }, [content, editor])
+  }, [content, editor, liveDoc])
 
   // useEditor reads `editable` only when it creates the editor
   useEffect(() => {

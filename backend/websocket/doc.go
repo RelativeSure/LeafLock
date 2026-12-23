@@ -1,23 +1,16 @@
-// Package websocket relays messages between users who have the same note open.
+// Package websocket relays messages between people who have the same shared note
+// open, for live editing (#893).
 //
-// GET /ws?note_id=<uuid>&token=<session token> is authenticated in routes.go
-// before the upgrade. HandleWebSocket then checks that the user owns the note
-// or is a collaborator on it, registers the connection with the Hub and
-// forwards "edit", "cursor" and "presence" messages to the note's other
-// connections. The hub sends "presence" itself on connect and disconnect.
+// POST /notes/:id/live gives a ticket, and routes.go redeems it on GET
+// /ws?ticket=... before the upgrade. HandleWebSocket then checks the access to
+// the note, registers the connection with the Hub and relays its messages. The
+// hub of each replica gets the messages of all others through Redis.
 //
-// Every RecheckInterval, each open connection checks the session and the access
-// to the note again. It closes when either has ended, and follows a changed
-// permission (#1069).
+// Every RecheckInterval, and at once after Hub.NoteChanged, a connection checks
+// its session and the access to the note again and closes when either ended or
+// the note's key or the user's permission changed (#1069).
 //
-// The server stores nothing received here and never reads Content; clients
-// must encrypt note text before sending it. State lives in memory in one
-// process, so replicas don't share connections.
-//
-// Read-only collaborators' "edit" messages are dropped, frames over 1 MiB
-// close the connection, and a client whose 256-message buffer fills is
-// disconnected. A user may hold several connections (tabs) on one note.
-//
-// It is meant for live collaborative editing. No client uses it yet; #893
-// lists what that needs.
+// The server stores no messages and never reads their Content, which browsers
+// encrypt with the note's key. docs/src/content/docs/api/websocket.mdx describes
+// the messages and limits.
 package websocket

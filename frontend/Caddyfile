@@ -20,6 +20,13 @@
 		}
 	}
 
+	# WebSocket for live editing
+	handle /ws {
+		reverse_proxy {$BACKEND_INTERNAL_URL} {
+			header_up Host {upstream_hostport}
+		}
+	}
+
 	# Serve static files with proper MIME types
 	handle {
 		root * /usr/share/caddy

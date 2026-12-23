@@ -1,14 +1,18 @@
 /**
  * Editor for the selected note. It decrypts the note in the browser and
- * autosaves 500ms after the last edit, encrypting title and content first.
+ * autosaves a second after the last edit, encrypting title and content first.
  * The toolbar holds pin, tags and the note's actions. A draft is stored on its
  * first save (#807). When the server has newer text than this editor started
- * from, autosave stops and the user chooses which text to keep (#837).
+ * from, autosave stops and the user chooses which text to keep (#837). A note
+ * shared with someone is edited together (#893): useLiveNote then holds the text
+ * and saves it.
  */
 
 import { useEffect, useRef, useState } from 'react'
 import { NoteConflictError, isDraftNoteId, useNotesStore } from '../../stores/notesStore'
+import { useLiveNote } from '@/hooks/use-live-note'
 import { useNoteRefresh } from '@/hooks/use-note-refresh'
+import { readText, writeTitle } from '@/live/live-document'
 import { isReadOnly, isSharedWithMe } from '@/lib/note-access'
 import { useEncryption } from '@/lib/encryption-context'
 import { toast } from 'sonner'
@@ -139,11 +143,41 @@ export function NoteEditor() {
   const userEditedRef = useRef<boolean>(false)
   const saveTimeoutRef = useRef<number | null>(null)
   const mountedRef = useRef<boolean>(false)
+  const isLive = Boolean(
+    selectedNote &&
+    !isDraft &&
+    !selectedNote.isTrashed &&
+    isUnlocked &&
+    (sharedWithMe || selectedNote.isShared)
+  )
+  const {
+    doc: liveDoc,
+    status: liveStatus,
+    hasConflict: hasLiveConflict,
+    liveRef,
+  } = useLiveNote({
+    noteId: isLive && selectedNote ? selectedNote.id : null,
+    beforeStart: async () => {
+      await settleOwnSaves()
+      setConflict(false)
+    },
+    onDocument: (doc) => setDisplayContent(readText(doc).content),
+    onTitle: setTitle,
+    onSaveStatus: setSaveStatus,
+    onSaveError: (error) => {
+      logger.error('[Editor] Failed to save note:', error)
+      toast.error(saveErrorMessage(error), { duration: 3000 })
+    },
+    onUnreadable: () => setDecryptError('Failed to decrypt note. The password may be incorrect.'),
+    defaultTitle: timestampTitle,
+  })
+
   // Draft id whose first save is in flight, and the previously selected id.
   // When the draft becomes a real note the selection changes, but the editor
   // must keep what the user typed instead of reloading the note.
   const promotingDraftRef = useRef<string | null>(null)
   const prevNoteIdRef = useRef<string | null>(null)
+  const seenReloadRef = useRef(noteReloadToken)
   // Autosave state (#809): the snapshot waiting for the debounce, how many
   // saves are running, and the latest runSave (for effects with stale closures).
   const pendingSaveRef = useRef<SaveSnapshot | null>(null)
@@ -174,6 +208,11 @@ export function NoteEditor() {
 
   /** Save pending edits now and wait until no save is in flight (5 s at most). */
   const settleSaves = async () => {
+    if (liveRef.current) await liveRef.current.settle()
+    else await settleOwnSaves()
+  }
+
+  const settleOwnSaves = async () => {
     // The timer would save the same text again later
     if (saveTimeoutRef.current) {
       clearTimeout(saveTimeoutRef.current)
@@ -297,6 +336,8 @@ export function NoteEditor() {
       promotingDraftRef.current = null
       return
     }
+    const isReload = seenReloadRef.current !== noteReloadToken
+    seenReloadRef.current = noteReloadToken
     setSaveStatus('idle')
     setConflict(false)
     if (selectedNote) {
@@ -310,7 +351,11 @@ export function NoteEditor() {
         const decryptData = async () => {
           try {
             isSyncingRef.current.syncing = true
-            const decrypted = await decryptNote(selectedNote)
+            const live = liveRef.current
+            if (live && isReload) await live.showSaved(selectedNote)
+            // The document may have arrived already, with newer text
+            const saved = await decryptNote(selectedNote)
+            const decrypted = live?.text() ?? saved
             if (decrypted.title !== title) setTitle(decrypted.title)
             if (decrypted.content !== displayContent) setDisplayContent(decrypted.content)
 
@@ -356,7 +401,7 @@ export function NoteEditor() {
 
   // A note with content but no title gets the current time as its title. Set
   // while rendering, not in an effect: the condition is false once it is set.
-  if (selectedNote && !readOnly && needsDefaultTitle(title, displayContent)) {
+  if (selectedNote && !isLive && !readOnly && needsDefaultTitle(title, displayContent)) {
     setTitle(timestampTitle())
   }
 
@@ -471,7 +516,7 @@ export function NoteEditor() {
   // Debounced autosave. A newer edit replaces the pending snapshot; leaving
   // the note flushes it (see the effects above) instead of dropping it.
   useEffect(() => {
-    if (!selectedNote) return
+    if (!selectedNote || isLive) return
     const snap: SaveSnapshot = {
       noteId: selectedNote.id,
       folderId: selectedNote.folderId,
@@ -489,10 +534,11 @@ export function NoteEditor() {
       clearTimeout(timeoutId)
       if (saveTimeoutRef.current === timeoutId) saveTimeoutRef.current = null
     }
-  }, [title, displayContent, noteTags, selectedNote?.id])
+  }, [title, displayContent, noteTags, selectedNote?.id, isLive])
 
   /** The editor holds text the server doesn't have. */
   const hasEdits = () => {
+    if (liveRef.current) return liveRef.current.hasUnsaved()
     // Still decrypting: the editor doesn't show this note yet
     if (isSyncingRef.current.syncing) return false
     if (conflictRef.current || savesInFlightRef.current > 0) return true
@@ -502,13 +548,19 @@ export function NoteEditor() {
       (title.trim() !== saved.title || displayContent.trim() !== saved.content)
     )
   }
-  useNoteRefresh(selectedNote && !isDraft && isUnlocked ? selectedNote.id : null, {
+  // Connected, changes arrive by themselves
+  const refreshes = selectedNote && !isDraft && isUnlocked && !(isLive && liveStatus !== 'offline')
+  useNoteRefresh(refreshes ? selectedNote.id : null, {
     shared: sharedWithMe || Boolean(selectedNote?.isShared),
     hasEdits,
   })
 
   const handleKeepMine = () => {
     if (!selectedNote) return
+    if (liveRef.current) {
+      void liveRef.current.resolve(true)
+      return
+    }
     pendingSaveRef.current = null
     setConflict(false)
     const { id: noteId, folderId } = selectedNote
@@ -518,6 +570,10 @@ export function NoteEditor() {
   const handleLoadOther = async () => {
     if (!selectedNote) return
     try {
+      if (liveRef.current) {
+        await liveRef.current.resolve(false)
+        return
+      }
       await loadLatest(selectedNote.id)
       // The editor decrypts the note again, which also clears the conflict
       pendingSaveRef.current = null
@@ -548,14 +604,22 @@ export function NoteEditor() {
     if (selectedNote) lastSavedRef.current.tagsKey = storeTagsKey
   }, [storeTagsKey])
 
+  const changeTags = (tags: string[]) => {
+    setNoteTags(tags)
+    // Autosave stores them with the text; live editing saves only the text
+    if (!isLive || !selectedNote) return
+    updateNote(selectedNote.id, { tags }).catch((error) => {
+      logger.error('Failed to change the tags:', error)
+      toast.error('Failed to change the tags')
+    })
+  }
+
   const handleAddTag = (tagName: string) => {
-    if (!noteTags.includes(tagName)) {
-      setNoteTags([...noteTags, tagName])
-    }
+    if (!noteTags.includes(tagName)) changeTags([...noteTags, tagName])
   }
 
   const handleRemoveTag = (tagName: string) => {
-    setNoteTags(noteTags.filter((t) => t !== tagName))
+    changeTags(noteTags.filter((t) => t !== tagName))
   }
 
   if (!selectedNote) {
@@ -619,7 +683,12 @@ export function NoteEditor() {
         </div>
 
         <div className="flex items-center gap-2">
-          <SaveStatusText status={saveStatus} hasConflict={hasConflict} />
+          {isLive && liveStatus === 'offline' && (
+            <span className="text-xs whitespace-nowrap text-muted-foreground">
+              Live updates paused
+            </span>
+          )}
+          <SaveStatusText status={saveStatus} hasConflict={hasConflict || hasLiveConflict} />
           <NoteActionsMenu
             note={selectedNote}
             isDraft={isDraft}
@@ -645,7 +714,7 @@ export function NoteEditor() {
           </Alert>
         )}
 
-        {hasConflict && (
+        {(hasConflict || hasLiveConflict) && (
           <NoteConflictAlert
             onKeepMine={handleKeepMine}
             onLoadOther={() => void handleLoadOther()}
@@ -656,6 +725,10 @@ export function NoteEditor() {
           value={title}
           readOnly={readOnly}
           onChange={(e) => {
+            if (liveDoc) {
+              writeTitle(liveDoc, e.target.value)
+              return
+            }
             setTitle(e.target.value)
             // Title-only edits must autosave too
             if (e.target.value.trim() !== (decryptedBaselineRef.current.title || '').trim()) {
@@ -665,7 +738,7 @@ export function NoteEditor() {
           placeholder="Add Title"
           aria-label="Note title"
           className="text-2xl sm:text-3xl font-bold mb-4 border-0 bg-transparent px-2 -mx-2"
-          disabled={isDecrypting || isCreatingNote}
+          disabled={isDecrypting || isCreatingNote || (isLive && !liveDoc)}
         />
 
         {/* Tags */}
@@ -691,10 +764,14 @@ export function NoteEditor() {
 
         <div className="flex-1 overflow-auto">
           <RichTextEditor
+            // The editor can't switch to another document
+            key={liveDoc?.guid ?? 'own'}
+            liveDoc={liveDoc}
             content={displayContent}
             onChange={(html) => {
               if (html !== displayContent) {
                 setDisplayContent(html)
+                if (isLive) return
                 // Mark as user-edited when diverging from decrypted baseline
                 if (html.trim() !== (decryptedBaselineRef.current.content || '').trim()) {
                   userEditedRef.current = true
@@ -702,7 +779,7 @@ export function NoteEditor() {
               }
             }}
             placeholder="Start writing your note... Type [[ to link another note."
-            disabled={isCreatingNote}
+            disabled={isCreatingNote || (isLive && !liveDoc)}
             readOnly={readOnly}
           />
         </div>

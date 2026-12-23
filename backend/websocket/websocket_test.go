@@ -17,9 +17,6 @@ func TestNewHub(t *testing.T) {
 	assert.NotNil(t, hub)
 	assert.NotNil(t, hub.connections)
 	assert.NotNil(t, hub.noteUsers)
-	assert.NotNil(t, hub.register)
-	assert.NotNil(t, hub.unregister)
-	assert.NotNil(t, hub.broadcast)
 	assert.Equal(t, 0, len(hub.connections))
 	assert.Equal(t, 0, len(hub.noteUsers))
 }
@@ -40,7 +37,7 @@ func TestHubRegisterConnection(t *testing.T) {
 	}
 
 	// Register the connection
-	hub.register <- conn
+	hub.RegisterConnection(conn)
 
 	// Give the goroutine time to process
 	time.Sleep(50 * time.Millisecond)
@@ -55,7 +52,7 @@ func TestHubRegisterConnection(t *testing.T) {
 	hub.mu.RUnlock()
 
 	// Clean up
-	hub.Stop()
+	hub.Close()
 	close(conn.Send)
 }
 
@@ -75,10 +72,10 @@ func TestHubUnregisterConnection(t *testing.T) {
 	}
 
 	// Register then unregister
-	hub.register <- conn
+	hub.RegisterConnection(conn)
 	time.Sleep(50 * time.Millisecond)
 
-	hub.unregister <- conn
+	hub.UnregisterConnection(conn)
 	time.Sleep(50 * time.Millisecond)
 
 	// Verify the connection was unregistered
@@ -88,8 +85,6 @@ func TestHubUnregisterConnection(t *testing.T) {
 	hub.mu.RUnlock()
 
 	// Clean up
-	close(hub.register)
-	close(hub.unregister)
 }
 
 // TestHubMultipleUsersPerNote tests multiple users connected to the same note
@@ -118,8 +113,8 @@ func TestHubMultipleUsersPerNote(t *testing.T) {
 	}
 
 	// Register both connections
-	hub.register <- conn1
-	hub.register <- conn2
+	hub.RegisterConnection(conn1)
+	hub.RegisterConnection(conn2)
 	time.Sleep(50 * time.Millisecond)
 
 	// Verify both connections are registered
@@ -130,10 +125,10 @@ func TestHubMultipleUsersPerNote(t *testing.T) {
 	hub.mu.RUnlock()
 
 	// Clean up - unregister connections before stopping
-	hub.unregister <- conn1
-	hub.unregister <- conn2
+	hub.UnregisterConnection(conn1)
+	hub.UnregisterConnection(conn2)
 	time.Sleep(50 * time.Millisecond) // Wait for unregister to complete
-	hub.Stop()
+	hub.Close()
 }
 
 // TestHubMultipleNotes tests users connected to different notes
@@ -163,8 +158,8 @@ func TestHubMultipleNotes(t *testing.T) {
 	}
 
 	// Register both connections
-	hub.register <- conn1
-	hub.register <- conn2
+	hub.RegisterConnection(conn1)
+	hub.RegisterConnection(conn2)
 	time.Sleep(50 * time.Millisecond)
 
 	// Verify both connections are registered to different notes
@@ -176,10 +171,10 @@ func TestHubMultipleNotes(t *testing.T) {
 	hub.mu.RUnlock()
 
 	// Clean up - unregister connections before stopping
-	hub.unregister <- conn1
-	hub.unregister <- conn2
+	hub.UnregisterConnection(conn1)
+	hub.UnregisterConnection(conn2)
 	time.Sleep(50 * time.Millisecond) // Wait for unregister to complete
-	hub.Stop()
+	hub.Close()
 }
 
 // TestGetConnectedUsers tests retrieving connected users for a note
@@ -208,8 +203,8 @@ func TestGetConnectedUsers(t *testing.T) {
 	}
 
 	// Register connections
-	hub.register <- conn1
-	hub.register <- conn2
+	hub.RegisterConnection(conn1)
+	hub.RegisterConnection(conn2)
 	time.Sleep(50 * time.Millisecond)
 
 	// Get connected users
@@ -224,10 +219,10 @@ func TestGetConnectedUsers(t *testing.T) {
 	assert.Equal(t, 0, len(emptyUsers))
 
 	// Clean up - unregister connections before stopping
-	hub.unregister <- conn1
-	hub.unregister <- conn2
+	hub.UnregisterConnection(conn1)
+	hub.UnregisterConnection(conn2)
 	time.Sleep(50 * time.Millisecond) // Wait for unregister to complete
-	hub.Stop()
+	hub.Close()
 }
 
 // TestBroadcastToNote tests message broadcasting to note users
@@ -266,7 +261,7 @@ func TestBroadcastToNote(t *testing.T) {
 		Content: "test content",
 	}
 
-	hub.broadcastToNote(noteID, testMessage, "") // the sender isn't connected here
+	_ = hub.broadcastToNote(noteID, testMessage, "") // the sender isn't connected here
 
 	// Verify both connections received the message
 	time.Sleep(50 * time.Millisecond)
@@ -333,7 +328,7 @@ func TestBroadcastExcludesSender(t *testing.T) {
 		Content: "test content",
 	}
 
-	hub.broadcastToNote(noteID, testMessage, senderConn.ID)
+	_ = hub.broadcastToNote(noteID, testMessage, senderConn.ID)
 	time.Sleep(50 * time.Millisecond)
 
 	// Verify sender did NOT receive the message
@@ -383,9 +378,8 @@ func TestMessageTypes(t *testing.T) {
 
 	t.Run("PresenceMessage", func(t *testing.T) {
 		msg := PresenceMessage{
-			UserID:    uuid.New().String(),
-			UserEmail: "test@example.com",
-			Status:    "online",
+			UserID: uuid.New().String(),
+			Status: "online",
 		}
 
 		data, err := json.Marshal(msg)
@@ -395,46 +389,7 @@ func TestMessageTypes(t *testing.T) {
 		err = json.Unmarshal(data, &decoded)
 		require.NoError(t, err)
 		assert.Equal(t, msg.UserID, decoded.UserID)
-		assert.Equal(t, msg.UserEmail, decoded.UserEmail)
 		assert.Equal(t, msg.Status, decoded.Status)
-	})
-
-	t.Run("EditMessage", func(t *testing.T) {
-		msg := EditMessage{
-			Operation: "insert",
-			Position:  10,
-			Content:   "hello",
-			Timestamp: time.Now().Unix(),
-		}
-
-		data, err := json.Marshal(msg)
-		require.NoError(t, err)
-
-		var decoded EditMessage
-		err = json.Unmarshal(data, &decoded)
-		require.NoError(t, err)
-		assert.Equal(t, msg.Operation, decoded.Operation)
-		assert.Equal(t, msg.Position, decoded.Position)
-		assert.Equal(t, msg.Content, decoded.Content)
-		assert.Equal(t, msg.Timestamp, decoded.Timestamp)
-	})
-
-	t.Run("CursorMessage", func(t *testing.T) {
-		msg := CursorMessage{
-			UserID:   uuid.New().String(),
-			Position: 42,
-			Length:   5,
-		}
-
-		data, err := json.Marshal(msg)
-		require.NoError(t, err)
-
-		var decoded CursorMessage
-		err = json.Unmarshal(data, &decoded)
-		require.NoError(t, err)
-		assert.Equal(t, msg.UserID, decoded.UserID)
-		assert.Equal(t, msg.Position, decoded.Position)
-		assert.Equal(t, msg.Length, decoded.Length)
 	})
 }
 
@@ -455,7 +410,7 @@ func TestConnectionLifecycle(t *testing.T) {
 	}
 
 	// 1. Register
-	hub.register <- conn
+	hub.RegisterConnection(conn)
 	time.Sleep(50 * time.Millisecond)
 
 	hub.mu.RLock()
@@ -468,7 +423,7 @@ func TestConnectionLifecycle(t *testing.T) {
 	assert.Contains(t, users, userID.String())
 
 	// 3. Unregister
-	hub.unregister <- conn
+	hub.UnregisterConnection(conn)
 	time.Sleep(50 * time.Millisecond)
 
 	hub.mu.RLock()
@@ -479,7 +434,7 @@ func TestConnectionLifecycle(t *testing.T) {
 	assert.Equal(t, 0, len(users))
 
 	// Clean up
-	hub.Stop()
+	hub.Close()
 }
 
 // BenchmarkHubRegister benchmarks connection registration
@@ -498,7 +453,7 @@ func BenchmarkHubRegister(b *testing.B) {
 			Conn:   nil,
 			Send:   make(chan []byte, 256),
 		}
-		hub.register <- conn
+		hub.RegisterConnection(conn)
 	}
 }
 
@@ -527,7 +482,7 @@ func BenchmarkBroadcastToNote(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		hub.broadcastToNote(noteID, testMessage, "")
+		_ = hub.broadcastToNote(noteID, testMessage, "")
 	}
 }
 
@@ -556,7 +511,7 @@ func TestBroadcastRemovesSlowConsumer(t *testing.T) {
 		NoteID: noteID.String(),
 	}
 
-	hub.broadcastToNote(noteID, msg, "")
+	_ = hub.broadcastToNote(noteID, msg, "")
 
 	select {
 	case _, ok := <-slowConn.Send:

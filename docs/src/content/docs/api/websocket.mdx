@@ -1,74 +1,77 @@
 ---
-title: WebSocket
-description: The /ws endpoint, its messages and its current limits
+title: WebSocket and live editing
+description: How people edit a shared note together, the /ws endpoint, its messages and limits
 sidebar:
   order: 2
 ---
 
 import { Aside, Code } from '@astrojs/starlight/components';
 
-The backend serves a WebSocket at `/ws` that relays messages between users who have the same note open. **No LeafLock client uses it yet**: the web app never opens a socket, and notes sync through the REST API. It is the base for live collaborative editing; [#893](https://github.com/RelativeSure/LeafLock/issues/893) lists what that still needs.
+When a note is [shared with another account](/architecture/encryption/#sharing-with-another-account), everyone who has it open sees changes as they are typed. The browsers exchange encrypted changes over a WebSocket at `/ws`. The server passes them on and can't read them.
 
-<Aside type="caution">
-`/ws` is not under `/api`, so the frontend's Caddy proxy (`frontend/Caddyfile`) and the Helm ingress don't route it. It is reachable only where the backend's port 8080 is exposed directly, as in the default `docker-compose.yml`.
-</Aside>
+Notes that aren't shared never open a connection. A shared note whose connection fails can still be edited: the editor shows "Live updates paused", saves as usual and connects again by itself.
 
 ## Connecting
 
-<Code
-  code={`ws://localhost:8080/ws?note_id=<note uuid>&token=<session token>`}
-  language="text"
-/>
+1. `POST /api/v1/notes/:id/live` with the session token returns `{ticket}`. The ticket works once, within 30 seconds, for that note. It answers 404 if the user has no access or the note is in the trash.
+2. The browser opens the socket:
 
-Browsers can't set headers on a WebSocket upgrade, so the session token from `POST /api/v1/auth/login` goes in the query string. The middleware in `backend/routes.go` checks it before upgrading:
+<Code code={`wss://<host>/ws?ticket=<ticket>`} language="text" />
 
-| Request | Result |
-| --- | --- |
-| Not a WebSocket upgrade | `426 Upgrade Required` |
-| Missing or invalid token | `401 Unauthorized`, counted by `AuthFailureLimiter` |
-| Valid token | Upgrade, then `HandleWebSocket` (`backend/websocket/handler.go`) |
+Browsers can't set headers on a WebSocket, and proxies log URLs, so the session token never goes in the address. Without a valid ticket the server answers 401, counted by `AuthFailureLimiter`; a request that isn't an upgrade gets 426.
 
-After the upgrade, the handler closes the connection without a message if `note_id` isn't a UUID, or if the user neither owns the note (through `workspaces.owner_id`) nor appears in `collaborations` for it. Deleted notes are refused for the owner. Owners and collaborators with `write` permission may send `edit`; a `read` collaborator's `edit` messages are dropped, while their `cursor` and `presence` messages go through.
+Caddy in the frontend image (`frontend/Caddyfile`) passes `/ws` to the backend. If you route to the backend yourself, let `/ws` through with WebSocket upgrades.
 
-Every 30 seconds (`RecheckInterval`) each open connection checks its session and the user's access to the note again, in whichever replica holds it:
+## When a connection ends
 
-| Result | What happens |
-| --- | --- |
-| The session ended (logout, password reset, expiry, deleted account), or the user lost access to the note | Closed with code 1008 |
-| The permission changed between `read` and `write` | The connection stays open and follows the new permission |
-| Redis or the database fails | The connection stays open; after 3 failed checks in a row it is closed with code 1013 |
+Every 30 seconds (`RecheckInterval`) each connection checks its session and the access to the note again. When someone is removed, gets another permission, or the note gets a new key or goes to the trash, all replicas check that note's connections at once.
+
+| Close code | Reason | What the app does |
+| --- | --- | --- |
+| 1008 | The session ended, or the user lost access to the note | Asks for a new ticket, which is refused, and closes the note |
+| 4001 | The note has a new key, or the user another permission | Loads the note again and connects |
+| 1013 | Redis or the database fails, or the client sent too many messages | Tries again after 1, 2, 5, 10 and then every 30 seconds, about 25% more or less |
 
 ## Messages
 
-Every frame is a JSON `WSMessage` (`backend/websocket/messages.go`):
+Every frame is a JSON `WSMessage` (`backend/websocket/messages.go`). The server sets `note_id`, `user_id` and `connection_id`. With `to`, only that connection gets the message.
 
-<Code
-  code={`{
-  "type": "edit",
-  "note_id": "b9fa1ed4-9d03-4d56-94f1-8b2b50f5b9de",
-  "user_id": "2f1c0a5e-7d0b-4c1e-9a55-3b8f3c1d2e10",
-  "content": { }
-}`}
-  language="json"
-/>
-
-| `type` | Sent by | What the server does |
+| `type` | Sent by | `content` |
 | --- | --- | --- |
-| `edit` | client | Forwards `content` to the note's other users, with `note_id` and `user_id` set by the server |
-| `cursor` | client | Same as `edit` |
-| `presence` | client | Same as `edit` |
-| `presence` | server | Sent to the note's other users when someone connects or disconnects; `content` is `{"user_id", "status": "online" \| "offline"}` |
+| `welcome` | server | `{editors, can_edit, key_epoch}`: the connections that may edit and were there first |
+| `presence` | server | `{user_id, status, can_edit}` when someone connects (`online`) or disconnects (`offline`) |
+| `hello` | anyone | `{nonce}`: asks one editor for the document |
+| `state` | editors | Encrypted: the whole document, for whoever sent the `hello` |
+| `edit` | editors | Encrypted: a change |
+| `saved` | editors | Encrypted: a version was saved, and which changes it contains |
+| `cursor` | anyone | Passed on, but the app doesn't send it yet ([#893](https://github.com/RelativeSure/LeafLock/issues/893)) |
 
-Other types are ignored. The server stores nothing it receives on the socket and doesn't look inside `content`; saving a note is still `PUT /api/v1/notes/:id`. A client that sends note text here must encrypt it first, as it does for the REST API.
+The server drops `state`, `edit` and `saved` from people who may only read, and ignores other types.
 
-## Hub
+## How the text stays the same everywhere
 
-`backend/websocket/hub.go` keeps connections in memory in one backend process, so users on different replicas don't see each other.
+The app (`frontend/src/live/live-note.ts`) keeps the note as a [Yjs](https://github.com/yjs/yjs) document, which merges changes in any order.
+
+- The first editor makes the document from the saved note and gives it a random session ID. Everyone else asks an editor for it, because two documents made from the same text can't be merged.
+- After a lost connection, changes on both sides are merged if the document is still the same one. If it isn't and there is unsaved text, the user chooses which text to keep.
+- Whoever typed saves the note with `PUT /api/v1/notes/:id`, one second after they stop and at least every 5 seconds. `saved` tells the others, so they don't save the same text again.
+- Undo takes back only your own changes.
+
+The [encryption page](/architecture/encryption/#live-editing) says what the messages are bound to.
+
+## Several replicas
+
+Replicas pass messages on through the Redis channel `leaflock:live`. The hash `live_note:<note id>` lists a note's connections. The messages in Redis are as encrypted as on the socket, and nothing is stored.
+
+## Limits
 
 | Limit | Value | When exceeded |
 | --- | --- | --- |
-| Incoming frame | 1 MiB (`maxMessageBytes`) | The server closes that connection |
-| Send buffer | 256 messages (`sendBufferSize`) | The client is too slow: the hub drops the connection |
+| Incoming frame | 2 MiB (`maxMessageBytes`) | The server closes the connection. The app stops live editing for a note this big and saves it as usual |
+| Messages from one connection | 300 in 10 seconds (`maxMessages`) | Closed with 1013. The app sends about 10 a second while someone types |
+| Waiting messages | 256 (`sendBufferSize`) | The client is too slow: the hub drops the connection |
 | One write | 10 seconds (`defaultWriteTimeout`) | The client doesn't read: the server closes the connection |
 
-A user can hold several connections on one note, one per tab; closing one leaves the others connected. `GetConnectedUsers` lists each user once.
+<Aside type="note">
+API keys can't get a ticket, so scripts can't join live editing.
+</Aside>

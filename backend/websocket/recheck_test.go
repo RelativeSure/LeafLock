@@ -30,6 +30,7 @@ type recheckFixture struct {
 
 	mu         sync.Mutex
 	permission *string // of everyone but the owner
+	keyEpoch   int
 	active     bool
 	sessionErr error
 	accessErr  error
@@ -46,7 +47,7 @@ func (f *recheckFixture) QueryRow(_ context.Context, _ string, args ...any) pgx.
 	if f.accessErr != nil {
 		return failingRow{f.accessErr}
 	}
-	return accessRow{isOwner: args[1].(uuid.UUID) == f.owner, permission: f.permission}
+	return accessRow{isOwner: args[1].(uuid.UUID) == f.owner, permission: f.permission, keyEpoch: f.keyEpoch}
 }
 
 func (f *recheckFixture) sessionActive(context.Context) (bool, error) {
@@ -74,22 +75,6 @@ func (f *recheckFixture) waitForChecks(t *testing.T, n int) {
 	waitFor(t, func() bool { return count() >= want })
 }
 
-// waitForCanEdit waits until a recheck has given everyone but the owner this
-// permission.
-func (f *recheckFixture) waitForCanEdit(t *testing.T, want bool) {
-	t.Helper()
-	waitFor(t, func() bool {
-		f.hub.mu.RLock()
-		defer f.hub.mu.RUnlock()
-		for _, conn := range f.hub.connections {
-			if conn.UserID != f.owner && conn.CanEdit.Load() != want {
-				return false
-			}
-		}
-		return true
-	})
-}
-
 func newRecheckFixture(t *testing.T) *recheckFixture {
 	t.Helper()
 	write := "write"
@@ -103,6 +88,7 @@ func newRecheckFixture(t *testing.T) *recheckFixture {
 
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
 	app.Use("/ws", func(c *fiber.Ctx) error {
+		c.Locals("note_id", uuid.MustParse(c.Query("note_id")))
 		c.Locals("user_id", uuid.MustParse(c.Query("user")))
 		return c.Next()
 	})
@@ -153,33 +139,48 @@ func requireClosedWith(t *testing.T, c *fastws.Conn, code int) {
 	}
 }
 
-func TestRecheckFollowsThePermission(t *testing.T) {
-	f := newRecheckFixture(t)
-	note := uuid.New()
-	owner, other := f.dial(t, f.owner, note), f.dial(t, uuid.New(), note)
-	edit := func(content string) {
-		t.Helper()
-		require.NoError(t, other.WriteJSON(WSMessage{Type: "edit", Content: content}))
+func TestRecheckClosesAConnectionWhenItsAccessChanges(t *testing.T) {
+	read := "read"
+	for name, test := range map[string]struct {
+		change func(f *recheckFixture)
+		code   int
+	}{
+		"lost the note":      {func(f *recheckFixture) { f.permission = nil }, fastws.ClosePolicyViolation},
+		"may only read now":  {func(f *recheckFixture) { f.permission = &read }, closeReconnect},
+		"note has a new key": {func(f *recheckFixture) { f.keyEpoch = 2 }, closeReconnect},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRecheckFixture(t)
+			note := uuid.New()
+			other := f.dial(t, uuid.New(), note)
+			f.waitForChecks(t, 2) // stays open until then
+			f.set(func() { test.change(f) })
+			requireClosedWith(t, other, test.code)
+			f.requireReturned(t)
+			require.Empty(t, f.hub.GetConnectedUsers(note))
+		})
 	}
-	edit("may write")
-	require.Equal(t, "may write", nextNonPresence(t, owner).Content)
+}
 
-	read, write := "read", "write"
-	f.set(func() { f.permission = &read })
-	f.waitForCanEdit(t, false)
-	edit("may only read")
-	require.NoError(t, other.WriteJSON(WSMessage{Type: "cursor", Content: "still connected"}))
-	require.Equal(t, "still connected", nextNonPresence(t, owner).Content)
-
-	f.set(func() { f.permission = &write })
-	f.waitForCanEdit(t, true)
-	edit("may write again")
-	require.Equal(t, "may write again", nextNonPresence(t, owner).Content)
-
+func TestNoteChangedChecksWithoutWaitingForTheInterval(t *testing.T) {
+	f := newRecheckFixture(t)
+	f.hub.recheckInterval = time.Hour
+	note := uuid.New()
+	changed, unchanged := f.dial(t, uuid.New(), note), f.dial(t, f.owner, note)
 	f.set(func() { f.permission = nil })
-	requireClosedWith(t, other, fastws.ClosePolicyViolation)
-	f.requireReturned(t)
+	f.hub.NoteChanged(note)
+	requireClosedWith(t, changed, fastws.ClosePolicyViolation)
 	require.Equal(t, []string{f.owner.String()}, f.hub.GetConnectedUsers(note))
+	require.NoError(t, unchanged.WriteJSON(WSMessage{Type: "cursor"}))
+}
+
+func TestAClientThatFloodsIsDisconnected(t *testing.T) {
+	f := newRecheckFixture(t)
+	c := f.dial(t, f.owner, uuid.New())
+	for range maxMessages + 1 {
+		require.NoError(t, c.WriteJSON(WSMessage{Type: "cursor"}))
+	}
+	requireClosedWith(t, c, fastws.CloseTryAgainLater)
 }
 
 // The client neither reads nor answers the close message, and keeps sending.
@@ -208,7 +209,7 @@ func (f *recheckFixture) queueEdits(t *testing.T, n int) (client *fastws.Conn) {
 	t.Helper()
 	note := uuid.New()
 	owner, client := f.dial(t, f.owner, note), f.dial(t, uuid.New(), note)
-	content := strings.Repeat("x", maxMessageBytes/2)
+	content := strings.Repeat("x", 1<<19)
 	for range n {
 		require.NoError(t, owner.WriteJSON(WSMessage{Type: "edit", Content: content}))
 	}
@@ -259,13 +260,16 @@ func TestRecheckErrors(t *testing.T) {
 
 	t.Run("a check that succeeds starts the count again", func(t *testing.T) {
 		f := newRecheckFixture(t)
-		conn := &Connection{UserID: f.owner, NoteID: uuid.New()}
+		conn := &Connection{UserID: f.owner, NoteID: uuid.New(), CanEdit: true, recheckNow: make(chan struct{}, 12)}
+		for range 12 {
+			conn.recheckNow <- struct{}{}
+		}
 		calls := 0
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		// Fails twice, succeeds once, and so on. Reaching the limit would use
 		// conn.Conn, which is nil here, and panic.
-		conn.recheck(ctx, time.Millisecond, f, func(context.Context) (bool, error) {
+		conn.recheck(ctx, NewHub(), f, func(context.Context) (bool, error) {
 			calls++
 			if calls == 12 {
 				cancel()
@@ -281,8 +285,8 @@ func TestRecheckErrors(t *testing.T) {
 	t.Run("lost access counts also when the session can't be checked", func(t *testing.T) {
 		f := newRecheckFixture(t)
 		f.sessionErr, f.permission = down, nil
-		allowed, _ := (&Connection{UserID: uuid.New()}).stillAllowed(context.Background(), f, f.sessionActive)
-		require.False(t, allowed)
+		code, _, _ := (&Connection{UserID: uuid.New()}).check(context.Background(), f, f.sessionActive)
+		require.Equal(t, fastws.ClosePolicyViolation, code)
 	})
 
 	t.Run("a session check that hangs leaves time for the access check", func(t *testing.T) {
@@ -290,12 +294,12 @@ func TestRecheckErrors(t *testing.T) {
 		f.permission = nil
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		allowed, _ := (&Connection{UserID: uuid.New()}).stillAllowed(ctx, f, func(ctx context.Context) (bool, error) {
+		code, _, _ := (&Connection{UserID: uuid.New()}).check(ctx, f, func(ctx context.Context) (bool, error) {
 			<-ctx.Done()
 			f.set(func() { f.accessErr = ctx.Err() }) // too late for the database as well
 			return false, ctx.Err()
 		})
-		require.False(t, allowed)
+		require.Equal(t, fastws.ClosePolicyViolation, code)
 	})
 }
 

@@ -1,0 +1,65 @@
+import { generateHTML, generateJSON, getSchema } from '@tiptap/react'
+import { prosemirrorJSONToYXmlFragment, yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap'
+import * as Y from 'yjs'
+import { liveNoteFormatting } from '@/components/dashboard/note-formatting'
+import { NoteLink } from '@/components/dashboard/note-link/note-link-extension'
+
+/** A note as a Yjs document: the body is an XML fragment, the title a text. */
+
+export const CONTENT_FIELD = 'content'
+const TITLE_FIELD = 'title'
+
+export interface NoteText {
+  title: string
+  content: string
+}
+
+const extensions = [...liveNoteFormatting, NoteLink]
+let schema: ReturnType<typeof getSchema> | null = null
+
+export function readTitle(doc: Y.Doc): string {
+  return doc.getText(TITLE_FIELD).toString()
+}
+
+export function onTitleChange(doc: Y.Doc, listener: (title: string) => void) {
+  doc.getText(TITLE_FIELD).observe(() => listener(readTitle(doc)))
+}
+
+/** The title and the body as HTML, as the note is saved. */
+export function readText(doc: Y.Doc): NoteText {
+  const json = yXmlFragmentToProsemirrorJSON(doc.getXmlFragment(CONTENT_FIELD))
+  return { title: readTitle(doc), content: generateHTML(json, extensions) }
+}
+
+/** Changes only the part that differs, so that two people can edit the title together. */
+export function writeTitle(doc: Y.Doc, title: string) {
+  const current = readTitle(doc)
+  if (title === current) return
+  const shorter = Math.min(current.length, title.length)
+  let start = 0
+  while (start < shorter && current[start] === title[start]) start++
+  let end = 0
+  while (end < shorter - start && current.at(-1 - end) === title.at(-1 - end)) end++
+  doc.transact(() => {
+    const text = doc.getText(TITLE_FIELD)
+    text.delete(start, current.length - start - end)
+    text.insert(start, title.slice(start, title.length - end))
+  })
+}
+
+/** Makes the document hold this text. Parts that stay the same are left alone. */
+export function writeText(doc: Y.Doc, { title, content }: NoteText) {
+  schema ??= getSchema(extensions)
+  const json = generateJSON(content, extensions)
+  const fragment = doc.getXmlFragment(CONTENT_FIELD)
+  doc.transact(() => {
+    writeTitle(doc, title)
+    prosemirrorJSONToYXmlFragment(schema!, json, fragment)
+  })
+}
+
+/** Compares two bodies after the editor's own clean-up of the HTML. */
+export function isSameText(a: NoteText, b: NoteText): boolean {
+  const clean = (html: string) => generateHTML(generateJSON(html, extensions), extensions)
+  return a.title.trim() === b.title.trim() && clean(a.content) === clean(b.content)
+}

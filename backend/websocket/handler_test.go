@@ -16,9 +16,6 @@ func TestHub_NewHub(t *testing.T) {
 	hub := NewHub()
 	assert.NotNil(t, hub)
 	assert.NotNil(t, hub.connections)
-	assert.NotNil(t, hub.register)
-	assert.NotNil(t, hub.unregister)
-	assert.NotNil(t, hub.broadcast)
 }
 
 func TestHub_RegisterConnection(t *testing.T) {

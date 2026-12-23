@@ -66,7 +66,9 @@ Every request goes through `services/api/apiClient.ts`, which adds `Authorizatio
 - `organizationService.ts`: tags and settings
 - `socialService.ts`: collaborators, share links, pins
 
-Request and response types are in `services/api/types.ts`. The app doesn't use the backend's WebSocket ([WebSocket](/api/websocket/)).
+Request and response types are in `services/api/types.ts`. `liveService.ts` opens the [WebSocket](/api/websocket/) of a shared note.
+
+`live/live-note.ts` keeps a shared note in step with the other people who have it open, and `hooks/use-live-note.ts` connects it to the editor.
 
 ## Tests
 

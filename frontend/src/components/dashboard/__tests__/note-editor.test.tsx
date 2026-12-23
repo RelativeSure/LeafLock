@@ -5,6 +5,14 @@ import { NoteConflictError, useNotesStore } from '@/stores/notesStore'
 import { useEncryption } from '@/lib/encryption-context'
 import type { Note } from '@/types'
 
+// Live editing has its own tests (src/live); here a shared note has no connection
+const notLive = vi.hoisted(() => ({
+  doc: null,
+  status: 'offline',
+  hasConflict: false,
+  liveRef: { current: null },
+}))
+vi.mock('@/hooks/use-live-note', () => ({ useLiveNote: () => notLive }))
 vi.mock('@/stores/notesStore', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/stores/notesStore')>()),
   useNotesStore: vi.fn(),

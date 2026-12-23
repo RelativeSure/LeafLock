@@ -23,6 +23,7 @@ import (
 
 // ShareLinksHandler handles share link operations
 type ShareLinksHandler struct {
+	noteChangeListener
 	db               database.Database
 	crypto           *crypto.CryptoService
 	shareLinkService *services.ShareLinkService
@@ -383,6 +384,7 @@ func (h *ShareLinksHandler) RevokeShareLink(c *fiber.Ctx) error {
 	if err := tx.Commit(ctx); err != nil {
 		return failed(err)
 	}
+	h.announceChange(noteID)
 
 	if err := h.shareLinkService.InvalidateShareLink(ctx, tokenHash); err != nil {
 		utils.LogRequestError(c, "RevokeShareLink: failed to invalidate cache", err)
