@@ -50,6 +50,8 @@ interface VersionHistoryDialogProps {
   onOpenChange: (open: boolean) => void
   /** The note as the editor shows it now (plaintext), for comparing. */
   current: { title: string; content: string }
+  /** Saves pending edits. Without this, autosave could replace the restored text. */
+  beforeRestore: () => Promise<void>
 }
 
 /** Rich-text HTML to readable text: block elements become line breaks. */
@@ -94,6 +96,7 @@ export function VersionHistoryDialog({
   open,
   onOpenChange,
   current,
+  beforeRestore,
 }: VersionHistoryDialogProps) {
   const {
     getNoteVersionHistory,
@@ -202,6 +205,7 @@ export function VersionHistoryDialog({
   const handleRestore = async () => {
     if (!selectedVersion) return
     try {
+      await beforeRestore()
       await restoreNoteVersion(noteId, selectedVersion.versionNumber)
       toast.success('Version restored', {
         description: 'The note as it was before is kept in the history.',

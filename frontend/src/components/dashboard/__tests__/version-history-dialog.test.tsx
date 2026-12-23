@@ -66,6 +66,7 @@ const store = {
 function renderDialog(onOpenChange = vi.fn()) {
   render(
     <VersionHistoryDialog
+      beforeRestore={async () => {}}
       noteId="n1"
       open
       onOpenChange={onOpenChange}
@@ -102,6 +103,7 @@ describe('VersionHistoryDialog', () => {
   it('shows decrypted changes against the note now', async () => {
     const { container } = render(
       <VersionHistoryDialog
+        beforeRestore={async () => {}}
         noteId="n1"
         open
         onOpenChange={vi.fn()}
