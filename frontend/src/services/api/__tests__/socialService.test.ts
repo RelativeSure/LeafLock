@@ -101,6 +101,7 @@ describe('socialService', () => {
         token: 'token',
         key_encrypted: 'key',
         owner_link_encrypted: 'link',
+        access_proof: 'proof',
         key_epoch: 1,
         expires_in: '7d',
       }

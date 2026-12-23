@@ -30,9 +30,15 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { logger } from '@/lib/logger'
-import { socialService, type ShareLink } from '@/services/api'
+import type { ShareLink } from '@/services/api'
 import { isUserCancel } from '@/stores/contactKeys'
-import { createShareLink, getShareLinkUrl, revokeShareLink } from '@/stores/shareLinks'
+import {
+  createShareLink,
+  getActiveLinks,
+  getShareLinkUrl,
+  revokeShareLink,
+  type NoteLink,
+} from '@/stores/shareLinks'
 
 const NEVER = 'never'
 const EXPIRY = [
@@ -65,7 +71,7 @@ interface ShareLinkDialogProps {
 
 /** Creates, copies and revokes read-only links to a note. */
 export function ShareLinkDialog({ noteId, open, onOpenChange }: ShareLinkDialogProps) {
-  const [links, setLinks] = useState<ShareLink[]>([])
+  const [links, setLinks] = useState<NoteLink[]>([])
   const [loadedAt, setLoadedAt] = useState(0)
   const [expiry, setExpiry] = useState('7d')
   const [password, setPassword] = useState('')
@@ -76,10 +82,10 @@ export function ShareLinkDialog({ noteId, open, onOpenChange }: ShareLinkDialogP
 
   const load = useCallback(async () => {
     try {
-      const all = await socialService.getNoteShareLinks(noteId)
-      setLinks(all.filter((link) => link.is_active))
+      setLinks(await getActiveLinks(noteId))
       setLoadedAt(Date.now())
     } catch (error) {
+      if (isUserCancel(error)) return
       logger.error('Failed to load share links:', error)
       toast.error('Could not load the links to this note')
     }
@@ -225,6 +231,11 @@ export function ShareLinkDialog({ noteId, open, onOpenChange }: ShareLinkDialogP
                     <div className="min-w-0 flex-1 text-sm">
                       <p>Created {formatTime(link.created_at)}</p>
                       <p className="text-xs text-muted-foreground">{describe(link, loadedAt)}</p>
+                      {!link.own && (
+                        <p className="text-xs text-destructive">
+                          LeafLock has no record that you made this link for this note.
+                        </p>
+                      )}
                     </div>
                     <Button
                       variant="ghost"

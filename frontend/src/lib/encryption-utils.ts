@@ -142,6 +142,8 @@ const LABEL = {
   contactKey: 'leaflock:v2:contact-key:',
   // Followed by the note's ID, its key epoch and the person's email address
   accessProof: 'leaflock:v2:access:',
+  // Followed by the note's ID and its key epoch
+  linkProof: 'leaflock:v2:link-access:',
 } as const
 
 /** Returns base64(nonce || ciphertext). */
@@ -647,6 +649,32 @@ export async function openOwnerLink(ownerLinkEncrypted: string): Promise<ShareLi
   }
 }
 
+const linkProofLabel = ({ noteId, keyEpoch }: Omit<AccessGrant, 'email'>) =>
+  `${LABEL.linkProof}${noteId}:${keyEpoch}`
+
+/**
+ * Records that the user made the link with this token for this note and hasn't
+ * revoked it, like `createAccessProof()` for a person (#1005).
+ */
+export async function createLinkProof(
+  note: Omit<AccessGrant, 'email'>,
+  token: string
+): Promise<string> {
+  const s = await getSodium()
+  const bytes = s.from_base64(token, s.base64_variants.URLSAFE_NO_PADDING)
+  return seal(s, bytes, requireStoredKey(), linkProofLabel(note))
+}
+
+/** The token of the link the proof was made for, or throws DecryptionError. */
+export async function openLinkProof(
+  note: Omit<AccessGrant, 'email'>,
+  proof: string
+): Promise<string> {
+  const s = await getSodium()
+  const token = open(s, proof, requireStoredKey(), linkProofLabel(note))
+  return s.to_base64(token, s.base64_variants.URLSAFE_NO_PADDING)
+}
+
 /** Decrypts a note opened through a share link, or throws DecryptionError. */
 export async function decryptSharedNote(
   note: EncryptedNote,
@@ -679,7 +707,7 @@ export async function decryptSharedNote(
  */
 export async function rotateNoteKey(
   note: EncryptedNote,
-  links: { id: string; ownerLinkEncrypted: string }[],
+  links: { id: string; secret: string }[],
   people: { userId: string; publicKey: string }[] = []
 ): Promise<{
   title: string
@@ -696,13 +724,12 @@ export async function rotateNoteKey(
   const s = await getSodium()
   const rotated = []
   for (const link of links) {
-    const { secret } = await openOwnerLink(link.ownerLinkEncrypted)
     rotated.push({
       id: link.id,
       keyEncrypted: sealForLink(
         s,
         noteKey,
-        s.from_base64(secret, s.base64_variants.URLSAFE_NO_PADDING)
+        s.from_base64(link.secret, s.base64_variants.URLSAFE_NO_PADDING)
       ),
     })
   }

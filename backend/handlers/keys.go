@@ -19,7 +19,7 @@ const encryptedKeySize = 24 + 32 + 16
 const (
 	errInvalidKey        = "key_encrypted is not a base64 encrypted key"
 	errInvalidContactKey = "contact_key_encrypted is not a base64 encrypted key"
-	errInvalidProof      = "access_proof is not a base64 encrypted key"
+	errInvalidProof      = "access_proof is not 32 encrypted bytes in base64"
 )
 
 // decodeKey decodes an encrypted key and checks its size. The server can't
@@ -219,12 +219,13 @@ type CollaboratorKey struct {
 type RotatedShareLink struct {
 	ID           uuid.UUID `json:"id"`
 	KeyEncrypted string    `json:"key_encrypted"`
+	AccessProof  string    `json:"access_proof"` // for the new note key; see share_links.access_proof
 }
 
 type decodedRotation struct {
 	version             int
 	title, content, key []byte
-	links               map[uuid.UUID][]byte
+	links, linkProofs   map[uuid.UUID][]byte
 	collaborators       map[uuid.UUID][]byte
 	contactKeys         map[uuid.UUID][]byte
 	proofs              map[uuid.UUID][]byte
@@ -233,7 +234,7 @@ type decodedRotation struct {
 
 func (r *KeyRotation) decode() (*decodedRotation, error) {
 	d := &decodedRotation{
-		version: r.Version, links: map[uuid.UUID][]byte{},
+		version: r.Version, links: map[uuid.UUID][]byte{}, linkProofs: map[uuid.UUID][]byte{},
 		collaborators: map[uuid.UUID][]byte{}, contactKeys: map[uuid.UUID][]byte{},
 		proofs: map[uuid.UUID][]byte{},
 	}
@@ -251,6 +252,9 @@ func (r *KeyRotation) decode() (*decodedRotation, error) {
 	for _, link := range r.ShareLinks {
 		if d.links[link.ID], ok = decodeKey(link.KeyEncrypted); !ok {
 			return nil, errors.New(errInvalidKey)
+		}
+		if d.linkProofs[link.ID], ok = decodeKey(link.AccessProof); !ok {
+			return nil, errors.New(errInvalidProof)
 		}
 	}
 	if len(r.Collaborators) > 0 {
@@ -309,8 +313,8 @@ func rotateNoteKey(ctx context.Context, tx pgx.Tx, noteID, userID uuid.UUID, cur
 	}
 	for id, key := range r.links {
 		result, err := tx.Exec(ctx, `
-			UPDATE share_links SET key_encrypted = $3
-			WHERE id = $1 AND note_id = $2 AND is_active`, id, noteID, key)
+			UPDATE share_links SET key_encrypted = $3, access_proof = $4
+			WHERE id = $1 AND note_id = $2 AND is_active`, id, noteID, key, r.linkProofs[id])
 		if err != nil {
 			return err
 		}

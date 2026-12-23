@@ -6,7 +6,7 @@ import {
 } from '@/services/api'
 import { createAccessProof, encryptContactKey, encryptNoteKeyFor } from '@/lib/encryption-utils'
 import { useAuthStore } from '@/stores/authStore'
-import { checkRecipient, confirmPeople, getKeyWithAccess } from '@/stores/contactKeys'
+import { checkRecipient, confirmAccess, getKeyWithAccess } from '@/stores/contactKeys'
 import { getOwnNote, removeAccess, retryIfChanged } from '@/stores/noteKeyRotation'
 import { useNotesStore } from '@/stores/notesStore'
 import { ensureUnlocked } from '@/stores/unlockStore'
@@ -51,7 +51,7 @@ export async function shareNoteWith(
     ])
     const unconfirmed = await checkRecipient(email, publicKey, contactKeyEncrypted)
     if (unconfirmed && publicKey !== accepted) {
-      await confirmPeople([unconfirmed])
+      await confirmAccess([unconfirmed])
       accepted = publicKey
     }
     const { keyEncrypted, senderPublicKey } = await encryptNoteKeyFor(note, publicKey)

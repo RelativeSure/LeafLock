@@ -179,6 +179,7 @@ export interface CreateShareLinkRequest extends ShareLinkOptions {
   token: string
   key_encrypted: string
   owner_link_encrypted: string
+  access_proof: string
   key_epoch: number
 }
 
@@ -188,7 +189,7 @@ export interface KeyRotationRequest {
   title_encrypted: string
   content_encrypted: string
   key_encrypted: string
-  share_links: { id: string; key_encrypted: string }[]
+  share_links: { id: string; key_encrypted: string; access_proof: string }[]
   /** With `contact_key_encrypted` for a public key the user has just accepted. */
   collaborators: {
     user_id: string
@@ -205,6 +206,8 @@ export interface ShareLink {
   note_id: string
   /** Token and secret, encrypted with the account key. Null once revoked. */
   owner_link_encrypted?: string | null
+  /** Shows that the user made the link for this note (`createLinkProof`). */
+  access_proof?: string | null
   /** Only in GET /share-links, with note_key_encrypted: the note title as stored (#878) */
   title_encrypted?: string
   note_key_encrypted?: string | null

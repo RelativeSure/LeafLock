@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { openUnlocked, unique, writeNote } from './helpers'
 
@@ -122,5 +123,107 @@ test('a link can ask for a password and stop after a number of openings', async 
   // Without the part after # there is no key
   await guest.goto(url.split('#')[0])
   await expect(guest.getByText(/this link is incomplete/i)).toBeVisible()
+  await visitor.close()
+})
+
+// #1005. The list of links is changed on its way to the browser, so the server
+// itself still has the real one.
+test('asks before a link it cannot confirm gets a new key', async ({ page, browser }) => {
+  test.setTimeout(120_000)
+  type Link = Record<string, unknown> & { id: string }
+  const listPath = /\/notes\/[\w-]+\/share-links$/
+  const nextList = async (action: () => Promise<unknown>): Promise<Link[]> => {
+    const listed = page.waitForResponse(
+      (res) => res.request().method() === 'GET' && listPath.test(res.url())
+    )
+    await action()
+    return (await (await listed).json()).share_links
+  }
+  const answerWith = (change: (links: Link[]) => Link[]) =>
+    page.route(listPath, async (route) => {
+      if (route.request().method() !== 'GET') return route.continue()
+      const response = await route.fetch()
+      const json = await response.json()
+      return route.fulfill({ response, json: { share_links: change(json.share_links) } })
+    })
+  const dialog = page.getByRole('dialog', { name: 'Share by link' })
+  const links = dialog.getByRole('list', { name: 'Links to this note' }).getByRole('listitem')
+  const prompt = page.getByRole('alertdialog', { name: 'Keep these links?' })
+  const revoke = async (n: number) => {
+    await links.nth(n).getByRole('button', { name: 'Revoke link' }).click()
+    const sure = page.getByRole('alertdialog', { name: 'Revoke this link?' })
+    await sure.getByRole('button', { name: 'Revoke link' }).click()
+  }
+  const start = (url: string) => url.split('#')[0].slice(0, -35)
+  const noRecord = dialog.getByText('LeafLock has no record that you made this link')
+
+  // A link to another note
+  await newNote(page, unique('Elsewhere'), 'other')
+  await openDialog(page)
+  let elsewhere = ''
+  const [foreign] = await nextList(async () => (elsewhere = await createLink(page)))
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+
+  await page.getByRole('button', { name: 'New Note' }).first().click()
+  await writeNote(page, unique('Links'), 'secret')
+  await openDialog(page)
+  let old = ''
+  const [revoked] = await nextList(async () => (old = await createLink(page)))
+  await nextList(() => revoke(0))
+  await expect(links).toHaveCount(0)
+  const kept = await createLink(page)
+  await createLink(page)
+  await expect(links).toHaveCount(2)
+  await expect(noRecord).toHaveCount(0)
+
+  // The server lists the revoked link and the other note's link as active
+  await answerWith((all) => [...all.filter((l) => l.id !== revoked.id), revoked, foreign])
+  await revoke(0)
+  const suspects = prompt.getByRole('list', { name: 'Links to confirm' })
+  await expect(suspects.getByRole('listitem')).toHaveCount(2)
+  await expect(suspects).toContainText(start(old))
+  await expect(suspects).toContainText(start(elsewhere))
+  await expect(suspects).not.toContainText(start(kept))
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(
+      (t) => document.documentElement.classList.toggle('dark', t === 'dark'),
+      theme
+    )
+    await page.waitForTimeout(400)
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze()
+    expect.soft(violations.map((v) => `${theme}: ${v.id} ${v.nodes[0]?.target}`)).toEqual([])
+  }
+  await prompt.getByRole('button', { name: 'Cancel' }).click()
+  await expect(prompt).toBeHidden()
+
+  // The dialog marks them too
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await openDialog(page)
+  await expect(links).toHaveCount(4)
+  await expect(noRecord).toHaveCount(2)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await page.unroute(listPath)
+
+  // Links from before there were proofs: the user keeps one, and gets a proof
+  await answerWith((all) => all.map((link) => ({ ...link, access_proof: null })))
+  await openDialog(page)
+  await expect(links).toHaveCount(2)
+  await revoke(0)
+  await expect(suspects.getByRole('listitem')).toHaveCount(1)
+  await expect(suspects).toContainText(start(kept))
+  await page.unroute(listPath)
+  await prompt.getByRole('button', { name: 'Keep links and go on' }).click()
+  await expect(links).toHaveCount(1)
+  await expect(noRecord).toHaveCount(0)
+
+  const visitor = await browser.newContext({ storageState: { cookies: [], origins: [] } })
+  const guest = await visitor.newPage()
+  await guest.goto(kept)
+  await expect(guest.getByText('secret')).toBeVisible()
   await visitor.close()
 })
