@@ -3,11 +3,13 @@ import type { KeyRotationRequest, Note } from '@/services/api/types'
 import {
   DecryptionError,
   createAccessProof,
+  createLinkProof,
+  decryptNoteWithStoredKey,
   encryptContactKey,
   rotateNoteKey,
 } from '@/lib/encryption-utils'
 import { logger } from '@/lib/logger'
-import { confirmPeople, findUnconfirmed } from '@/stores/contactKeys'
+import { confirmAccess, findUnconfirmed, readLinks } from '@/stores/contactKeys'
 import { useNotesStore } from '@/stores/notesStore'
 
 /**
@@ -36,8 +38,9 @@ export async function getOwnNote(noteId: string): Promise<Note> {
  * Takes away access with `send` and gives the note a new key, so whoever lost
  * access can't decrypt anything written later. Everyone else keeps access. If
  * the note can't be decrypted here (after a password reset), `send` runs
- * without a new key. Asks first about people who keep access when nothing shows
- * that the user gave it to them, or to the public key the server returns now.
+ * without a new key. Asks first about people and links that keep access when
+ * nothing shows that the user gave it to them, or to the public key the server
+ * returns now.
  */
 export async function removeAccess(
   noteId: string,
@@ -45,6 +48,7 @@ export async function removeAccess(
   send: (rotation?: KeyRotationRequest) => Promise<void>
 ): Promise<void> {
   const accepted = new Map<string, string>()
+  const acceptedLinks = new Set<string>()
   const rotated = await retryIfChanged(async () => {
     const [note, links, people] = await Promise.all([
       contentService.getNote(noteId),
@@ -54,16 +58,9 @@ export async function removeAccess(
     const staying = people
       .filter((person) => person.userId !== lost.userId)
       .map((person) => ({ ...person, publicKey: person.publicKey ?? '' }))
-    let next: Awaited<ReturnType<typeof rotateNoteKey>>
     try {
       if (note.senderPublicKey) throw new DecryptionError('This note belongs to someone else')
-      next = await rotateNoteKey(
-        note,
-        links
-          .filter((link) => link.is_active && link.id !== lost.linkId)
-          .map((link) => ({ id: link.id, ownerLinkEncrypted: link.owner_link_encrypted ?? '' })),
-        staying.map(({ userId, publicKey }) => ({ userId, publicKey }))
-      )
+      await decryptNoteWithStoredKey(note)
     } catch (error) {
       if (!(error instanceof DecryptionError)) throw error
       logger.warn('Removing access without changing the note key:', error)
@@ -72,8 +69,21 @@ export async function removeAccess(
     }
     const keyEpoch = note.keyEpoch ?? 0
     const unconfirmed = await findUnconfirmed({ noteId, keyEpoch }, staying)
-    await confirmPeople(unconfirmed.filter((p) => accepted.get(p.email) !== p.publicKey))
+    const { parts, unconfirmed: unknownLinks } = await readLinks(
+      { noteId, keyEpoch },
+      links.filter((link) => link.is_active && link.id !== lost.linkId)
+    )
+    await confirmAccess(
+      unconfirmed.filter((p) => accepted.get(p.email) !== p.publicKey),
+      unknownLinks.filter((link) => !acceptedLinks.has(link.token))
+    )
     unconfirmed.forEach(({ email, publicKey }) => accepted.set(email, publicKey))
+    unknownLinks.forEach(({ token }) => acceptedLinks.add(token))
+    const next = await rotateNoteKey(
+      note,
+      parts.map(({ id, secret }) => ({ id, secret })),
+      staying.map(({ userId, publicKey }) => ({ userId, publicKey }))
+    )
     // The server counts key_epoch up by one with the new key
     const collaborators = await Promise.all(
       staying.map(async ({ userId, email, publicKey }, i) => ({
@@ -85,12 +95,19 @@ export async function removeAccess(
           : undefined,
       }))
     )
+    const shareLinks = await Promise.all(
+      parts.map(async ({ id, token }, i) => ({
+        id,
+        key_encrypted: next.links[i].keyEncrypted,
+        access_proof: await createLinkProof({ noteId, keyEpoch: keyEpoch + 1 }, token),
+      }))
+    )
     await send({
       version: note.version ?? 0,
       title_encrypted: next.title,
       content_encrypted: next.content,
       key_encrypted: next.keyEncrypted,
-      share_links: next.links.map(({ id, keyEncrypted }) => ({ id, key_encrypted: keyEncrypted })),
+      share_links: shareLinks,
       collaborators,
       sender_public_key: next.senderPublicKey,
     })

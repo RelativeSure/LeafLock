@@ -4764,12 +4764,17 @@ const docTemplate = `{
         "handlers.CreateShareLinkRequest": {
             "type": "object",
             "required": [
+                "access_proof",
                 "key_encrypted",
                 "key_epoch",
                 "owner_link_encrypted",
                 "token"
             ],
             "properties": {
+                "access_proof": {
+                    "description": "the token, encrypted for this note and note key; see share_links.access_proof",
+                    "type": "string"
+                },
                 "expires_in": {
                     "description": "\"1h\", \"24h\", \"7d\", \"30d\", or null for never",
                     "type": "string"
@@ -5119,6 +5124,10 @@ const docTemplate = `{
         "handlers.RotatedShareLink": {
             "type": "object",
             "properties": {
+                "access_proof": {
+                    "description": "for the new note key; see share_links.access_proof",
+                    "type": "string"
+                },
                 "id": {
                     "type": "string"
                 },
@@ -5130,6 +5139,9 @@ const docTemplate = `{
         "handlers.ShareLinkResponse": {
             "type": "object",
             "properties": {
+                "access_proof": {
+                    "type": "string"
+                },
                 "created_at": {
                     "type": "string"
                 },

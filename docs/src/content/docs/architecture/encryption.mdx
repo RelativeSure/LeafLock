@@ -47,20 +47,21 @@ A password reset removes the account key, the key pair and the remembered public
 - **Removing** someone gives the note a new key, as for share links: the browser encrypts it again for the owner, for everyone who keeps access and for every active link. Someone who leaves a note by themselves loses their copy of the key, but the note keeps it.
 - If the owner can't decrypt the note any more (after a password reset), removing someone works without a new key.
 
-The browser gets public keys and the list of people from the server. A server that answers with a key of its own could read the note, so the browser asks the user before a note key goes to a key they haven't confirmed (`stores/contactKeys.ts`). It keeps two records on the server, both encrypted with the account key:
+The browser gets public keys and the list of people from the server. A server that answers with a key of its own could read the note, so the browser asks the user before a note key goes to a key they haven't confirmed (`stores/contactKeys.ts`). It keeps records on the server, encrypted with the account key:
 
 | Record | What it shows | Bound to |
 | --- | --- | --- |
 | `contact_keys.public_key_encrypted` | The public key last used for a person | Their email address |
 | `collaborations.access_proof` | The user gave this public key access | The note, its `key_epoch` and the email address |
+| `share_links.access_proof` | The user made this link and hasn't revoked it | The note, its `key_epoch` and the link's token |
 
 - **First share with someone**: the prompt shows a code for their key (the first 10 bytes of its BLAKE2b hash). **Settings > Security** shows a user their own code. Compare them outside LeafLock.
 - **Sharing another note**: the prompt appears only if the key isn't the remembered one. That also happens after the other person resets their password, which gives them a new key pair.
-- **New note key** (removing someone, revoking a link): everyone who keeps access needs a valid `access_proof`. The prompt lists people without one, such as someone the server added, and people whose key changed.
+- **New note key** (removing someone, revoking a link): everyone who keeps access needs a valid `access_proof`. The prompt lists people without one, such as someone the server added, and people whose key changed. Active [share links](#share-links) need a valid proof too.
 
 Until the user confirms, nothing is sent. The share dialog shows the code of the key in `access_proof`.
 
-The user still has to compare the code: nothing in LeafLock can tell whether the first key is the right one. The records also don't cover everything. A server that returns a whole old state of a note can bring back the people from that time, and share links have no such proof.
+The user still has to compare the code: nothing in LeafLock can tell whether the first key is the right one. The records also don't cover everything. A server that returns a whole old state of a note can bring back the people and links from that time (#1005).
 
 Once a note is open, the browser refuses a note key that comes from someone other than before.
 
@@ -71,6 +72,7 @@ A link is `https://<host>/share/<token>#<link secret>`. Browsers don't send the 
 - **Creating** (`stores/shareLinks.ts`): the browser makes the token and the secret, and encrypts the note key with the secret (`share_links.key_encrypted`). The server stores a SHA-256 of the token. It also stores the token and secret encrypted with the account key, so the owner can copy the link again.
 - **Opening** (`components/share/shared-note-page.tsx`): the browser fetches the note with the token, opens the note key with the secret and decrypts the note. The page is read-only and always shows the note as last saved.
 - **Revoking** gives the note a new key: the browser encrypts the note again, and encrypts the new key for the owner and for every link that stays active. Someone with the old link and a copy of the database can't decrypt what is written afterwards. They may have kept what they already read. Earlier versions keep their old key.
+- **Checking links**: at a key change, the browser gives the new key only to links with a valid `access_proof`, and asks about the others. That stops a server from listing a revoked link, or a link to another note, as active. The prompt shows the start of each link. If a link can't be read at all, nothing is sent.
 - **Expiring** or reaching the use limit only stops the server from handing out the note. The key stays the same.
 
 The optional password is checked by the server and isn't part of the encryption.
@@ -80,7 +82,7 @@ If the owner can't decrypt the note any more (after a password reset), revoking 
 ### Ciphertext
 
 1. Encrypting: a random 24-byte nonce, then `crypto_aead_xchacha20poly1305_ietf_encrypt`. The stored value is base64 of nonce + ciphertext.
-2. A label goes in as associated data: `leaflock:v2:account-key`, `leaflock:v2:note-key`, `leaflock:v2:private-key`, `leaflock:v2:title`, `leaflock:v2:content`, `leaflock:v2:link-key`, `leaflock:v2:owner-link`, `leaflock:v2:contact-key:<email>` or `leaflock:v2:access:<note id>:<key epoch>:<email>`. Decryption fails if the server returns one kind of value as another.
+2. A label goes in as associated data: `leaflock:v2:account-key`, `leaflock:v2:note-key`, `leaflock:v2:private-key`, `leaflock:v2:title`, `leaflock:v2:content`, `leaflock:v2:link-key`, `leaflock:v2:owner-link`, `leaflock:v2:contact-key:<email>`, `leaflock:v2:access:<note id>:<key epoch>:<email>` or `leaflock:v2:link-access:<note id>:<key epoch>`. Decryption fails if the server returns one kind of value as another.
 3. Decrypting reverses this. A wrong key, altered data or anything that isn't ciphertext throws `DecryptionError`; the text is never shown as it is. The sidebar labels such a note "Can't decrypt".
 4. A note key for another account is a `crypto_box` instead (nonce, then ciphertext), which has no label.
 

@@ -544,6 +544,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_share_links_token_hash ON share_links(toke
 ALTER TABLE share_links ADD COLUMN IF NOT EXISTS key_encrypted BYTEA;
 ALTER TABLE share_links ADD COLUMN IF NOT EXISTS owner_link_encrypted BYTEA;
 ALTER TABLE share_links DROP COLUMN IF EXISTS permission;
+-- Like collaborations.access_proof: the link's token, encrypted with the
+-- owner's account key for this note and note key (#1005).
+ALTER TABLE share_links ADD COLUMN IF NOT EXISTS access_proof BYTEA;
 UPDATE share_links SET is_active = false WHERE is_active AND key_encrypted IS NULL;
 CREATE INDEX IF NOT EXISTS idx_share_links_note ON share_links(note_id);
 CREATE INDEX IF NOT EXISTS idx_share_links_created_by ON share_links(created_by);

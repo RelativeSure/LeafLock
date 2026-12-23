@@ -48,6 +48,7 @@ type CreateShareLinkRequest struct {
 	Token              string  `json:"token" validate:"required"`                // 32 random bytes, base64url without padding
 	KeyEncrypted       string  `json:"key_encrypted" validate:"required"`        // the note key, encrypted with the link secret
 	OwnerLinkEncrypted string  `json:"owner_link_encrypted" validate:"required"` // token and secret, encrypted with the account key
+	AccessProof        string  `json:"access_proof" validate:"required"`         // the token, encrypted for this note and note key; see share_links.access_proof
 	KeyEpoch           int     `json:"key_epoch" validate:"required"`            // which note key; 409 KEY_CHANGED if it isn't the current one
 	ExpiresIn          *string `json:"expires_in,omitempty"`                     // "1h", "24h", "7d", "30d", or null for never
 	MaxUses            *int    `json:"max_uses,omitempty"`                       // null for unlimited
@@ -61,6 +62,7 @@ type ShareLinkResponse struct {
 	ID                 string  `json:"id"`
 	NoteID             string  `json:"note_id"`
 	OwnerLinkEncrypted *string `json:"owner_link_encrypted"`
+	AccessProof        *string `json:"access_proof"`
 	ExpiresAt          *string `json:"expires_at,omitempty"`
 	MaxUses            *int    `json:"max_uses,omitempty"`
 	UseCount           int     `json:"use_count"`
@@ -111,6 +113,10 @@ func (h *ShareLinksHandler) CreateShareLink(c *fiber.Ctx) error {
 	if err != nil || len(ownerLinkEnc) != ownerLinkSize {
 		return c.Status(400).JSON(fiber.Map{"error": "owner_link_encrypted is not a base64 encrypted link"})
 	}
+	proof, ok := decodeKey(req.AccessProof)
+	if !ok {
+		return c.Status(400).JSON(fiber.Map{"error": errInvalidProof})
+	}
 	if req.MaxUses != nil && *req.MaxUses < 1 {
 		return c.Status(400).JSON(fiber.Map{"error": "max_uses must be at least 1"})
 	}
@@ -156,12 +162,12 @@ func (h *ShareLinksHandler) CreateShareLink(c *fiber.Ctx) error {
 	var linkID uuid.UUID
 	var createdAt time.Time
 	err = h.db.QueryRow(ctx, `
-		INSERT INTO share_links (note_id, token_hash, key_encrypted, owner_link_encrypted, password_hash, expires_at, max_uses, created_by)
-		SELECT id, $2, $3, $4, $5, $6, $7, $8 FROM notes
+		INSERT INTO share_links (note_id, token_hash, key_encrypted, owner_link_encrypted, password_hash, expires_at, max_uses, created_by, access_proof)
+		SELECT id, $2, $3, $4, $5, $6, $7, $8, $10 FROM notes
 		WHERE id = $1 AND key_epoch = $9 AND deleted_at IS NULL
 		FOR SHARE
 		RETURNING id, created_at`,
-		noteID, tokenHash, keyEnc, ownerLinkEnc, passwordHash, expiresAt, req.MaxUses, userID, req.KeyEpoch).
+		noteID, tokenHash, keyEnc, ownerLinkEnc, passwordHash, expiresAt, req.MaxUses, userID, req.KeyEpoch, proof).
 		Scan(&linkID, &createdAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return keyChanged(c)
@@ -191,6 +197,7 @@ func (h *ShareLinksHandler) CreateShareLink(c *fiber.Ctx) error {
 		ID:                 linkID.String(),
 		NoteID:             noteID.String(),
 		OwnerLinkEncrypted: &req.OwnerLinkEncrypted,
+		AccessProof:        &req.AccessProof,
 		MaxUses:            req.MaxUses,
 		IsActive:           true,
 		HasPassword:        passwordHash != nil,
@@ -239,7 +246,7 @@ func (h *ShareLinksHandler) GetNoteShareLinks(c *fiber.Ctx) error {
 
 	// Get share links
 	rows, err := h.db.Query(ctx, `
-		SELECT id, owner_link_encrypted, expires_at, max_uses, use_count, is_active,
+		SELECT id, owner_link_encrypted, access_proof, expires_at, max_uses, use_count, is_active,
 			   password_hash IS NOT NULL as has_password, created_at, last_accessed_at
 		FROM share_links
 		WHERE note_id = $1
@@ -255,11 +262,11 @@ func (h *ShareLinksHandler) GetNoteShareLinks(c *fiber.Ctx) error {
 	for rows.Next() {
 		var link ShareLinkResponse
 		var linkID uuid.UUID
-		var ownerLinkEnc []byte
+		var ownerLinkEnc, proof []byte
 		var expiresAt, lastAccessedAt *time.Time
 		var createdAt time.Time
 
-		if err := rows.Scan(&linkID, &ownerLinkEnc, &expiresAt, &link.MaxUses,
+		if err := rows.Scan(&linkID, &ownerLinkEnc, &proof, &expiresAt, &link.MaxUses,
 			&link.UseCount, &link.IsActive, &link.HasPassword, &createdAt, &lastAccessedAt); err != nil {
 			continue
 		}
@@ -267,6 +274,7 @@ func (h *ShareLinksHandler) GetNoteShareLinks(c *fiber.Ctx) error {
 		link.ID = linkID.String()
 		link.NoteID = noteID.String()
 		link.OwnerLinkEncrypted = encodeKey(ownerLinkEnc)
+		link.AccessProof = encodeKey(proof)
 		link.CreatedAt = createdAt.Format(time.RFC3339)
 
 		if expiresAt != nil {
@@ -431,7 +439,7 @@ func (h *ShareLinksHandler) RevokeShareLink(c *fiber.Ctx) error {
 	var tokenHash string
 	if err := tx.QueryRow(ctx, `
 		UPDATE share_links
-		SET is_active = false, key_encrypted = NULL, owner_link_encrypted = NULL
+		SET is_active = false, key_encrypted = NULL, owner_link_encrypted = NULL, access_proof = NULL
 		WHERE id = $1
 		RETURNING token_hash`, linkID).Scan(&tokenHash); err != nil {
 		return failed(err)

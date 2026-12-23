@@ -7,6 +7,7 @@ import {
   createAccessProof,
   createAccountKey,
   createKeyPair,
+  createLinkProof,
   createShareLinkKeys,
   decryptNoteWithKey,
   decryptNoteWithStoredKey,
@@ -18,6 +19,7 @@ import {
   openAccessProof,
   openAccountKey,
   openContactKey,
+  openLinkProof,
   openOwnerLink,
   publicKeyCode,
   rotateNoteKey,
@@ -138,9 +140,7 @@ describe('account and note keys', () => {
     const note = await encryptNewNote(plain)
     const kept = await createShareLinkKeys(note.keyEncrypted)
     const revoked = await createShareLinkKeys(note.keyEncrypted)
-    const next = await rotateNoteKey(note, [
-      { id: 'kept', ownerLinkEncrypted: kept.ownerLinkEncrypted },
-    ])
+    const next = await rotateNoteKey(note, [{ id: 'kept', secret: kept.secret }])
 
     await expect(decryptNoteWithStoredKey(next)).resolves.toEqual(plain)
     await expect(
@@ -238,6 +238,23 @@ describe('account and note keys', () => {
     await expect(openContactKey('friend@example.com', sealed)).rejects.toBeInstanceOf(
       DecryptionError
     )
+  })
+
+  it('proves a link for one note, one key epoch and one account only', async () => {
+    const [owner, stranger] = [await person(), await person()]
+    owner.signIn()
+    const link = await createShareLinkKeys((await encryptNewNote(plain)).keyEncrypted)
+    const current = { noteId: 'n1', keyEpoch: 2 }
+    const proof = await createLinkProof(current, link.token)
+    expect(atob(proof)).toHaveLength(72)
+    await expect(openLinkProof(current, proof)).resolves.toBe(link.token)
+    for (const other of [{ noteId: 'n2' }, { keyEpoch: 3 }]) {
+      await expect(openLinkProof({ ...current, ...other }, proof)).rejects.toBeInstanceOf(
+        DecryptionError
+      )
+    }
+    stranger.signIn()
+    await expect(openLinkProof(current, proof)).rejects.toBeInstanceOf(DecryptionError)
   })
 
   it('proves access for one note, one key epoch, one address and one account only', async () => {

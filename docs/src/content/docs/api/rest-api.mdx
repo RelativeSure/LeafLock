@@ -78,7 +78,7 @@ A share link opens one note, read-only, without an account. [Encryption](/archit
 | `POST /notes/:id/share-links` | Creates a link from the token and encrypted keys the browser made. Optional `expires_in` (`1h`, `24h`, `7d`, `30d`), `max_uses` and `password` |
 | `GET /notes/:id/share-links`, `GET /share-links` | The user's links to one note, or to all notes |
 | `PUT /share-links/:id` | Sets a new expiry |
-| `POST /share-links/:id/revoke` | Revokes the link. An optional `rotation` gives the note a new key in the same transaction; 409 `NOTE_CHANGED` means nothing was revoked and the browser should read the note again |
+| `POST /share-links/:id/revoke` | Revokes the link. An optional `rotation` gives the note a new key in the same transaction, with a new `key_encrypted` and `access_proof` for each link that stays; 409 `NOTE_CHANGED` means nothing was revoked and the browser should read the note again |
 | `GET /share/:token` | Public: the encrypted note and its key, encrypted with the link secret. Counts as one use. 401 if the link has a password |
 | `POST /share/:token` | The same, with `{password}` |
 

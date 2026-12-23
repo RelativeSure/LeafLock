@@ -1,6 +1,13 @@
 import { socialService, type ShareLink } from '@/services/api'
 import type { ShareLinkOptions } from '@/services/api/types'
-import { createShareLinkKeys, openOwnerLink, type ShareLinkParts } from '@/lib/encryption-utils'
+import {
+  createLinkProof,
+  createShareLinkKeys,
+  DecryptionError,
+  openOwnerLink,
+  type ShareLinkParts,
+} from '@/lib/encryption-utils'
+import { isOwnLink } from '@/stores/contactKeys'
 import { getOwnNote, removeAccess, retryIfChanged } from '@/stores/noteKeyRotation'
 import { ensureUnlocked } from '@/stores/unlockStore'
 
@@ -16,15 +23,49 @@ export async function createShareLink(noteId: string, options: ShareLinkOptions)
     const { token, secret, keyEncrypted, ownerLinkEncrypted } = await createShareLinkKeys(
       note.keyEncrypted
     )
+    const keyEpoch = note.keyEpoch ?? 0
     await socialService.createShareLink(noteId, {
       ...options,
       token,
       key_encrypted: keyEncrypted,
       owner_link_encrypted: ownerLinkEncrypted,
-      key_epoch: note.keyEpoch ?? 0,
+      access_proof: await createLinkProof({ noteId, keyEpoch }, token),
+      key_epoch: keyEpoch,
     })
     return linkUrl({ token, secret })
   })
+}
+
+/** A link, and whether the user made it for this note (`access_proof`). */
+export type NoteLink = ShareLink & { own: boolean }
+
+/** The links that still work, or can work again with a new expiry. */
+export async function getActiveLinks(noteId: string): Promise<NoteLink[]> {
+  await ensureUnlocked()
+  const [note, links] = await Promise.all([
+    getOwnNote(noteId),
+    socialService.getNoteShareLinks(noteId),
+  ])
+  const current = { noteId, keyEpoch: note.keyEpoch ?? 0 }
+  return Promise.all(
+    links
+      .filter((link) => link.is_active)
+      .map(async (link) => ({ ...link, own: await checkOwn(current, link) }))
+  )
+}
+
+async function checkOwn(
+  note: { noteId: string; keyEpoch: number },
+  link: ShareLink
+): Promise<boolean> {
+  if (!link.owner_link_encrypted) return false
+  try {
+    const { token } = await openOwnerLink(link.owner_link_encrypted)
+    return await isOwnLink(note, link, token)
+  } catch (error) {
+    if (error instanceof DecryptionError) return false
+    throw error
+  }
 }
 
 /** The URL of a link made earlier. */

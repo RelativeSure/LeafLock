@@ -199,6 +199,9 @@ definitions:
     type: object
   handlers.CreateShareLinkRequest:
     properties:
+      access_proof:
+        description: the token, encrypted for this note and note key; see share_links.access_proof
+        type: string
       expires_in:
         description: '"1h", "24h", "7d", "30d", or null for never'
         type: string
@@ -221,6 +224,7 @@ definitions:
         description: 32 random bytes, base64url without padding
         type: string
     required:
+    - access_proof
     - key_encrypted
     - key_epoch
     - owner_link_encrypted
@@ -443,6 +447,9 @@ definitions:
     type: object
   handlers.RotatedShareLink:
     properties:
+      access_proof:
+        description: for the new note key; see share_links.access_proof
+        type: string
       id:
         type: string
       key_encrypted:
@@ -450,6 +457,8 @@ definitions:
     type: object
   handlers.ShareLinkResponse:
     properties:
+      access_proof:
+        type: string
       created_at:
         type: string
       expires_at:

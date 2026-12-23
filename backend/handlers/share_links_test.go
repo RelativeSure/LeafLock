@@ -89,6 +89,7 @@ func newLink(token string, extra fiber.Map) fiber.Map {
 		"token":                token,
 		"key_encrypted":        b64(testEncryptedKey),
 		"owner_link_encrypted": b64(make([]byte, ownerLinkSize)),
+		"access_proof":         b64(testProof),
 		"key_epoch":            1,
 	}
 	for k, v := range extra {
@@ -133,6 +134,7 @@ func TestCreateShareLinkValidation(t *testing.T) {
 		"short token":                 {path, fiber.Map{"token": "abc"}, 400},
 		"raw key":                     {path, fiber.Map{"key_encrypted": b64(make([]byte, 32))}, 400},
 		"owner link of another size":  {path, fiber.Map{"owner_link_encrypted": b64(testEncryptedKey)}, 400},
+		"no proof":                    {path, fiber.Map{"access_proof": ""}, 400},
 		"unknown expiry":              {path, fiber.Map{"expires_in": "2y"}, 400},
 		"no uses":                     {path, fiber.Map{"max_uses": 0}, 400},
 		"key the note no longer uses": {path, fiber.Map{"key_epoch": 2}, 409},
@@ -211,6 +213,7 @@ func TestListShareLinks(t *testing.T) {
 			require.Equal(t, b64(testEncryptedKey), link["note_key_encrypted"])
 		} else {
 			require.Equal(t, b64(make([]byte, ownerLinkSize)), link["owner_link_encrypted"])
+			require.Equal(t, b64(testProof), link["access_proof"])
 		}
 	}
 
@@ -230,21 +233,24 @@ func TestRevokeShareLinkGivesTheNoteANewKey(t *testing.T) {
 	revoked, revokedToken := s.create(nil)
 	kept, keptToken := s.create(nil)
 	keptKey := bytes.Repeat([]byte{5}, encryptedKeySize)
-	rewrapped := fiber.Map{"id": kept, "key_encrypted": b64(keptKey)}
+	newProof := bytes.Repeat([]byte{6}, encryptedKeySize)
+	rewrapped := fiber.Map{"id": kept, "key_encrypted": b64(keptKey), "access_proof": b64(newProof)}
 	revokePath := "/share-links/" + revoked + "/revoke"
 
 	// Refused rotations revoke nothing
 	for name, body := range map[string]fiber.Map{
 		"older note":           rotation(99, rewrapped),
 		"link left out":        rotation(1),
-		"the revoked link too": rotation(1, rewrapped, fiber.Map{"id": revoked, "key_encrypted": b64(keptKey)}),
-		"another note's link":  rotation(1, fiber.Map{"id": uuid.NewString(), "key_encrypted": b64(keptKey)}),
+		"the revoked link too": rotation(1, rewrapped, fiber.Map{"id": revoked, "key_encrypted": b64(keptKey), "access_proof": b64(newProof)}),
+		"another note's link":  rotation(1, fiber.Map{"id": uuid.NewString(), "key_encrypted": b64(keptKey), "access_proof": b64(newProof)}),
 	} {
 		status, out := s.call("POST", revokePath, body)
 		require.Equal(t, 409, status, name)
 		require.Equal(t, "NOTE_CHANGED", out["code"], name)
 	}
-	status, _ := s.call("GET", "/share/"+revokedToken, nil)
+	status, _ := s.call("POST", revokePath, rotation(1, fiber.Map{"id": kept, "key_encrypted": b64(keptKey)}))
+	require.Equal(t, 400, status, "no proof for the link that stays")
+	status, _ = s.call("GET", "/share/"+revokedToken, nil)
 	require.Equal(t, 200, status)
 
 	status, body := s.call("POST", revokePath, rotation(1, rewrapped))
@@ -256,6 +262,16 @@ func TestRevokeShareLinkGivesTheNoteANewKey(t *testing.T) {
 	require.Equal(t, 200, status)
 	require.Equal(t, b64(keptKey), body["key_encrypted"])
 	require.Equal(t, b64([]byte("c-new")), body["content_encrypted"])
+
+	_, body = s.call("GET", s.notePath()+"/share-links", nil)
+	for _, item := range body["share_links"].([]any) {
+		link := item.(map[string]any)
+		if link["id"] == kept {
+			require.Equal(t, b64(newProof), link["access_proof"], "for the new note key")
+		} else {
+			require.Nil(t, link["access_proof"], "revoked")
+		}
+	}
 
 	_, note := s.call("GET", s.notePath(), nil)
 	require.Equal(t, float64(2), note["key_epoch"])
@@ -281,7 +297,7 @@ func TestRevokeShareLinkGivesTheNoteANewKey(t *testing.T) {
 	// Nothing that could open the link is kept
 	var left int
 	require.NoError(t, s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM share_links
-		WHERE id = $1 AND (key_encrypted IS NOT NULL OR owner_link_encrypted IS NOT NULL)`, revoked).Scan(&left))
+		WHERE id = $1 AND (key_encrypted IS NOT NULL OR owner_link_encrypted IS NOT NULL OR access_proof IS NOT NULL)`, revoked).Scan(&left))
 	require.Zero(t, left)
 }
 

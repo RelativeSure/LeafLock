@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DecryptionError,
+  decryptNoteWithStoredKey,
   openAccessProof,
   openContactKey,
   rotateNoteKey,
@@ -27,6 +28,8 @@ vi.mock('@/lib/encryption-utils', async (importOriginal) => ({
   openContactKey: vi.fn(),
   openAccessProof: vi.fn(),
   rotateNoteKey: vi.fn(),
+  createLinkProof: vi.fn(),
+  decryptNoteWithStoredKey: vi.fn(),
 }))
 
 const note = { id: 'n1', keyEncrypted: 'key', keyEpoch: 1, version: 1 } as Note
@@ -187,7 +190,7 @@ describe('a new note key for those who keep access', () => {
 
   it('does not ask when the note cannot be decrypted, because nobody gets a key', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    vi.mocked(rotateNoteKey).mockRejectedValue(new DecryptionError())
+    vi.mocked(decryptNoteWithStoredKey).mockRejectedValueOnce(new DecryptionError())
     setPeople(person('gone', 'x', null), person('stays', 'y', null))
     await removeCollaborator('n1', 'gone')
     expect(question()).toBeNull()

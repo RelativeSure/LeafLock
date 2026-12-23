@@ -1,11 +1,13 @@
 /**
- * Asks before a note key goes to a public key the user hasn't confirmed (#1001).
- * The server hands out public keys and the list of people, so the browser keeps
- * two records of its own there, both encrypted with the account key:
+ * Asks before a note key goes to a public key or a share link the user hasn't
+ * confirmed (#1001, #1005). The server hands out public keys and the lists of
+ * people and links, so the browser keeps records of its own there, encrypted
+ * with the account key:
  * - `contact_keys`: the public key used for a person before
  * - `collaborations.access_proof`: the user gave this person access to this note
+ * - `share_links.access_proof`: the user made this link for this note
  *
- * `confirmPeople()` opens the single `PeoplePrompt` in the protected layout and
+ * `confirmAccess()` opens the single `PeoplePrompt` in the protected layout and
  * waits. It rejects with `PeopleRefusedError` when the user cancels; callers
  * treat that as a quiet cancel.
  */
@@ -16,8 +18,10 @@ import {
   EncryptionLockedError,
   openAccessProof,
   openContactKey,
+  openLinkProof,
+  openOwnerLink,
 } from '@/lib/encryption-utils'
-import type { Collaborator } from '@/services/api'
+import type { Collaborator, ShareLink } from '@/services/api'
 
 export interface PersonToConfirm {
   email: string
@@ -32,23 +36,30 @@ export interface PersonToConfirm {
   rememberedKey: string | null
 }
 
-/** The user did not confirm someone. Nothing was sent. */
+/** A link without a valid proof. */
+export interface LinkToConfirm {
+  id: string
+  token: string
+  createdAt: string
+}
+
+/** The user did not confirm someone, or a link. Nothing was sent. */
 export class PeopleRefusedError extends Error {
   constructor() {
-    super('The people were not confirmed')
+    super('The access was not confirmed')
     this.name = 'PeopleRefusedError'
   }
 }
 
-/** The user closed the unlock prompt or did not confirm someone: no error to show. */
+/** The user closed the unlock prompt or did not confirm someone or a link: no error to show. */
 export const isUserCancel = (error: unknown): boolean =>
   error instanceof EncryptionLockedError || error instanceof PeopleRefusedError
 
 /** Null instead of DecryptionError, and for a missing value. */
-async function openOrNull(
+async function openOrNull<T>(
   encrypted: string | null,
-  open: (encrypted: string) => Promise<string>
-): Promise<string | null> {
+  open: (encrypted: string) => Promise<T>
+): Promise<T | null> {
   if (!encrypted) return null
   try {
     return await open(encrypted)
@@ -101,8 +112,44 @@ export async function findUnconfirmed(
   return all.filter((person) => person !== null)
 }
 
+/** Whether the user made the link with this token for this note. */
+export const isOwnLink = async (
+  note: { noteId: string; keyEpoch: number },
+  link: Pick<ShareLink, 'access_proof'>,
+  token: string
+): Promise<boolean> =>
+  (await openOrNull(link.access_proof ?? null, (proof) => openLinkProof(note, proof))) === token
+
+/**
+ * Reads the links that get a new key of this note, and finds those that need the
+ * user's answer first. A link that can't be read stops the key change.
+ */
+export async function readLinks(
+  note: { noteId: string; keyEpoch: number },
+  links: ShareLink[]
+): Promise<{ parts: (LinkToConfirm & { secret: string })[]; unconfirmed: LinkToConfirm[] }> {
+  const all = await Promise.all(
+    links.map(async (link) => {
+      const parts = await openOrNull(link.owner_link_encrypted ?? null, openOwnerLink)
+      if (!parts) throw new Error('A share link of this note cannot be read')
+      return {
+        id: link.id,
+        createdAt: link.created_at,
+        ...parts,
+        own: await isOwnLink(note, link, parts.token),
+      }
+    })
+  )
+  const known = ({ id, token, createdAt }: LinkToConfirm) => ({ id, token, createdAt })
+  return {
+    parts: all.map((link) => ({ ...known(link), secret: link.secret })),
+    unconfirmed: all.filter((link) => !link.own).map(known),
+  }
+}
+
 interface Question {
   people: PersonToConfirm[]
+  links: LinkToConfirm[]
   accept: () => void
   refuse: () => void
 }
@@ -111,15 +158,19 @@ export const usePeoplePromptStore = create<{ question: Question | null }>(() => 
   question: null,
 }))
 
-/** Resolves when the user confirms these people. */
-export function confirmPeople(people: PersonToConfirm[]): Promise<void> {
-  if (people.length === 0) return Promise.resolve()
+/** Resolves when the user confirms these people and links. */
+export function confirmAccess(
+  people: PersonToConfirm[],
+  links: LinkToConfirm[] = []
+): Promise<void> {
+  if (people.length === 0 && links.length === 0) return Promise.resolve()
   usePeoplePromptStore.getState().question?.refuse()
   return new Promise((resolve, reject) => {
     const close = () => usePeoplePromptStore.setState({ question: null })
     usePeoplePromptStore.setState({
       question: {
         people,
+        links,
         accept: () => {
           close()
           resolve()
