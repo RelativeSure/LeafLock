@@ -6,17 +6,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	miniredis "github.com/alicebob/miniredis/v2"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pquerna/otp/totp"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	appcrypto "leaflock/crypto"
+	"leaflock/database"
 )
 
 func TestBearerToken(t *testing.T) {
@@ -57,7 +62,7 @@ type sessionFixture struct {
 }
 
 // newSessionFixture wires the real session manager (on miniredis) to the
-// test database, which the middleware reads for deleted_at and is_admin.
+// test database, which the middleware reads for deleted_at, is_admin and session_epoch.
 func newSessionFixture(t *testing.T) sessionFixture {
 	t.Helper()
 	if testing.Short() {
@@ -92,7 +97,7 @@ func (f sessionFixture) user(t *testing.T, isAdmin bool) (uuid.UUID, string) {
 		VALUES ($1, sha256(convert_to($1, 'UTF8')), 'x', 'salt', $2) RETURNING id`,
 		email, isAdmin).Scan(&id))
 	t.Cleanup(func() { _, _ = f.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id) })
-	_, token, err := f.session.CreateSession(ctx, id, "127.0.0.1", "test", true)
+	_, token, err := f.session.CreateSession(ctx, id, "127.0.0.1", "test", true, 1)
 	require.NoError(t, err)
 	return id, token
 }
@@ -177,7 +182,7 @@ func TestRequireSession(t *testing.T) {
 	// accepts. It must not work as a session.
 	t.Run("MFA-pending token", func(t *testing.T) {
 		id, _ := f.user(t, false)
-		pending, err := f.session.CreateMFASession(ctx, id, "x@example.com", "127.0.0.1", "test", true)
+		pending, err := f.session.CreateMFASession(ctx, id, "x@example.com", "127.0.0.1", "test", true, 1)
 		require.NoError(t, err)
 		rejected(t, "Bearer "+pending)
 	})
@@ -207,33 +212,34 @@ func TestOptionalSession(t *testing.T) {
 	})
 }
 
+// validate runs ValidateSessionToken, the check of the WebSocket upgrade.
+func (f sessionFixture) validate(t *testing.T, token string) (uuid.UUID, error) {
+	t.Helper()
+	app := fiber.New()
+	var id uuid.UUID
+	var verr error
+	app.Get("/", func(c *fiber.Ctx) error {
+		id, verr = f.service.ValidateSessionToken(c, token)
+		return nil
+	})
+	_, err := app.Test(httptest.NewRequest("GET", "/", nil), -1)
+	require.NoError(t, err)
+	return id, verr
+}
+
 func TestValidateSessionToken(t *testing.T) {
 	f := newSessionFixture(t)
 	ctx := context.Background()
 
-	validate := func(t *testing.T, token string) (uuid.UUID, error) {
-		t.Helper()
-		app := fiber.New()
-		var id uuid.UUID
-		var verr error
-		app.Get("/", func(c *fiber.Ctx) error {
-			id, verr = f.service.ValidateSessionToken(c, token)
-			return nil
-		})
-		_, err := app.Test(httptest.NewRequest("GET", "/", nil))
-		require.NoError(t, err)
-		return id, verr
-	}
-
 	t.Run("valid token returns the user", func(t *testing.T) {
 		want, token := f.user(t, false)
-		got, err := validate(t, token)
+		got, err := f.validate(t, token)
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
 	})
 
 	t.Run("unknown token", func(t *testing.T) {
-		_, err := validate(t, uuid.NewString())
+		_, err := f.validate(t, uuid.NewString())
 		assert.Error(t, err)
 	})
 
@@ -241,14 +247,149 @@ func TestValidateSessionToken(t *testing.T) {
 		id, token := f.user(t, false)
 		_, err := f.pool.Exec(ctx, `UPDATE users SET deleted_at = NOW() WHERE id = $1`, id)
 		require.NoError(t, err)
-		_, err = validate(t, token)
+		_, err = f.validate(t, token)
 		assert.ErrorIs(t, err, fiber.ErrUnauthorized)
 	})
 
 	t.Run("expired session", func(t *testing.T) {
 		_, token := f.user(t, false)
 		f.mr.FastForward(SessionDuration + 1)
-		_, err := validate(t, token)
+		_, err := f.validate(t, token)
 		assert.Error(t, err)
+	})
+}
+
+const resetPassword = "NewSecureP@ssw0rd123!"
+
+// reset gives the user resetPassword through the real reset flow.
+func (f sessionFixture) reset(t *testing.T, id uuid.UUID) {
+	t.Helper()
+	pm := NewPasswordManager(f.pool)
+	token, err := pm.CreateResetToken(context.Background(), id, "", "")
+	require.NoError(t, err)
+	require.NoError(t, pm.CompletePasswordReset(context.Background(), token, resetPassword))
+}
+
+// refused checks that neither the API nor the WebSocket upgrade accepts token.
+func (f sessionFixture) refused(t *testing.T, token string) {
+	t.Helper()
+	status, _ := call(t, f.handler.RequireSession, "Bearer "+token)
+	assert.Equal(t, 401, status, "RequireSession")
+	_, err := f.validate(t, token)
+	assert.ErrorIs(t, err, fiber.ErrUnauthorized, "ValidateSessionToken")
+}
+
+func TestPasswordResetEndsSessions(t *testing.T) {
+	f := newSessionFixture(t)
+
+	t.Run("also when Redis fails during the reset", func(t *testing.T) {
+		id, first := f.user(t, false)
+		_, second, err := f.session.CreateSession(context.Background(), id, "127.0.0.1", "test", true, 1)
+		require.NoError(t, err)
+		_, others := f.user(t, false)
+
+		f.mr.SetError("redis is down")
+		f.reset(t, id)
+		f.mr.SetError("")
+
+		f.refused(t, first)
+		f.refused(t, second)
+		status, _ := call(t, f.handler.RequireSession, "Bearer "+others)
+		assert.Equal(t, 200, status, "another user's session stays valid")
+	})
+
+	t.Run("a session stored without an epoch is refused", func(t *testing.T) {
+		id, _ := f.user(t, false)
+		_, token, err := f.session.CreateSession(context.Background(), id, "127.0.0.1", "test", true, 0)
+		require.NoError(t, err)
+		f.refused(t, token)
+	})
+}
+
+// afterReadDB calls hook once, right after the row of the first query that
+// contains match was read.
+type afterReadDB struct {
+	database.Database
+	match string
+	hook  func()
+}
+
+type afterReadRow struct {
+	pgx.Row
+	hook func()
+}
+
+func (r afterReadRow) Scan(dest ...any) error {
+	err := r.Row.Scan(dest...)
+	r.hook()
+	return err
+}
+
+func (d *afterReadDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	row := d.Database.QueryRow(ctx, sql, args...)
+	if d.hook == nil || !strings.Contains(sql, d.match) {
+		return row
+	}
+	hook := d.hook
+	d.hook = nil
+	return afterReadRow{Row: row, hook: hook}
+}
+
+// A reset that commits between reading the user and storing the session must
+// not leave a valid session behind.
+func TestPasswordResetDuringLogin(t *testing.T) {
+	f := newSessionFixture(t)
+	ctx := context.Background()
+	const oldPassword = "OldSecureP@ssw0rd123!"
+
+	setup := func(t *testing.T) (*Service, *afterReadDB, uuid.UUID, string) {
+		t.Helper()
+		db := &afterReadDB{Database: f.pool}
+		service := NewService(db, f.session.redis, "test-secret")
+		service.session = f.session // the fixture's handler reads these sessions
+		email := fmt.Sprintf("race-%s@example.com", uuid.NewString())
+		reg, err := service.Register(WithSkipAutoLogin(ctx), email, oldPassword)
+		require.NoError(t, err)
+		id := uuid.MustParse(reg.UserID)
+		t.Cleanup(func() {
+			_, _ = f.pool.Exec(ctx, `DELETE FROM audit_log WHERE user_id = $1`, id)
+			_, _ = f.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
+		})
+		return service, db, id, email
+	}
+
+	t.Run("password login", func(t *testing.T) {
+		service, db, id, email := setup(t)
+		db.match, db.hook = "password_hash", func() { f.reset(t, id) }
+		login, err := service.Login(ctx, email, oldPassword, "")
+		require.NoError(t, err)
+		require.Nil(t, db.hook, "the reset ran")
+		f.refused(t, login.Token)
+
+		login, err = service.Login(ctx, email, resetPassword, "")
+		require.NoError(t, err)
+		status, _ := call(t, f.handler.RequireSession, "Bearer "+login.Token)
+		assert.Equal(t, 200, status, "a login after the reset")
+		_, err = f.validate(t, login.Token)
+		assert.NoError(t, err)
+	})
+
+	t.Run("MFA code", func(t *testing.T) {
+		service, db, id, email := setup(t)
+		key, err := service.mfa.GenerateTOTPSecret(email)
+		require.NoError(t, err)
+		code, err := totp.GenerateCode(key.Secret(), time.Now())
+		require.NoError(t, err)
+		_, err = service.mfa.EnableMFA(ctx, id, key.Secret(), code)
+		require.NoError(t, err)
+		pending, err := service.Login(ctx, email, oldPassword, "")
+		require.NoError(t, err)
+		require.True(t, pending.MFARequired)
+
+		db.match, db.hook = "mfa_secret_encrypted", func() { f.reset(t, id) }
+		login, err := service.VerifyMFA(ctx, pending.SessionToken, code)
+		require.NoError(t, err)
+		require.Nil(t, db.hook, "the reset ran")
+		f.refused(t, login.Token)
 	})
 }

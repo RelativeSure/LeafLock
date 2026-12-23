@@ -39,8 +39,10 @@ func NewSessionManager(rdb *redis.Client, crypto *appcrypto.CryptoService) *Sess
 	}
 }
 
-// CreateSession creates a new authenticated session
-func (sm *SessionManager) CreateSession(ctx context.Context, userID uuid.UUID, ipAddress, userAgent string, mfaVerified bool) (*Session, string, error) {
+// CreateSession creates a new authenticated session. sessionEpoch must come
+// from the query that read the password hash: a value read later would let a
+// login that races with a password reset keep a valid session.
+func (sm *SessionManager) CreateSession(ctx context.Context, userID uuid.UUID, ipAddress, userAgent string, mfaVerified bool, sessionEpoch int) (*Session, string, error) {
 	// Generate secure session token (32 bytes = 256 bits)
 	tokenBytes := make([]byte, 32)
 	if _, err := rand.Read(tokenBytes); err != nil {
@@ -58,6 +60,7 @@ func (sm *SessionManager) CreateSession(ctx context.Context, userID uuid.UUID, i
 		ExpiresAt:    time.Now().UTC().Add(SessionDuration),
 		MFAVerified:  mfaVerified,
 		IsHalfAuthed: false,
+		SessionEpoch: sessionEpoch,
 	}
 
 	// The Redis key holds the SHA-256 of the token, never the token itself
@@ -131,8 +134,9 @@ func (sm *SessionManager) DeleteSession(ctx context.Context, token string) error
 	return nil
 }
 
-// CreateMFASession creates a temporary MFA verification session
-func (sm *SessionManager) CreateMFASession(ctx context.Context, userID uuid.UUID, email, ipAddress, userAgent string, mfaEnabled bool) (string, error) {
+// CreateMFASession creates a temporary MFA verification session. sessionEpoch
+// follows the same rule as in CreateSession.
+func (sm *SessionManager) CreateMFASession(ctx context.Context, userID uuid.UUID, email, ipAddress, userAgent string, mfaEnabled bool, sessionEpoch int) (string, error) {
 	// Generate MFA session token
 	tokenBytes := make([]byte, 32)
 	if _, err := rand.Read(tokenBytes); err != nil {
@@ -150,6 +154,7 @@ func (sm *SessionManager) CreateMFASession(ctx context.Context, userID uuid.UUID
 		ExpiresAt:        time.Now().UTC().Add(MFASessionDuration),
 		MFAEnabled:       mfaEnabled,
 		PasswordVerified: true,
+		SessionEpoch:     sessionEpoch,
 	}
 
 	// Hash token for Redis key
@@ -220,6 +225,70 @@ func (sm *SessionManager) DeleteMFASession(ctx context.Context, token string) er
 	}
 
 	return nil
+}
+
+// DeleteUserSessions removes a user's sessions and pending MFA logins from
+// Redis. Nothing indexes them by user, so it reads every session: fine for
+// deleting an account, too slow for anything frequent.
+func (sm *SessionManager) DeleteUserSessions(ctx context.Context, userID uuid.UUID) error {
+	// Two scans: a pattern matches the whole key, so session:* skips mfa_session:*
+	for _, prefix := range []string{sessionPrefix, mfaSessionPrefix} {
+		var owned []string
+		var cursor uint64
+		for {
+			keys, next, err := sm.redis.Scan(ctx, cursor, prefix+"*", 500).Result()
+			if err != nil {
+				return fmt.Errorf("failed to scan sessions: %w", err)
+			}
+			page, err := sm.ownedBy(ctx, userID, keys)
+			if err != nil {
+				return err
+			}
+			owned = append(owned, page...)
+			if next == 0 {
+				break
+			}
+			cursor = next
+		}
+		if len(owned) == 0 {
+			continue
+		}
+		if err := sm.redis.Del(ctx, owned...).Err(); err != nil {
+			return fmt.Errorf("failed to delete sessions: %w", err)
+		}
+	}
+	return nil
+}
+
+// ownedBy returns the keys whose session belongs to userID. It skips entries
+// that expired since the scan or don't decrypt with the current key.
+func (sm *SessionManager) ownedBy(ctx context.Context, userID uuid.UUID, keys []string) ([]string, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	values, err := sm.redis.MGet(ctx, keys...).Result()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read sessions: %w", err)
+	}
+
+	var owned []string
+	for i, value := range values {
+		encrypted, ok := value.(string)
+		if !ok {
+			continue
+		}
+		data, err := sm.crypto.DecryptBytes([]byte(encrypted))
+		if err != nil {
+			continue
+		}
+		var session struct {
+			UserID uuid.UUID `json:"user_id"`
+		}
+		if json.Unmarshal(data, &session) == nil && session.UserID == userID {
+			owned = append(owned, keys[i])
+		}
+	}
+	return owned, nil
 }
 
 // hashToken derives the Redis key for a session token. Tokens are 256 bits

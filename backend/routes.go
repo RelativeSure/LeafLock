@@ -147,7 +147,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	})
 
 	// Initialize other handlers
-	accountHandler := handlers.NewAccountHandler(db, rdb, handlerCrypto, config)
+	accountHandler := handlers.NewAccountHandler(db, authService, config)
 	notesHandler := handlers.NewNotesHandler(db, handlerCrypto)
 	tagsHandler := handlers.NewTagsHandler(db, handlerCrypto)
 	foldersHandler := handlers.NewFoldersHandler(db, handlerCrypto)

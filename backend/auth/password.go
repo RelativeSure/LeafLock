@@ -253,9 +253,10 @@ func (pm *PasswordManager) CompletePasswordReset(ctx context.Context, token, new
 
 	// The new password can't decrypt the account key, so drop it: the browser
 	// makes a new one at the next login. Existing notes stay unreadable.
+	// Raising session_epoch ends every session and pending MFA login.
 	updateQuery := `
 		UPDATE users
-		SET password_hash = $1, salt = $2, account_key_encrypted = NULL,
+		SET password_hash = $1, salt = $2, session_epoch = session_epoch + 1, account_key_encrypted = NULL,
 		    public_key = NULL, private_key_encrypted = NULL, updated_at = NOW()
 		WHERE id = $3
 	`

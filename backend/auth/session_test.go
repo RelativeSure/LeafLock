@@ -45,7 +45,7 @@ func TestSessionLifecycle(t *testing.T) {
 	ctx := context.Background()
 	userID := uuid.New()
 
-	session, token, err := sm.CreateSession(ctx, userID, "127.0.0.1", "test-agent", true)
+	session, token, err := sm.CreateSession(ctx, userID, "127.0.0.1", "test-agent", true, 1)
 	require.NoError(t, err)
 	require.NotNil(t, session)
 	require.NotEmpty(t, token)
@@ -71,7 +71,7 @@ func TestRefreshSessionExtendsExpiration(t *testing.T) {
 	ctx := context.Background()
 	userID := uuid.New()
 
-	session, token, err := sm.CreateSession(ctx, userID, "192.168.1.10", "refresh-agent", false)
+	session, token, err := sm.CreateSession(ctx, userID, "192.168.1.10", "refresh-agent", false, 1)
 	require.NoError(t, err)
 
 	initialExpiry := session.ExpiresAt
@@ -91,7 +91,7 @@ func TestMFASessionLifecycle(t *testing.T) {
 	ctx := context.Background()
 	userID := uuid.New()
 
-	token, err := sm.CreateMFASession(ctx, userID, "test@example.com", "10.0.0.1", "mfa-agent", true)
+	token, err := sm.CreateMFASession(ctx, userID, "test@example.com", "10.0.0.1", "mfa-agent", true, 1)
 	require.NoError(t, err)
 	require.NotEmpty(t, token)
 
@@ -106,6 +106,45 @@ func TestMFASessionLifecycle(t *testing.T) {
 	_, err = sm.GetMFASession(ctx, token)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "MFA session not found")
+}
+
+func TestDeleteUserSessionsKeepsOtherKeys(t *testing.T) {
+	sm, rdb, cleanup := newTestSessionManager(t)
+	defer cleanup()
+	ctx := context.Background()
+	user, other := uuid.New(), uuid.New()
+
+	kept := []string{"session:v2:not-decryptable", "rl:auth:127.0.0.1"}
+	for _, key := range kept {
+		require.NoError(t, rdb.Set(ctx, key, "x", 0).Err())
+	}
+	// More than one SCAN page
+	for i := 0; i < 600; i++ {
+		_, token, err := sm.CreateSession(ctx, other, "127.0.0.1", "agent", true, 1)
+		require.NoError(t, err)
+		kept = append(kept, sessionPrefix+sm.hashToken(token))
+	}
+	pending, err := sm.CreateMFASession(ctx, other, "o@example.com", "127.0.0.1", "agent", true, 1)
+	require.NoError(t, err)
+	kept = append(kept, mfaSessionPrefix+sm.hashToken(pending))
+
+	for i := 0; i < 3; i++ {
+		_, _, err := sm.CreateSession(ctx, user, "127.0.0.1", "agent", true, 1)
+		require.NoError(t, err)
+	}
+	_, err = sm.CreateMFASession(ctx, user, "u@example.com", "127.0.0.1", "agent", true, 1)
+	require.NoError(t, err)
+
+	require.NoError(t, sm.DeleteUserSessions(ctx, user))
+	left, err := rdb.Keys(ctx, "*").Result()
+	require.NoError(t, err)
+	assert.ElementsMatch(t, kept, left)
+}
+
+func TestDeleteUserSessionsReportsRedisErrors(t *testing.T) {
+	sm, rdb, _ := newTestSessionManager(t)
+	require.NoError(t, rdb.Close())
+	require.Error(t, sm.DeleteUserSessions(context.Background(), uuid.New()))
 }
 
 // Regression (#828): token hashing used Argon2id with 32 MiB per call, which

@@ -4,13 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"log"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
-	"github.com/redis/go-redis/v9"
 
 	"leaflock/config"
 	"leaflock/crypto"
@@ -18,21 +16,25 @@ import (
 	"leaflock/utils"
 )
 
+// sessionDeleter is the part of auth.Service that account deletion needs. Only
+// that service has the key that decrypts sessions.
+type sessionDeleter interface {
+	DeleteUserSessions(ctx context.Context, userID uuid.UUID) error
+}
+
 // AccountHandler handles account management requests
 type AccountHandler struct {
-	db     database.Database
-	redis  *redis.Client
-	crypto *crypto.CryptoService
-	config *config.Config
+	db       database.Database
+	sessions sessionDeleter
+	config   *config.Config
 }
 
 // NewAccountHandler creates a new account handler
-func NewAccountHandler(db database.Database, redis *redis.Client, cryptoService *crypto.CryptoService, cfg *config.Config) *AccountHandler {
+func NewAccountHandler(db database.Database, sessions sessionDeleter, cfg *config.Config) *AccountHandler {
 	return &AccountHandler{
-		db:     db,
-		redis:  redis,
-		crypto: cryptoService,
-		config: cfg,
+		db:       db,
+		sessions: sessions,
+		config:   cfg,
 	}
 }
 
@@ -60,8 +62,8 @@ type ExportDataResponse struct {
 // account.delete_failed), then in one transaction deletes the user's
 // collaborations, share links, tags, folders, templates, audit rows, reset
 // tokens, roles and workspaces (notes go with them), the GDPR key and the user.
-// After the commit it removes the user's Redis sessions and records
-// account.deleted without a user link (#877).
+// After the commit it removes the user's sessions and pending MFA logins from
+// Redis (a failure is only logged) and records account.deleted without a user link (#877).
 //
 // @Summary Delete user account
 // @Description Permanently delete user account and all associated data
@@ -185,30 +187,12 @@ func (h *AccountHandler) DeleteAccount(c *fiber.Ctx) error {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete account"})
 	}
 
-	// Clear all Redis sessions for this user
-	sessionPattern := "session:*"
-	iter := h.redis.Scan(ctx, 0, sessionPattern, 0).Iterator()
-	for iter.Next(ctx) {
-		key := iter.Val()
-		// Get session data and check if it belongs to this user
-		encryptedData, err := h.redis.Get(ctx, key).Bytes()
-		if err != nil {
-			continue
-		}
-
-		decryptedData, err := h.crypto.Decrypt(encryptedData)
-		if err != nil {
-			continue
-		}
-
-		var sessionData map[string]interface{}
-		if err := json.Unmarshal(decryptedData, &sessionData); err != nil {
-			continue
-		}
-
-		if sessionUserID, ok := sessionData["user_id"].(string); ok && sessionUserID == userID.String() {
-			h.redis.Del(ctx, key)
-		}
+	// The account is gone and its sessions are already refused, so a Redis error
+	// doesn't fail the request. What is left in Redis expires within 24 hours.
+	sessionCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := h.sessions.DeleteUserSessions(sessionCtx, userID); err != nil {
+		log.Printf("Warning: removing the sessions of a deleted account from Redis failed: %v", err)
 	}
 
 	// The user's own audit rows were erased above. This entry keeps only the

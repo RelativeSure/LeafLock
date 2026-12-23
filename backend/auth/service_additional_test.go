@@ -72,7 +72,7 @@ func TestServiceLogoutDeletesSession(t *testing.T) {
 
 	ctx := context.Background()
 	userID := uuid.New()
-	_, token, err := sessionManager.CreateSession(ctx, userID, "127.0.0.1", "agent", true)
+	_, token, err := sessionManager.CreateSession(ctx, userID, "127.0.0.1", "agent", true, 1)
 	require.NoError(t, err)
 
 	require.NoError(t, service.Logout(ctx, token))

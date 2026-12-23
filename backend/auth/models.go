@@ -52,6 +52,7 @@ type Session struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 	MFAVerified  bool      `json:"mfa_verified"`
 	IsHalfAuthed bool      `json:"is_half_authed"` // For remember-me or pending MFA
+	SessionEpoch int       `json:"session_epoch"`  // users.session_epoch when the password was checked
 }
 
 // MFASession represents a temporary MFA verification session
@@ -64,6 +65,7 @@ type MFASession struct {
 	ExpiresAt        time.Time `json:"expires_at"`
 	MFAEnabled       bool      `json:"mfa_enabled"`
 	PasswordVerified bool      `json:"password_verified"`
+	SessionEpoch     int       `json:"session_epoch"` // passed on to the session after the MFA code
 }
 
 // PasswordResetToken represents a password reset token

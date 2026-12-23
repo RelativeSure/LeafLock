@@ -1,18 +1,19 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
 	"leaflock/crypto"
@@ -107,16 +108,6 @@ func TestDeleteAccountRemovesTheUserAndRecordsIt(t *testing.T) {
 	pool, noteID, userID := auditTestUser(t)
 	ctx := context.Background()
 
-	redisAddr := os.Getenv("TEST_REDIS_URL")
-	if redisAddr == "" {
-		redisAddr = "localhost:6380"
-	}
-	rdb := redis.NewClient(&redis.Options{Addr: redisAddr})
-	if err := rdb.Ping(ctx).Err(); err != nil {
-		t.Skipf("needs the test Redis (make test-db-up): %v", err)
-	}
-	t.Cleanup(func() { _ = rdb.Close() })
-
 	salt := make([]byte, 32)
 	_, err := rand.Read(salt)
 	require.NoError(t, err)
@@ -124,7 +115,9 @@ func TestDeleteAccountRemovesTheUserAndRecordsIt(t *testing.T) {
 		userID, crypto.HashPassword("Delete-Me-Passw0rd!", salt))
 	require.NoError(t, err)
 
-	h := &AccountHandler{db: pool, redis: rdb, crypto: crypto.NewCryptoService(make([]byte, 32))}
+	// Redis is down: that must not fail a deletion that is already committed
+	sessions := &stubSessions{err: errors.New("redis is down")}
+	h := &AccountHandler{db: pool, sessions: sessions}
 	app := fiber.New()
 	app.Delete("/account", func(c *fiber.Ctx) error {
 		c.Locals("user_id", userID)
@@ -143,8 +136,17 @@ func TestDeleteAccountRemovesTheUserAndRecordsIt(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM audit_log
 		WHERE user_id = $1 AND action = 'account.delete_failed'`, userID).Scan(&failed))
 	require.Equal(t, 1, failed, "a wrong password is recorded")
+	require.Empty(t, sessions.deletedFor, "a wrong password ends no sessions")
 
-	require.Equal(t, 200, del("Delete-Me-Passw0rd!"))
+	var logged bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logged)
+	status := del("Delete-Me-Passw0rd!")
+	log.SetOutput(previous)
+	require.Equal(t, 200, status)
+	require.Equal(t, []uuid.UUID{userID}, sessions.deletedFor)
+	require.Contains(t, logged.String(), "redis is down")
+	require.NotContains(t, logged.String(), userID.String())
 	var users, notes, ownRows int
 	require.NoError(t, pool.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM users WHERE id = $1),
