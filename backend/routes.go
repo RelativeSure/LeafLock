@@ -169,7 +169,8 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	// Swagger documentation endpoints
 	api.Get("/docs", swaggerUIHandler)
 	api.Get("/docs/openapi.json", swaggerJSONHandler)
-	app.Get("/swagger", swaggerUIHandler)
+	api.Get("/docs/assets/:file", swaggerAssetHandler)
+	app.Get("/swagger", func(c *fiber.Ctx) error { return c.Redirect("/api/v1/docs") })
 	app.Get("/swagger/openapi.json", swaggerJSONHandler)
 
 	// Authentication routes (public)

@@ -295,6 +295,11 @@ const docTemplate = `{
         },
         "/audit-logs": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Retrieve audit logs for the authenticated user",
                 "consumes": [
                     "application/json"
@@ -3051,6 +3056,11 @@ const docTemplate = `{
         },
         "/profile": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Retrieve the authenticated user's profile information",
                 "consumes": [
                     "application/json"
@@ -5016,7 +5026,7 @@ const docTemplate = `{
     },
     "securityDefinitions": {
         "BearerAuth": {
-            "description": "Type \"Bearer\" followed by a space and the session token returned by /auth/login.",
+            "description": "The session token returned by /auth/login. Outside Swagger UI, send it as \"Bearer \u003ctoken\u003e\".",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"
@@ -5027,9 +5037,9 @@ const docTemplate = `{
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
 	Version:          "1.0",
-	Host:             "localhost:8080",
+	Host:             "",
 	BasePath:         "/api/v1",
-	Schemes:          []string{"http", "https"},
+	Schemes:          []string{},
 	Title:            "LeafLock API",
 	Description:      "A secure notes application with end-to-end encryption and collaboration features",
 	InfoInstanceName: "swagger",

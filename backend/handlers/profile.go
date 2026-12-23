@@ -66,6 +66,7 @@ func scanProfile(row pgx.Row) (Profile, error) {
 // @Tags Profile
 // @Accept json
 // @Produce json
+// @Security BearerAuth
 // @Success 200 {object} Profile
 // @Failure 401 {object} map[string]string
 // @Failure 500 {object} map[string]string

@@ -15,6 +15,7 @@ require (
 	github.com/prometheus/client_golang v1.23.2
 	github.com/redis/go-redis/v9 v9.17.2
 	github.com/stretchr/testify v1.11.1
+	github.com/swaggest/swgui v1.8.9
 	github.com/swaggo/swag v1.16.6
 	github.com/valyala/fasthttp v1.68.0
 	golang.org/x/crypto v0.45.0

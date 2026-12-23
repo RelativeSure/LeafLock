@@ -9,7 +9,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 Base URL: `/api/v1`. Every route is registered in `backend/routes.go`, with handlers in `backend/handlers/` and `backend/auth/`. Protected routes need `Authorization: Bearer <token>`, where the token comes from `POST /auth/login` or `POST /auth/mfa/verify`.
 
-The full reference, with request and response schemas, is the [API spec](/swagger/) at `/api/v1/docs/openapi.json`. It's generated from the handlers' `@Router` annotations with `make -C backend swagger` and embedded into the binary from `backend/docs/openapi.json`.
+The full reference, with request and response schemas, is in Swagger UI at `/api/v1/docs`, described in [API Reference](/swagger/). The spec is generated from the handlers' `@Router` annotations with `make -C backend swagger` and embedded into the binary from `backend/docs/openapi.json`.
 
 ## Authentication
 
