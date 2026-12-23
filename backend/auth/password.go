@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"regexp"
 	"time"
@@ -34,6 +35,8 @@ const (
 	resetTokenVerifyMaxAttempts = 10
 	resetTokenVerifyWindow      = 15 * time.Minute
 )
+
+var errResetTokenUsed = errors.New("reset token already used")
 
 // PasswordManager handles password operations
 type PasswordManager struct {
@@ -209,7 +212,7 @@ func (pm *PasswordManager) VerifyResetToken(ctx context.Context, token string) (
 
 	// Check if already used
 	if used {
-		return uuid.Nil, fmt.Errorf("reset token already used")
+		return uuid.Nil, errResetTokenUsed
 	}
 
 	// Check if expired
@@ -241,6 +244,7 @@ func (pm *PasswordManager) CompletePasswordReset(ctx context.Context, token, new
 
 	// Hash new password
 	passwordHash := pm.HashPassword(newPassword, salt)
+	tokenHash := sha256.Sum256([]byte(token))
 
 	// Begin transaction
 	tx, err := pm.db.Begin(ctx)
@@ -263,6 +267,20 @@ func (pm *PasswordManager) CompletePasswordReset(ctx context.Context, token, new
 	_, err = tx.Exec(ctx, updateQuery, passwordHash, salt, userID)
 	if err != nil {
 		return fmt.Errorf("failed to update password: %w", err)
+	}
+
+	// Use up the token only now: the update above holds the user's row lock, so
+	// of two resets at the same time the second gets here after the first has
+	// committed and marked all the user's tokens as used (#1069).
+	result, err := tx.Exec(ctx, `
+		UPDATE password_reset_tokens
+		SET used = true
+		WHERE token_hash = $1 AND used = false AND expires_at > NOW()`, tokenHash[:])
+	if err != nil {
+		return fmt.Errorf("failed to use up the token: %w", err)
+	}
+	if result.RowsAffected() == 0 {
+		return errResetTokenUsed
 	}
 
 	// Notes shared with this user were encrypted for the old key pair. Drop them,

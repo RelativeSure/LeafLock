@@ -17,24 +17,26 @@ Authentication lives in `backend/auth/` and is wired up in `backend/routes.go`.
 | TOTP | 6 digits, 30 s period, SHA-1, issuer `LeafLock`; secret stored encrypted in `users.mfa_secret_encrypted` | `auth/mfa.go` |
 | Backup codes | 10 codes, `XXXX-XXXX-XXXX`, Argon2id-hashed with a per-user salt, single use; accepted with or without dashes, in any case | `auth/mfa.go` |
 | Account lockout | 5 failed logins lock the account for 15 min (`users.failed_attempts`, `users.locked_until`) | `auth/service.go` |
-| Password reset | Reset tokens expire after 15 min. A reset ends every session and pending MFA login of the user | `auth/password.go` |
+| Password reset | Reset tokens expire after 15 min and work once; of two resets at the same time only one succeeds. A reset ends every session and pending MFA login of the user | `auth/password.go` |
 
-Users turn MFA on in **Settings > Security** (`frontend/src/components/settings/two-factor-auth.tsx`): scan the QR code or type the key, confirm a code, save the backup codes. The same card makes new backup codes and turns MFA off.
+Users turn MFA on in **Settings > Security** (`frontend/src/components/settings/two-factor-auth.tsx`): scan the QR code or type the key, enter the account password and a code, save the backup codes. The same card makes new backup codes and turns MFA off.
 
 ## Request Authentication
 
 Clients send the session token as `Authorization: Bearer <token>`. The middleware in `backend/auth/session_middleware.go`:
 
-- `RequireSession` returns 401 if the token is missing, unknown or expired, or if the password was reset after the login. On success it sets the locals `user_id` (`uuid.UUID`), `is_admin` and `token`.
+- `RequireSession` returns 401 if the token is missing, unknown or expired, or if the password was reset after the login. On success it sets the locals `user_id` (`uuid.UUID`), `session_epoch` (`int`), `is_admin` and `token`.
 - `OptionalSession` sets the same locals when a valid token is present and otherwise lets the request through anonymously. No route uses it since `GET /announcements` was removed (#861).
 
 Both re-read `users.is_admin`, `users.deleted_at` and `users.session_epoch` on every request, so deleting a user, resetting a password or changing `is_admin` takes effect immediately. `RequireAdminMiddleware` (`auth/middleware.go`) then gates admin-only routes on `is_admin`.
 
-A password reset raises `users.session_epoch` in the same statement that changes the password. Each session and pending MFA login stores the number that login read together with the password hash, and is refused when it no longer matches. This doesn't depend on Redis, and a login that runs during the reset can't leave a valid session behind. The old session data stays in Redis, encrypted and unusable, until it expires.
+A password reset raises `users.session_epoch` in the same statement that changes the password. Each session and pending MFA login stores the number that login read together with the password hash, and is refused when it no longer matches. This doesn't depend on Redis, and a login that runs during the reset can't leave a valid session behind. The old session data stays in Redis, encrypted and unusable, until it expires. `PUT /account/keys` and `PUT /account/key-pair` compare the number again when they store a key, so a request that was already running during the reset gets 401 and stores nothing.
+
+A reset doesn't turn MFA off: access to the mailbox would then be enough to get past it. That is why turning MFA on needs the password. With only a stolen session, someone could otherwise set their own TOTP secret and lock the owner out.
 
 Deleting an account through `DELETE /account` also removes the user's sessions and pending MFA logins from Redis (`DeleteUserSessions` in `auth/session.go`). If Redis fails at that moment, the backend logs a warning and the data expires within 24 hours.
 
-The WebSocket endpoint cannot send headers, so it takes the token as a query parameter and validates it with the same checks before the upgrade. A connection that is already open is not checked again:
+The WebSocket endpoint cannot send headers, so it takes the token as a query parameter and validates it with the same checks before the upgrade. An open connection is checked again every 30 seconds and closes when the session has ended; see [WebSocket](/api/websocket/#connecting):
 
 <Code code={`GET /ws?note_id=<note uuid>&token=<session token>`} language="text" />
 
@@ -51,7 +53,7 @@ All paths are under `/api/v1`. Rate-limit tiers are listed in [Rate Limits](/api
 | POST | `/auth/logout` | session | Deletes the Redis session |
 | GET | `/auth/mfa/status` | session | `{mfa_enabled, backup_codes_remaining}` |
 | POST | `/auth/mfa/setup` | session | Returns `{secret, qr_code_url}` |
-| POST | `/auth/mfa/enable` | session | `{secret, code}`; returns the 10 backup codes. 409 `MFA_ALREADY_ENABLED` when MFA is on: turn it off first |
+| POST | `/auth/mfa/enable` | session | `{secret, code, password}`; returns the 10 backup codes. 401 `INVALID_CREDENTIALS` for a wrong or missing password, 409 `MFA_ALREADY_ENABLED` when MFA is on: turn it off first |
 | POST | `/auth/mfa/disable` | session | `{code}`, a TOTP or backup code |
 | POST | `/auth/mfa/backup-codes/regenerate` | session | `{password}`; returns 10 new codes and voids the old ones. 401 for a wrong password |
 | POST | `/auth/password/reset-request` | none | `{email}`; same response whether or not the email exists |
@@ -131,5 +133,5 @@ LeafLock creates no default admin account. Promote a user directly in PostgreSQL
 
 - **401 on every request after a deploy**: `AUTH_SECRET` changed, Redis was flushed, or it was the first deploy with `users.session_epoch`, which refuses sessions made before it. Users must log in again. While old backends still run during that deploy, logins they serve are refused as well, and password resets they serve don't end other sessions: repeat such a reset afterwards.
 - **403 `ACCOUNT_LOCKED`**: wait 15 minutes, or run `UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = '<uuid>';`
-- **WebSocket closes immediately**: the `token` query parameter is missing or expired, or the user has no access to `note_id`.
+- **WebSocket closes immediately**: the `token` query parameter is missing or expired, or the user has no access to `note_id`. If it closes later, look at the [close code](/api/websocket/#connecting).
 - **429 on login**: see the auth tier in [Rate Limits](/api/rate-limits/); counters are stored in Redis as `rl:<tier>:<ip>`.

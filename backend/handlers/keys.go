@@ -102,9 +102,26 @@ func (h *AccountHandler) GetKeys(c *fiber.Ctx) error {
 	})
 }
 
+// keyNotStored answers a key update that changed no row: 401 if the session
+// ended while the request ran, otherwise 409 with conflict as the message.
+func (h *AccountHandler) keyNotStored(c *fiber.Ctx, userID uuid.UUID, sessionEpoch int, conflict string) error {
+	var active bool
+	if err := h.db.QueryRow(context.Background(),
+		`SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND session_epoch = $2)`,
+		userID, sessionEpoch).Scan(&active); err != nil {
+		utils.LogRequestError(c, "keyNotStored: failed to check the session", err)
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to check the session"})
+	}
+	if !active {
+		return c.Status(401).JSON(fiber.Map{"error": "Invalid or expired session", "code": "INVALID_TOKEN"})
+	}
+	return c.Status(409).JSON(fiber.Map{"error": conflict})
+}
+
 // SetKeys stores the account key the browser made at the first login. It never
 // replaces one: every note key is encrypted with it, so that would make all
-// notes unreadable.
+// notes unreadable. session_epoch keeps out a key from before a password reset,
+// which the new password couldn't open (#1069).
 //
 // @Summary Set the encrypted account key
 // @Description Stores the account key once; 409 if the account already has one
@@ -115,12 +132,13 @@ func (h *AccountHandler) GetKeys(c *fiber.Ctx) error {
 // @Param request body AccountKeysRequest true "Account key, encrypted in the browser"
 // @Success 201 {object} AccountKeysResponse
 // @Failure 400 {object} map[string]interface{} "Invalid request"
-// @Failure 401 {object} map[string]interface{} "Unauthorized"
+// @Failure 401 {object} map[string]interface{} "No valid session, or a password reset ended it during the request"
 // @Failure 409 {object} map[string]interface{} "The account already has a key"
 // @Failure 500 {object} map[string]interface{} "Server error"
 // @Router /account/keys [put]
 func (h *AccountHandler) SetKeys(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
+	sessionEpoch := c.Locals("session_epoch").(int)
 	var req AccountKeysRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
@@ -132,19 +150,20 @@ func (h *AccountHandler) SetKeys(c *fiber.Ctx) error {
 
 	result, err := h.db.Exec(context.Background(), `
 		UPDATE users SET account_key_encrypted = $1, updated_at = NOW()
-		WHERE id = $2 AND account_key_encrypted IS NULL`, key, userID)
+		WHERE id = $2 AND session_epoch = $3 AND account_key_encrypted IS NULL`, key, userID, sessionEpoch)
 	if err != nil {
 		utils.LogRequestError(c, "SetKeys: failed to store the account key", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to store the account key"})
 	}
 	if result.RowsAffected() == 0 {
-		return c.Status(409).JSON(fiber.Map{"error": "The account already has a key"})
+		return h.keyNotStored(c, userID, sessionEpoch, "The account already has a key")
 	}
 	return c.Status(201).JSON(AccountKeysResponse{AccountKeyEncrypted: &req.AccountKeyEncrypted})
 }
 
 // SetKeyPair stores the key pair the browser made at login. Like the account
-// key it is never replaced: notes already shared with the user need it.
+// key it is never replaced: notes already shared with the user need it. It
+// checks session_epoch for the same reason as SetKeys.
 //
 // @Summary Set the key pair for shared notes
 // @Description Stores the key pair once; 409 if the account already has one, or has no account key yet
@@ -155,12 +174,13 @@ func (h *AccountHandler) SetKeys(c *fiber.Ctx) error {
 // @Param request body KeyPairRequest true "Public key, and private key encrypted in the browser"
 // @Success 201 {object} map[string]interface{}
 // @Failure 400 {object} map[string]interface{} "Invalid request"
-// @Failure 401 {object} map[string]interface{} "Unauthorized"
+// @Failure 401 {object} map[string]interface{} "No valid session, or a password reset ended it during the request"
 // @Failure 409 {object} map[string]interface{} "The account already has a key pair"
 // @Failure 500 {object} map[string]interface{} "Server error"
 // @Router /account/key-pair [put]
 func (h *AccountHandler) SetKeyPair(c *fiber.Ctx) error {
 	userID := c.Locals("user_id").(uuid.UUID)
+	sessionEpoch := c.Locals("session_epoch").(int)
 	var req KeyPairRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": utils.ErrInvalidBody})
@@ -176,13 +196,14 @@ func (h *AccountHandler) SetKeyPair(c *fiber.Ctx) error {
 
 	result, err := h.db.Exec(context.Background(), `
 		UPDATE users SET public_key = $1, private_key_encrypted = $2, updated_at = NOW()
-		WHERE id = $3 AND public_key IS NULL AND account_key_encrypted IS NOT NULL`, publicKey, privateKey, userID)
+		WHERE id = $3 AND session_epoch = $4 AND public_key IS NULL AND account_key_encrypted IS NOT NULL`,
+		publicKey, privateKey, userID, sessionEpoch)
 	if err != nil {
 		utils.LogRequestError(c, "SetKeyPair: failed to store the key pair", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to store the key pair"})
 	}
 	if result.RowsAffected() == 0 {
-		return c.Status(409).JSON(fiber.Map{"error": "The account already has a key pair"})
+		return h.keyNotStored(c, userID, sessionEpoch, "The account already has a key pair")
 	}
 	return c.Status(201).JSON(fiber.Map{"message": "Key pair stored"})
 }

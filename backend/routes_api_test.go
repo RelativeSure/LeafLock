@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	fastws "github.com/fasthttp/websocket"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,6 +26,7 @@ import (
 	appconfig "leaflock/config"
 	appdb "leaflock/database"
 	appserver "leaflock/server"
+	websocketpkg "leaflock/websocket"
 )
 
 // These tests send requests through setupRoutes, with the real middleware, the
@@ -350,8 +354,21 @@ func TestMFAAPI(t *testing.T) {
 	require.Equal(t, 200, f.do(t, "POST", "/auth/mfa/setup", u.token, "", &setup))
 	require.True(t, strings.HasPrefix(setup.QRCodeURL, "otpauth://totp/"))
 	enable := func(secret, c string, out any) int {
-		return f.do(t, "POST", "/auth/mfa/enable", u.token, fmt.Sprintf(`{"secret":%q,"code":%q}`, secret, c), out)
+		return f.do(t, "POST", "/auth/mfa/enable", u.token,
+			fmt.Sprintf(`{"secret":%q,"code":%q,"password":"Api-Test-Passw0rd!"}`, secret, c), out)
 	}
+
+	// The password is checked before the code (#1069)
+	for name, body := range map[string]string{
+		"no password":            fmt.Sprintf(`{"secret":%q,"code":%q}`, setup.Secret, code(setup.Secret)),
+		"a wrong password":       fmt.Sprintf(`{"secret":%q,"code":%q,"password":"wrong"}`, setup.Secret, code(setup.Secret)),
+		"a wrong password, code": fmt.Sprintf(`{"secret":%q,"code":"000000","password":"wrong"}`, setup.Secret),
+	} {
+		require.Equal(t, 401, f.do(t, "POST", "/auth/mfa/enable", u.token, body, &errBody), name)
+		require.Equal(t, "INVALID_CREDENTIALS", errBody.Code, name)
+	}
+	enabled, _ = status()
+	require.False(t, enabled)
 
 	require.Equal(t, 400, enable(setup.Secret, "000000", &errBody), "a wrong code")
 	require.Equal(t, "INVALID_MFA_CODE", errBody.Code)
@@ -430,7 +447,7 @@ func (f apiFixture) enableMFA(t *testing.T, u apiUser) []string {
 		BackupCodes []string `json:"backup_codes"`
 	}
 	require.Equal(t, 200, f.do(t, "POST", "/auth/mfa/enable", u.token,
-		fmt.Sprintf(`{"secret":%q,"code":%q}`, setup.Secret, code), &codes))
+		fmt.Sprintf(`{"secret":%q,"code":%q,"password":"Api-Test-Passw0rd!"}`, setup.Secret, code), &codes))
 	return codes.BackupCodes
 }
 
@@ -516,4 +533,169 @@ func TestDeleteAccountRemovesSessionsFromRedisAPI(t *testing.T) {
 	require.Zero(t, pending)
 	require.Equal(t, 401, f.do(t, "GET", "/profile", alice.token, "", nil))
 	require.Equal(t, 200, f.do(t, "GET", "/profile", bob.token, "", nil))
+}
+
+// The request passes the session check while a reset is open, and its update
+// waits for the row lock until the reset commits (#1069).
+func TestKeyStoredDuringPasswordResetIsRefusedAPI(t *testing.T) {
+	f := newAPIFixture(t)
+	ctx := context.Background()
+	key := base64.StdEncoding.EncodeToString(make([]byte, 72))
+
+	for _, tc := range []struct{ path, body, storedColumn string }{
+		{"/account/keys", fmt.Sprintf(`{"account_key_encrypted":%q}`, key), "account_key_encrypted"},
+		{"/account/key-pair", fmt.Sprintf(`{"public_key":%q,"private_key_encrypted":%q}`,
+			base64.StdEncoding.EncodeToString(make([]byte, 32)), key), "public_key"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			u := f.user(t, false)
+			isPair := tc.storedColumn == "public_key"
+			// A key pair is stored only when there is an account key
+			_, err := f.pool.Exec(ctx, `
+				UPDATE users SET account_key_encrypted = CASE WHEN $2 THEN 'old'::bytea END WHERE id = $1`, u.id, isPair)
+			require.NoError(t, err)
+			tx, err := f.pool.Begin(ctx)
+			require.NoError(t, err)
+			defer func() { _ = tx.Rollback(ctx) }()
+			var pid int
+			require.NoError(t, tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
+			// What a reset does, and for the key pair also the account key of the
+			// next login
+			_, err = tx.Exec(ctx, `
+				UPDATE users SET session_epoch = session_epoch + 1, public_key = NULL,
+				       account_key_encrypted = CASE WHEN $2 THEN 'new'::bytea END
+				WHERE id = $1`, u.id, isPair)
+			require.NoError(t, err)
+
+			type answer struct {
+				status int
+				err    error
+			}
+			answered := make(chan answer, 1)
+			req := httptest.NewRequest("PUT", "/api/v1"+tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+u.token)
+			go func() {
+				resp, err := f.app.Test(req, -1)
+				if err != nil {
+					answered <- answer{err: err}
+					return
+				}
+				_ = resp.Body.Close()
+				answered <- answer{status: resp.StatusCode}
+			}()
+			require.Eventually(t, func() bool {
+				var waiting bool
+				err := f.pool.QueryRow(ctx,
+					`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, pid).Scan(&waiting)
+				return err == nil && waiting
+			}, 5*time.Second, 10*time.Millisecond, "the update waits for the reset")
+			require.NoError(t, tx.Commit(ctx))
+
+			got := <-answered
+			require.NoError(t, got.err)
+			require.Equal(t, 401, got.status)
+			var stored bool
+			require.NoError(t, f.pool.QueryRow(ctx,
+				fmt.Sprintf(`SELECT COALESCE(%s <> 'new', false) FROM users WHERE id = $1`, tc.storedColumn), u.id).Scan(&stored))
+			require.False(t, stored)
+		})
+	}
+}
+
+// An open connection closes when its session ends or the user loses the note,
+// and stays open otherwise (#1069).
+func TestOpenWebSocketIsCheckedAgainAPI(t *testing.T) {
+	interval := websocketpkg.RecheckInterval
+	websocketpkg.RecheckInterval = 50 * time.Millisecond
+	t.Cleanup(func() { websocketpkg.RecheckInterval = interval })
+	f := newAPIFixture(t)
+	ctx := context.Background()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	go func() { _ = f.app.Listener(ln) }()
+	t.Cleanup(func() { _ = f.app.Shutdown() })
+
+	newNote := func(t *testing.T, owner apiUser) (id uuid.UUID) {
+		t.Helper()
+		require.NoError(t, f.pool.QueryRow(ctx, `
+			INSERT INTO notes (workspace_id, title_encrypted, content_encrypted, content_hash, created_by)
+			SELECT id, 't', 'c', 'h', owner_id FROM workspaces WHERE owner_id = $1 LIMIT 1 RETURNING id`, owner.id).Scan(&id))
+		return id
+	}
+	// open connects and returns a channel that gets the read error at the end
+	open := func(t *testing.T, u apiUser, note uuid.UUID) <-chan error {
+		t.Helper()
+		c, _, err := fastws.DefaultDialer.Dial(
+			fmt.Sprintf("ws://%s/ws?note_id=%s&token=%s", ln.Addr(), note, u.token), nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = c.Close() })
+		ended := make(chan error, 1)
+		go func() {
+			for {
+				if _, _, err := c.ReadMessage(); err != nil {
+					ended <- err
+					return
+				}
+			}
+		}()
+		return ended
+	}
+
+	for name, end := range map[string]func(t *testing.T, u apiUser, note uuid.UUID){
+		"password reset": func(t *testing.T, u apiUser, _ uuid.UUID) {
+			pm := auth.NewPasswordManager(f.pool)
+			token, err := pm.CreateResetToken(ctx, u.id, "", "")
+			require.NoError(t, err)
+			require.NoError(t, pm.CompletePasswordReset(ctx, token, "New-Api-Test-Passw0rd!"))
+		},
+		"logout": func(t *testing.T, u apiUser, _ uuid.UUID) {
+			require.Equal(t, 200, f.do(t, "POST", "/auth/logout", u.token, "", nil))
+		},
+		"account deletion": func(t *testing.T, u apiUser, _ uuid.UUID) {
+			t.Cleanup(func() { _, _ = f.pool.Exec(ctx, `DELETE FROM audit_log WHERE resource_id = $1`, u.id) })
+			require.Equal(t, 200, f.do(t, "DELETE", "/account", u.token, `{"password":"Api-Test-Passw0rd!"}`, nil))
+		},
+		"note moved to the trash": func(t *testing.T, u apiUser, note uuid.UUID) {
+			require.Equal(t, 200, f.do(t, "DELETE", "/notes/"+note.String(), u.token, "", nil))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u, other := f.user(t, false), f.user(t, false)
+			note := newNote(t, u)
+			ended, otherEnded := open(t, u, note), open(t, other, newNote(t, other))
+			select {
+			case err := <-ended:
+				t.Fatalf("closed while the session was valid: %v", err)
+			case <-time.After(200 * time.Millisecond):
+			}
+
+			end(t, u, note)
+			select {
+			case err := <-ended:
+				require.True(t, fastws.IsCloseError(err, fastws.ClosePolicyViolation), "%v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("still open")
+			}
+			select {
+			case err := <-otherEnded:
+				t.Fatalf("another user's connection closed: %v", err)
+			case <-time.After(150 * time.Millisecond):
+			}
+		})
+	}
+
+	// Last: it ends every session in the fixture's Redis
+	t.Run("session expiry", func(t *testing.T) {
+		u := f.user(t, false)
+		ended := open(t, u, newNote(t, u))
+		f.mr.FastForward(auth.SessionDuration + time.Second)
+		select {
+		case err := <-ended:
+			require.True(t, fastws.IsCloseError(err, fastws.ClosePolicyViolation), "%v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("still open")
+		}
+	})
 }

@@ -18,6 +18,7 @@ import { Label } from '@/components/ui/label'
 import { authService, authErrorMessage } from '@/services/api/authService'
 import { ApiError } from '@/services/api/apiClient'
 import type { MFASetupResponse, MFAStatusResponse } from '@/services/api/types'
+import { useAuthStore } from '@/stores/authStore'
 import { logger } from '@/lib/logger'
 
 /**
@@ -91,6 +92,24 @@ type Step =
   | { name: 'codes'; codes: string[] }
   | { name: 'on'; status: MFAStatusResponse }
 
+interface FormError {
+  message: string
+  /** The field to correct. Not set when no field is wrong, such as a network error. */
+  field?: 'password' | 'code'
+}
+
+function toFormError(err: unknown, fallback: string): FormError {
+  if (err instanceof ApiError) {
+    if (err.code === 'INVALID_CREDENTIALS') {
+      return { message: 'That password is wrong.', field: 'password' }
+    }
+    if (err.code === 'INVALID_MFA_CODE') {
+      return { message: authErrorMessage(err, fallback), field: 'code' }
+    }
+  }
+  return { message: authErrorMessage(err, fallback) }
+}
+
 /**
  * Settings > Security: turn on two-factor sign-in with an authenticator app
  * (TOTP), get new backup codes, or turn it off.
@@ -98,10 +117,11 @@ type Step =
 export function TwoFactorAuth() {
   const [step, setStep] = React.useState<Step>({ name: 'loading' })
   const [code, setCode] = React.useState('')
-  const [error, setError] = React.useState<string | null>(null)
+  const [error, setError] = React.useState<FormError | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [dialog, setDialog] = React.useState<'disable' | 'regenerate' | null>(null)
   const [password, setPassword] = React.useState('')
+  const email = useAuthStore((state) => state.user?.email)
 
   // State is set only in the request's callbacks, never during the effect itself
   const loadStatus = React.useCallback(
@@ -133,7 +153,7 @@ export function TwoFactorAuth() {
     try {
       await action()
     } catch (err) {
-      setError(authErrorMessage(err, fallback))
+      setError(toFormError(err, fallback))
     } finally {
       setBusy(false)
     }
@@ -149,7 +169,7 @@ export function TwoFactorAuth() {
   const enable = (event: React.FormEvent, setup: MFASetupResponse) => {
     event.preventDefault()
     return run(async () => {
-      const codes = await authService.enableMFA(setup.secret, code.trim())
+      const codes = await authService.enableMFA(setup.secret, code.trim(), password)
       reset()
       setStep({ name: 'codes', codes })
       toast.success('Two-factor sign-in is on')
@@ -170,12 +190,7 @@ export function TwoFactorAuth() {
   const regenerate = (event: React.FormEvent) => {
     event.preventDefault()
     return run(async () => {
-      const codes = await authService.regenerateBackupCodes(password).catch((err) => {
-        // 401 here means the password, not the session (apiClient PUBLIC_ENDPOINTS)
-        throw err instanceof ApiError && err.status === 401
-          ? new Error('That password is wrong.')
-          : err
-      })
+      const codes = await authService.regenerateBackupCodes(password)
       reset()
       setDialog(null)
       setStep({ name: 'codes', codes })
@@ -184,9 +199,14 @@ export function TwoFactorAuth() {
 
   const errorText = error && (
     <p id="two-factor-error" role="alert" className="text-sm text-destructive">
-      {error}
+      {error.message}
     </p>
   )
+
+  const errorProps = (field: FormError['field']) =>
+    error?.field === field
+      ? { 'aria-invalid': true, 'aria-describedby': 'two-factor-error' }
+      : undefined
 
   const onDialogChange = (open: boolean) => {
     if (busy) return
@@ -227,8 +247,8 @@ export function TwoFactorAuth() {
         {step.name === 'setup' && (
           <form className="space-y-4" onSubmit={(e) => enable(e, step.setup)}>
             <p className="text-sm">
-              Scan the QR code with an authenticator app, or enter the key by hand. Then type the
-              6-digit code the app shows.
+              Scan the QR code with an authenticator app, or enter the key by hand. Then enter your
+              password and the 6-digit code the app shows.
             </p>
             <QrCode value={step.setup.otpauthUrl} />
             <div className="space-y-1">
@@ -236,10 +256,26 @@ export function TwoFactorAuth() {
               <Input
                 id="two-factor-secret"
                 readOnly
+                autoComplete="off"
                 value={step.setup.secret}
                 className="font-mono"
                 onFocus={(e) => e.target.select()}
               />
+            </div>
+            {/* Without this, a password manager can take the setup key for the username */}
+            <Input hidden readOnly autoComplete="username" value={email ?? ''} />
+            <div className="space-y-1">
+              <Label htmlFor="two-factor-enable-password">Password</Label>
+              <Input
+                id="two-factor-enable-password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                {...errorProps('password')}
+                required
+              />
+              {error?.field === 'password' && errorText}
             </div>
             <div className="space-y-1">
               <Label htmlFor="two-factor-code">Code from the app</Label>
@@ -249,15 +285,15 @@ export function TwoFactorAuth() {
                 autoComplete="one-time-code"
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
-                aria-invalid={error ? true : undefined}
-                aria-describedby={error ? 'two-factor-error' : undefined}
+                {...errorProps('code')}
                 className="w-40"
                 required
               />
-              {errorText}
+              {error?.field === 'code' && errorText}
             </div>
+            {!error?.field && errorText}
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={busy || !code.trim()}>
+              <Button type="submit" disabled={busy || !password || !code.trim()}>
                 {busy ? 'Checking…' : 'Turn on'}
               </Button>
               <Button
@@ -318,8 +354,7 @@ export function TwoFactorAuth() {
                   autoComplete="one-time-code"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
-                  aria-invalid={error ? true : undefined}
-                  aria-describedby={error ? 'two-factor-error' : undefined}
+                  {...errorProps('code')}
                   required
                 />
                 {errorText}
@@ -353,8 +388,7 @@ export function TwoFactorAuth() {
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  aria-invalid={error ? true : undefined}
-                  aria-describedby={error ? 'two-factor-error' : undefined}
+                  {...errorProps('password')}
                   required
                 />
                 {errorText}

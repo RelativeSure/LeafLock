@@ -30,6 +30,14 @@ Browsers can't set headers on a WebSocket upgrade, so the session token from `PO
 
 After the upgrade, the handler closes the connection without a message if `note_id` isn't a UUID, or if the user neither owns the note (through `workspaces.owner_id`) nor appears in `collaborations` for it. Deleted notes are refused for the owner. Owners and collaborators with `write` permission may send `edit`; a `read` collaborator's `edit` messages are dropped, while their `cursor` and `presence` messages go through.
 
+Every 30 seconds (`RecheckInterval`) each open connection checks its session and the user's access to the note again, in whichever replica holds it:
+
+| Result | What happens |
+| --- | --- |
+| The session ended (logout, password reset, expiry, deleted account), or the user lost access to the note | Closed with code 1008 |
+| The permission changed between `read` and `write` | The connection stays open and follows the new permission |
+| Redis or the database fails | The connection stays open; after 3 failed checks in a row it is closed with code 1013 |
+
 ## Messages
 
 Every frame is a JSON `WSMessage` (`backend/websocket/messages.go`):
@@ -62,5 +70,6 @@ Other types are ignored. The server stores nothing it receives on the socket and
 | --- | --- | --- |
 | Incoming frame | 1 MiB (`maxMessageBytes`) | The server closes that connection |
 | Send buffer | 256 messages (`sendBufferSize`) | The client is too slow: the hub drops the connection |
+| One write | 10 seconds (`defaultWriteTimeout`) | The client doesn't read: the server closes the connection |
 
 A user can hold several connections on one note, one per tab; closing one leaves the others connected. `GetConnectedUsers` lists each user once.

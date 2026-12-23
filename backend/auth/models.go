@@ -100,6 +100,13 @@ type MFASetupResponse struct {
 	BackupCodes []string `json:"backup_codes,omitempty"`
 }
 
+// MFAEnableRequest turns MFA on
+type MFAEnableRequest struct {
+	Secret   string `json:"secret" validate:"required"`
+	Code     string `json:"code" validate:"required"`
+	Password string `json:"password" validate:"required"`
+}
+
 // MFAVerifyRequest represents MFA verification
 type MFAVerifyRequest struct {
 	Code         string `json:"code" validate:"required"`

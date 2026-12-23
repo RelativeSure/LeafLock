@@ -347,11 +347,13 @@ describe('authService', () => {
       expect(call(0).url).toMatch(/\/auth\/mfa\/setup$/)
     })
 
-    it('enables MFA with secret and code and returns backup codes', async () => {
+    it('enables MFA with secret, code and password and returns backup codes', async () => {
       fetchMock.mockResolvedValueOnce(json(200, { backup_codes: ['AAAA-BBBB-CCCC'] }))
 
-      await expect(authService.enableMFA('ABC', '123456')).resolves.toEqual(['AAAA-BBBB-CCCC'])
-      expect(call(0).body).toEqual({ secret: 'ABC', code: '123456' })
+      await expect(authService.enableMFA('ABC', '123456', 'pw')).resolves.toEqual([
+        'AAAA-BBBB-CCCC',
+      ])
+      expect(call(0).body).toEqual({ secret: 'ABC', code: '123456', password: 'pw' })
     })
 
     it('regenerates backup codes with the password', async () => {

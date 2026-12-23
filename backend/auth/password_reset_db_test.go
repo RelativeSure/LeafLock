@@ -3,10 +3,14 @@ package auth
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
+
+	"leaflock/database"
 )
 
 // A reset leaves no key that the new password can't open: the account key, the
@@ -77,4 +81,72 @@ func TestPasswordResetDropsKeysAndSharedNotes(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx,
 		`SELECT COUNT(*) FROM contact_keys WHERE user_id IN ($1, $2)`, owner, user).Scan(&rows))
 	require.Equal(t, 1, rows)
+}
+
+// meetAtBeginDB lets no transaction start until all of them want to.
+type meetAtBeginDB struct {
+	database.Database
+	all *sync.WaitGroup
+}
+
+func (d meetAtBeginDB) Begin(ctx context.Context) (pgx.Tx, error) {
+	d.all.Done()
+	d.all.Wait()
+	return d.Database.Begin(ctx)
+}
+
+// Both resets have checked their token before either transaction starts (#1069).
+func TestOnlyOneOfTwoResetsAtTheSameTimeSucceeds(t *testing.T) {
+	pool, cleanup := setupAuthTestDB(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	for name, tokenCount := range map[string]int{"one token": 1, "two tokens of one user": 2} {
+		t.Run(name, func(t *testing.T) {
+			var id uuid.UUID
+			require.NoError(t, pool.QueryRow(ctx, `
+				INSERT INTO users (email_plaintext, email_hash, password_hash, salt)
+				VALUES ($1, sha256(convert_to($1, 'UTF8')), 'x', 'salt') RETURNING id`,
+				fmt.Sprintf("two-resets-%s@example.com", uuid.NewString())).Scan(&id))
+			t.Cleanup(func() {
+				_, _ = pool.Exec(ctx, `DELETE FROM audit_log WHERE user_id = $1`, id)
+				_, _ = pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
+			})
+			var tokens []string
+			for range tokenCount {
+				token, err := NewPasswordManager(pool).CreateResetToken(ctx, id, "", "")
+				require.NoError(t, err)
+				tokens = append(tokens, token)
+			}
+
+			var atBegin, done sync.WaitGroup
+			atBegin.Add(2)
+			pm := NewPasswordManager(meetAtBeginDB{Database: pool, all: &atBegin})
+			passwords := []string{"FirstSecureP@ssw0rd1!", "SecondSecureP@ssw0rd2!"}
+			errs := make([]error, 2)
+			for i := range errs {
+				done.Go(func() { errs[i] = pm.CompletePasswordReset(ctx, tokens[i%tokenCount], passwords[i]) })
+			}
+			done.Wait()
+
+			winner := 0
+			if errs[0] != nil {
+				winner = 1
+			}
+			require.NoError(t, errs[winner])
+			require.ErrorIs(t, errs[1-winner], errResetTokenUsed)
+
+			var hash string
+			var salt []byte
+			var epoch int
+			require.NoError(t, pool.QueryRow(ctx,
+				`SELECT password_hash, salt, session_epoch FROM users WHERE id = $1`, id).Scan(&hash, &salt, &epoch))
+			require.True(t, pm.VerifyPassword(passwords[winner], hash, salt), "the password of the reset that succeeded")
+			require.Equal(t, 2, epoch, "changed once")
+			for _, token := range tokens {
+				_, err := pm.VerifyResetToken(ctx, token)
+				require.ErrorIs(t, err, errResetTokenUsed)
+			}
+		})
+	}
 }

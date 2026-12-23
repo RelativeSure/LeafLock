@@ -12,6 +12,7 @@ import (
 	"leaflock/database"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 	"golang.org/x/crypto/argon2"
@@ -167,10 +168,24 @@ var (
 	ErrInvalidPassword   = errors.New("invalid password")
 )
 
-// EnableMFA turns MFA on. It refuses when MFA is already on: replacing the
-// secret would let anyone holding a session lock the owner out.
-func (mm *MFAManager) EnableMFA(ctx context.Context, userID uuid.UUID, secret string, code string) ([]string, error) {
-	// Verify the TOTP code first
+// EnableMFA turns MFA on. It needs the password, and refuses when MFA is
+// already on: otherwise anyone holding a session could set their own secret and
+// lock the owner out, also after a password reset (#1069).
+func (mm *MFAManager) EnableMFA(ctx context.Context, userID uuid.UUID, password, secret, code string) ([]string, error) {
+	var passwordHash string
+	var salt []byte
+	err := mm.db.QueryRow(ctx,
+		`SELECT password_hash, salt FROM users WHERE id = $1`, userID).Scan(&passwordHash, &salt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrInvalidPassword
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the password hash: %w", err)
+	}
+	if !NewPasswordManager(mm.db).VerifyPassword(password, passwordHash, salt) {
+		return nil, ErrInvalidPassword
+	}
+
 	if !mm.VerifyTOTP(secret, code) {
 		return nil, ErrInvalidMFACode
 	}
@@ -193,7 +208,8 @@ func (mm *MFAManager) EnableMFA(ctx context.Context, userID uuid.UUID, secret st
 		return nil, fmt.Errorf("failed to generate backup codes: %w", err)
 	}
 
-	// Update user in database including the salt
+	// password_hash must still be the one checked above: a password reset that
+	// committed since then ended the session this request came with.
 	query := `
 		UPDATE users
 		SET mfa_enabled = true,
@@ -202,14 +218,23 @@ func (mm *MFAManager) EnableMFA(ctx context.Context, userID uuid.UUID, secret st
 		    mfa_backup_codes_used = ARRAY[]::bytea[],
 		    mfa_backup_code_salt = $3,
 		    updated_at = NOW()
-		WHERE id = $4 AND mfa_enabled = false
+		WHERE id = $4 AND mfa_enabled = false AND password_hash = $5
 	`
 
-	tag, err := mm.db.Exec(ctx, query, encryptedSecret, hashedCodes, userSalt, userID)
+	tag, err := mm.db.Exec(ctx, query, encryptedSecret, hashedCodes, userSalt, userID, passwordHash)
 	if err != nil {
 		return nil, fmt.Errorf("failed to enable MFA: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
+		var samePassword bool
+		if err := mm.db.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND password_hash = $2)`,
+			userID, passwordHash).Scan(&samePassword); err != nil {
+			return nil, fmt.Errorf("failed to read the password hash again: %w", err)
+		}
+		if !samePassword {
+			return nil, ErrInvalidPassword
+		}
 		return nil, ErrMFAAlreadyEnabled
 	}
 

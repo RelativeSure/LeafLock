@@ -59,11 +59,12 @@ Metrics: with `ENABLE_METRICS=true`, Prometheus metrics are at `/metrics` on a s
 
 **Auth** (`backend/auth/`)
 - Local auth only: Argon2id passwords, opaque 256-bit session tokens stored encrypted in Redis for 24h, TOTP MFA with 10 backup codes, account lock after 5 failed logins (15 min).
-- `RequireSession` / `OptionalSession` (`auth/session_middleware.go`) put `user_id` (`uuid.UUID`), `is_admin` and `token` in the request locals. Read the user as `c.Locals("user_id").(uuid.UUID)`, never `.(string)`.
+- `RequireSession` / `OptionalSession` (`auth/session_middleware.go`) put `user_id` (`uuid.UUID`), `session_epoch` (`int`), `is_admin` and `token` in the request locals. Read the user as `c.Locals("user_id").(uuid.UUID)`, never `.(string)`.
 - Register protected routes through `protected` (`authedRouter` in `routes.go`). Never use `api.Group("", middleware)`: an empty-prefix group mounts the middleware on all of `/api/v1`, which blocks public routes registered after it (`/share/:token`) and turns unknown paths into 401.
-- A session is valid only while its `session_epoch` equals `users.session_epoch`. Any code that changes `password_hash` must raise the column in the same statement. Login reads it in the same query as `password_hash` and passes it on to the session and the pending MFA login: never read it again later, or a login during a reset keeps a valid session.
+- A session is valid only while its `session_epoch` equals `users.session_epoch`. Any code that changes `password_hash` must raise the column in the same statement. Login reads it in the same query as `password_hash` and passes it on to the session and the pending MFA login: never read it again later, or a login during a reset keeps a valid session. A write that a password reset must stop, such as storing an account key, puts the `session_epoch` local in its `WHERE`: the reset can commit after the session check (#1069).
+- Turning MFA on needs the password (`EnableMFA`), and a password reset leaves MFA on. Without the password, a stolen session could lock the owner out for good.
 - `POST /auth/register` always returns 202 (no account enumeration). Clients log in afterwards.
-- WebSocket: `/ws?note_id=<uuid>&token=<session token>`, validated during the HTTP upgrade.
+- WebSocket: `/ws?note_id=<uuid>&token=<session token>`, validated during the HTTP upgrade. Each open connection checks the session and the access to the note again every 30 seconds (`recheck` in `websocket/handler.go`). To end a connection from the server, set a read deadline: `Conn.Close()` leaves the socket open until `HandleWebSocket` returns.
 
 **Encryption**
 - Keys (`frontend/src/lib/encryption-utils.ts`, #837): the password and the `encryption_salt` from `/auth/login` give the password key, which encrypts the account key (`users.account_key_encrypted`), which encrypts one random key per note (`note_keys`). The browser makes all of them. The server must never receive plaintext note content or an unencrypted key.

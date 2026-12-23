@@ -219,7 +219,7 @@ func (f sessionFixture) validate(t *testing.T, token string) (uuid.UUID, error) 
 	var id uuid.UUID
 	var verr error
 	app.Get("/", func(c *fiber.Ctx) error {
-		id, verr = f.service.ValidateSessionToken(c, token)
+		id, verr = f.service.ValidateSessionToken(c.Context(), token)
 		return nil
 	})
 	_, err := app.Test(httptest.NewRequest("GET", "/", nil), -1)
@@ -248,14 +248,34 @@ func TestValidateSessionToken(t *testing.T) {
 		_, err := f.pool.Exec(ctx, `UPDATE users SET deleted_at = NOW() WHERE id = $1`, id)
 		require.NoError(t, err)
 		_, err = f.validate(t, token)
-		assert.ErrorIs(t, err, fiber.ErrUnauthorized)
+		assert.ErrorIs(t, err, ErrSessionEnded)
 	})
 
 	t.Run("expired session", func(t *testing.T) {
 		_, token := f.user(t, false)
 		f.mr.FastForward(SessionDuration + 1)
 		_, err := f.validate(t, token)
-		assert.Error(t, err)
+		assert.ErrorIs(t, err, ErrSessionEnded)
+	})
+
+	// An open WebSocket closes at once when the session ended, but not when
+	// Redis is briefly down
+	t.Run("a Redis failure is not an ended session", func(t *testing.T) {
+		_, token := f.user(t, false)
+		f.mr.SetError("redis is down")
+		active, err := f.service.SessionActive(ctx, token)
+		f.mr.SetError("")
+		assert.False(t, active)
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, ErrSessionEnded)
+
+		active, err = f.service.SessionActive(ctx, token)
+		require.NoError(t, err)
+		assert.True(t, active)
+		require.NoError(t, f.session.DeleteSession(ctx, token))
+		active, err = f.service.SessionActive(ctx, token)
+		require.NoError(t, err)
+		assert.False(t, active)
 	})
 }
 
@@ -276,7 +296,7 @@ func (f sessionFixture) refused(t *testing.T, token string) {
 	status, _ := call(t, f.handler.RequireSession, "Bearer "+token)
 	assert.Equal(t, 401, status, "RequireSession")
 	_, err := f.validate(t, token)
-	assert.ErrorIs(t, err, fiber.ErrUnauthorized, "ValidateSessionToken")
+	assert.ErrorIs(t, err, ErrSessionEnded, "ValidateSessionToken")
 }
 
 func TestPasswordResetEndsSessions(t *testing.T) {
@@ -380,7 +400,7 @@ func TestPasswordResetDuringLogin(t *testing.T) {
 		require.NoError(t, err)
 		code, err := totp.GenerateCode(key.Secret(), time.Now())
 		require.NoError(t, err)
-		_, err = service.mfa.EnableMFA(ctx, id, key.Secret(), code)
+		_, err = service.mfa.EnableMFA(ctx, id, oldPassword, key.Secret(), code)
 		require.NoError(t, err)
 		pending, err := service.Login(ctx, email, oldPassword, "")
 		require.NoError(t, err)
@@ -392,4 +412,43 @@ func TestPasswordResetDuringLogin(t *testing.T) {
 		require.Nil(t, db.hook, "the reset ran")
 		f.refused(t, login.Token)
 	})
+}
+
+// A reset that commits between the password check and the update must not let
+// a stolen session turn MFA on, and must leave MFA alone if it was on (#1069).
+func TestPasswordResetDuringEnableMFA(t *testing.T) {
+	f := newSessionFixture(t)
+	ctx := context.Background()
+	const oldPassword = "OldSecureP@ssw0rd123!"
+	db := &afterReadDB{Database: f.pool}
+	service := NewService(db, f.session.redis, "test-secret")
+	reg, err := service.Register(WithSkipAutoLogin(ctx), fmt.Sprintf("mfa-race-%s@example.com", uuid.NewString()), oldPassword)
+	require.NoError(t, err)
+	id := uuid.MustParse(reg.UserID)
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(ctx, `DELETE FROM audit_log WHERE user_id = $1`, id)
+		_, _ = f.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
+	})
+	enable := func(password string) error {
+		key, err := service.mfa.GenerateTOTPSecret("x@example.com")
+		require.NoError(t, err)
+		code, err := totp.GenerateCode(key.Secret(), time.Now())
+		require.NoError(t, err)
+		_, err = service.mfa.EnableMFA(ctx, id, password, key.Secret(), code)
+		return err
+	}
+	enabled := func() (on bool) {
+		require.NoError(t, f.pool.QueryRow(ctx, `SELECT mfa_enabled FROM users WHERE id = $1`, id).Scan(&on))
+		return on
+	}
+
+	db.match, db.hook = "password_hash", func() { f.reset(t, id) }
+	require.ErrorIs(t, enable(oldPassword), ErrInvalidPassword)
+	require.Nil(t, db.hook, "the reset ran")
+	require.False(t, enabled())
+
+	require.NoError(t, enable(resetPassword))
+	require.ErrorIs(t, enable(resetPassword), ErrMFAAlreadyEnabled)
+	f.reset(t, id)
+	require.True(t, enabled(), "a reset doesn't turn MFA off")
 }

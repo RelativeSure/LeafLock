@@ -40,8 +40,20 @@ test('turn on two-factor sign-in, sign in with a backup code, turn it off', asyn
   await page.getByRole('button', { name: 'Turn on two-factor sign-in' }).click()
   await expect(page.getByRole('img', { name: /QR code/ })).toBeVisible()
   const secret = await page.getByLabel('Setup key').inputValue()
+  const turnOn = page.getByRole('button', { name: 'Turn on', exact: true })
+  const passwordField = page.getByLabel('Password', { exact: true })
+  await passwordField.fill('not-the-password')
   await page.getByLabel('Code from the app').fill(totp(secret))
-  await page.getByRole('button', { name: 'Turn on', exact: true }).click()
+  await turnOn.click()
+
+  // A wrong password is refused without signing out
+  await expect(page.getByText('That password is wrong.')).toBeVisible()
+  await expect(passwordField).toHaveAttribute('aria-invalid', 'true')
+  await expect(page).toHaveURL(/\/settings/)
+
+  await passwordField.fill(password)
+  await page.getByLabel('Code from the app').fill(totp(secret))
+  await turnOn.click()
 
   const list = page.getByRole('list', { name: 'Backup codes' })
   await expect(list.getByRole('listitem')).toHaveCount(10)

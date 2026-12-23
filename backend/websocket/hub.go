@@ -3,6 +3,8 @@ package websocket
 import (
 	"encoding/json"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/gofiber/contrib/websocket"
 	"github.com/google/uuid"
@@ -17,8 +19,8 @@ type Connection struct {
 	UserID uuid.UUID
 	NoteID uuid.UUID
 	// CanEdit is false for read-only collaborators; their "edit" messages are
-	// dropped (#891).
-	CanEdit bool
+	// dropped (#891). recheck updates it while the hub reads it.
+	CanEdit atomic.Bool
 	Conn    *websocket.Conn
 	Send    chan []byte
 }
@@ -33,6 +35,9 @@ type Hub struct {
 	broadcast   chan []byte
 	mu          sync.RWMutex
 	done        chan struct{}
+	// recheckInterval is RecheckInterval when the hub was made
+	recheckInterval time.Duration
+	writeTimeout    time.Duration
 }
 
 // NewHub creates a new Hub instance for managing WebSocket connections
@@ -44,6 +49,9 @@ func NewHub() *Hub {
 		unregister:  make(chan *Connection),
 		broadcast:   make(chan []byte),
 		done:        make(chan struct{}),
+
+		recheckInterval: RecheckInterval,
+		writeTimeout:    defaultWriteTimeout,
 	}
 }
 
@@ -178,7 +186,7 @@ func (h *Hub) broadcastToNote(noteID uuid.UUID, message WSMessage, excludeConnID
 func (h *Hub) relay(conn *Connection, msg WSMessage) {
 	switch msg.Type {
 	case "edit":
-		if !conn.CanEdit {
+		if !conn.CanEdit.Load() {
 			return
 		}
 	case "cursor", "presence":

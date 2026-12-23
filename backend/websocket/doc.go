@@ -7,6 +7,10 @@
 // connections. The hub sends "presence" itself on connect and disconnect, and
 // NotificationsHandler pushes "notification" messages through BroadcastToUser.
 //
+// Every RecheckInterval, each open connection checks the session and the access
+// to the note again. It closes when either has ended, and follows a changed
+// permission (#1069).
+//
 // The server stores nothing received here and never reads Content; clients
 // must encrypt note text before sending it. State lives in memory in one
 // process, so replicas don't share connections.
