@@ -8,11 +8,11 @@
  * and saves it.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NoteConflictError, isDraftNoteId, useNotesStore } from '../../stores/notesStore'
 import { useLiveNote } from '@/hooks/use-live-note'
 import { useNoteRefresh } from '@/hooks/use-note-refresh'
-import { readText, writeTitle } from '@/live/live-document'
+import { moveCursor, readText, writeTitle } from '@/live/live-document'
 import { isReadOnly, isSharedWithMe } from '@/lib/note-access'
 import { useEncryption } from '@/lib/encryption-context'
 import { toast } from 'sonner'
@@ -150,6 +150,22 @@ export function NoteEditor() {
     isUnlocked &&
     (sharedWithMe || selectedNote.isShared)
   )
+  const titleInputRef = useRef<HTMLInputElement>(null)
+  const titleCursorRef = useRef<[number, number] | null>(null)
+  const showLiveTitle = (next: string) => {
+    const input = titleInputRef.current
+    // One's own typing is in the field already
+    if (input && input === document.activeElement && input.value !== next) {
+      const move = (position: number | null) => moveCursor(position ?? 0, input.value, next)
+      titleCursorRef.current = [move(input.selectionStart), move(input.selectionEnd)]
+    }
+    setTitle(next)
+  }
+  // A new value puts the cursor at the end
+  useLayoutEffect(() => {
+    if (titleCursorRef.current) titleInputRef.current?.setSelectionRange(...titleCursorRef.current)
+    titleCursorRef.current = null
+  }, [title])
   const {
     doc: liveDoc,
     status: liveStatus,
@@ -162,7 +178,7 @@ export function NoteEditor() {
       setConflict(false)
     },
     onDocument: (doc) => setDisplayContent(readText(doc).content),
-    onTitle: setTitle,
+    onTitle: showLiveTitle,
     onSaveStatus: setSaveStatus,
     onSaveError: (error) => {
       logger.error('[Editor] Failed to save note:', error)
@@ -722,6 +738,7 @@ export function NoteEditor() {
         )}
 
         <Input
+          ref={titleInputRef}
           value={title}
           readOnly={readOnly}
           onChange={(e) => {

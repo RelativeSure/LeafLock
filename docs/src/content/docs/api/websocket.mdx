@@ -40,7 +40,7 @@ Every frame is a JSON `WSMessage` (`backend/websocket/messages.go`). The server 
 | --- | --- | --- |
 | `welcome` | server | `{editors, can_edit, key_epoch}`: the connections that may edit and were there first |
 | `presence` | server | `{user_id, status, can_edit}` when someone connects (`online`) or disconnects (`offline`) |
-| `hello` | anyone | `{nonce}`: asks one editor for the document |
+| `hello` | anyone | `{nonce}`: asks one editor for the document. An editor that is still joining sends it back with `wait: true` and answers later |
 | `state` | editors | Encrypted: the whole document, for whoever sent the `hello` |
 | `edit` | editors | Encrypted: a change |
 | `saved` | editors | Encrypted: a version was saved, and which changes it contains |

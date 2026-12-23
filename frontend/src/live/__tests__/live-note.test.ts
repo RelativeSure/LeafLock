@@ -9,7 +9,7 @@ import {
 } from '@/lib/encryption-utils'
 import type { LiveMessage } from '@/services/api/liveService'
 import type { Note } from '@/types'
-import { readText, writeText, writeTitle } from '../live-document'
+import { moveCursor, readText, writeText, writeTitle } from '../live-document'
 import { LiveNote, type LiveSaveStatus, type LiveStatus } from '../live-note'
 
 // jsdom brings its own Uint8Array, but TextEncoder returns Node's, which libsodium
@@ -96,6 +96,7 @@ class Tab {
   overwritten = false
   errors: unknown[] = []
   online = true
+  private titles = 0
   live: LiveNote
   connection: Connection | undefined
 
@@ -127,6 +128,7 @@ class Tab {
           return server.note
         },
         isConflict: (error) => error instanceof Conflict,
+        defaultTitle: () => `Untitled ${++this.titles}`,
       },
       {
         onDocument: (doc) => (this.doc = doc),
@@ -160,6 +162,17 @@ class Tab {
 
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const paragraphs = (tab: Tab) => tab.text.content.match(/(?<=<p>).*?(?=<\/p>)/g)
+
+it.each([
+  ['text added before it', 'my |plan', 'our my plan', 7],
+  ['text added after it', 'my |plan', 'my plan B', 3],
+  ['text removed before it', 'my own |plan', 'my plan', 3],
+  ['the text around it replaced', 'my o|wn plan', 'my new plan', 6],
+  ['everything removed', 'my |plan', '', 0],
+])('keeps the title cursor in place after %s', (_, before, after, expected) => {
+  const position = before.indexOf('|')
+  expect(moveCursor(position, before.replace('|', ''), after)).toBe(expected)
+})
 
 describe('LiveNote', () => {
   let server: Server
@@ -248,6 +261,37 @@ describe('LiveNote', () => {
     others[2].type('more')
     await wait(200)
     for (const tab of [a, ...others]) expect(paragraphs(tab)).toEqual(['one', 'new', 'more'])
+  })
+
+  // The oldest editor on the list left without a word, as after a crash. `later`
+  // asks the next one while that one still waits for an answer itself.
+  it.each([1, 2])('shares one document when %i older editors never answer', async (count) => {
+    for (let i = 0; i < count; i++) {
+      server.connect(true, { onMessage: () => undefined, onClose: () => undefined })
+    }
+    const silent = [...server.connections]
+    const first = open()
+    await wait(20)
+    server.connections = server.connections.filter((c) => !silent.includes(c))
+    const later = open()
+    await wait(count * 3000 + 500)
+    expect([first.status, later.status]).toEqual(['live', 'live'])
+    first.type('from first', 'start')
+    later.type('from later')
+    await wait(5000)
+    expect(paragraphs(first)).toEqual(['from first', 'one', 'from later'])
+    expect(first.text).toEqual(later.text)
+  })
+
+  it('gives a note without a title the same title everywhere', async () => {
+    const [a, b] = [open(), open()]
+    await wait(200)
+    writeTitle(a.doc, '')
+    await wait(3000)
+    b.type('two')
+    await wait(3000)
+    expect([a.text.title, b.text.title]).toEqual(['Untitled 1', 'Untitled 1'])
+    expect((await savedText()).title).toBe('Untitled 1')
   })
 
   it('merges what was typed without a connection', async () => {

@@ -31,15 +31,29 @@ export function readText(doc: Y.Doc): NoteText {
   return { title: readTitle(doc), content: generateHTML(json, extensions) }
 }
 
+/** How many characters two texts share at the start and, after that, at the end. */
+function sharedEnds(a: string, b: string) {
+  const shorter = Math.min(a.length, b.length)
+  let start = 0
+  while (start < shorter && a[start] === b[start]) start++
+  let end = 0
+  while (end < shorter - start && a.at(-1 - end) === b.at(-1 - end)) end++
+  return { start, end }
+}
+
+/** Where a text cursor belongs after someone else changed the text around it. */
+export function moveCursor(position: number, before: string, after: string): number {
+  const { start, end } = sharedEnds(before, after)
+  if (position <= start) return position
+  if (position < before.length - end) return after.length - end
+  return position + after.length - before.length
+}
+
 /** Changes only the part that differs, so that two people can edit the title together. */
 export function writeTitle(doc: Y.Doc, title: string) {
   const current = readTitle(doc)
   if (title === current) return
-  const shorter = Math.min(current.length, title.length)
-  let start = 0
-  while (start < shorter && current[start] === title[start]) start++
-  let end = 0
-  while (end < shorter - start && current.at(-1 - end) === title.at(-1 - end)) end++
+  const { start, end } = sharedEnds(current, title)
   doc.transact(() => {
     const text = doc.getText(TITLE_FIELD)
     text.delete(start, current.length - start - end)

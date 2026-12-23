@@ -204,6 +204,16 @@ func TestRecheckEndsAConnectionWhoseClientIgnoresTheCloseMessage(t *testing.T) {
 	f.requireReturned(t)
 }
 
+// The hub does this when its Redis subscription breaks. A connection left open
+// would look live to its client but get no messages.
+func TestADroppedConnectionEndsEvenIfItsClientDoesNothing(t *testing.T) {
+	f := newRecheckFixture(t)
+	f.dial(t, f.owner, uuid.New())
+	f.waitForChecks(t, 1)
+	f.hub.dropAll()
+	f.requireReturned(t)
+}
+
 // queueEdits lets the owner send n large edits to a client on the same note.
 func (f *recheckFixture) queueEdits(t *testing.T, n int) (client *fastws.Conn) {
 	t.Helper()

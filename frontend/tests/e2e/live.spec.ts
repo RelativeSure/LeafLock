@@ -80,12 +80,21 @@ test('two people type in a note at the same time', async ({ page, browser }) => 
   await friend.page.getByPlaceholder('Add Title').fill(`${title} renamed`)
   await expect(page.getByPlaceholder('Add Title')).toHaveValue(`${title} renamed`)
 
+  // Someone else's change to the title leaves the cursor where it was
+  const ownerTitle = page.getByPlaceholder('Add Title')
+  await ownerTitle.press('Home')
+  await friend.page.getByPlaceholder('Add Title').press('End')
+  await friend.page.keyboard.type('!')
+  await expect(ownerTitle).toHaveValue(`${title} renamed!`)
+  await page.keyboard.type('Our ')
+  const renamed = `Our ${title} renamed!`
   for (const p of [page, friend.page]) {
+    await expect(p.getByPlaceholder('Add Title')).toHaveValue(renamed)
     await expect(saved(p)).toBeVisible()
     await expect(question(p)).toBeHidden()
   }
   await openUnlocked(page)
-  await openNote(page, `${title} renamed`)
+  await openNote(page, renamed)
   await expect(body(page)).toHaveText('friend-text middle owner-text')
 
   expect(urls.length).toBeGreaterThan(1)

@@ -58,12 +58,9 @@ export function useLiveNote({ noteId, ...callbacks }: Options) {
         storedNote: () => storedNote(noteId),
         putInStore: (note) => store.takeLiveState(note),
         save: ({ title, content }, options) =>
-          store.updateNote(
-            noteId,
-            { title: title.trim() || callbacksRef.current.defaultTitle(), content },
-            options
-          ),
+          store.updateNote(noteId, { title: title.trim() || 'Untitled', content }, options),
         isConflict: (error) => error instanceof NoteConflictError,
+        defaultTitle: () => callbacksRef.current.defaultTitle(),
       },
       {
         onDocument: whenShown((next: Y.Doc) => {

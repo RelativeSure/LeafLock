@@ -10,6 +10,7 @@ import {
   readText,
   readTitle,
   writeText,
+  writeTitle,
   type NoteText,
 } from './live-document'
 
@@ -67,6 +68,8 @@ export interface LiveBackend {
   /** Rejects with a NoteConflictError when the server has a version the store doesn't. */
   save: (text: NoteText, options: { overwrite: boolean }) => Promise<Note>
   isConflict: (error: unknown) => boolean
+  /** The title of a note that has text but no title. */
+  defaultTitle: () => string
 }
 
 export interface LiveEvents {
@@ -156,6 +159,8 @@ export class LiveNote {
   private joined = false
   /** Asking for the document; changes that arrive meanwhile wait. */
   private asking: { nonce: string; others: string[]; early: LiveMessage[] } | null = null
+  /** Others who asked for the document before this tab had it. */
+  private waiting: LiveMessage[] = []
   private fresh: Note | null = null
   private inbox: Promise<void> = Promise.resolve()
   private attempts = 0
@@ -284,6 +289,7 @@ export class LiveNote {
     this.socket = null
     this.joined = false
     this.asking = null
+    this.waiting = []
     this.cipher = null
     window.clearTimeout(this.answerTimer)
   }
@@ -379,6 +385,15 @@ export class LiveNote {
     const nonce = randomId()
     this.asking = { nonce, others, early: this.asking?.early ?? [] }
     this.send({ type: 'hello', to: editor, content: { nonce } })
+    this.waiting.forEach((message) => this.sayWait(message))
+    this.giveUpAfter(ANSWER_TIMEOUT_MS)
+  }
+
+  /** Asks the next editor, or starts without the others, if no answer comes. */
+  private giveUpAfter(delay: number) {
+    const asked = this.asking
+    if (!asked) return
+    const { nonce, others } = asked
     window.clearTimeout(this.answerTimer)
     this.answerTimer = window.setTimeout(() => {
       this.inbox = this.inbox.then(async () => {
@@ -389,7 +404,12 @@ export class LiveNote {
         if (this.joined) this.socket?.close()
         else await this.startWithoutOthers()
       })
-    }, ANSWER_TIMEOUT_MS)
+    }, delay)
+  }
+
+  private sayWait({ connection_id, content }: LiveMessage) {
+    const { nonce } = content as { nonce: string }
+    this.send({ type: 'hello', to: connection_id, content: { nonce, wait: true } })
   }
 
   /** Nobody else can give a document: keep the one here, or make it from the saved text. */
@@ -420,10 +440,22 @@ export class LiveNote {
   }
 
   private onHello(message: LiveMessage) {
+    const { nonce, wait } = message.content as { nonce: string; wait?: boolean }
+    if (wait) {
+      // That editor is still joining. It says so again each time it asks someone
+      // else, which takes up to ANSWER_TIMEOUT_MS
+      if (this.asking?.nonce === nonce) this.giveUpAfter(2 * ANSWER_TIMEOUT_MS)
+      return
+    }
+    if (!this.canEdit) return
+    if (!this.joined) {
+      this.waiting.push(message)
+      this.sayWait(message)
+      return
+    }
     const stored = this.backend.storedNote()
-    if (!this.canEdit || !this.joined || !this.session || !this.doc || !stored) return
+    if (!this.session || !this.doc || !stored) return
     this.flush()
-    const { nonce } = message.content as { nonce: string }
     const header: StateHeader = {
       session: this.session,
       seen: this.seen,
@@ -502,6 +534,7 @@ export class LiveNote {
     this.attempts = 0
     window.clearTimeout(this.connectTimer)
     this.events.onStatus('live')
+    this.waiting.splice(0).forEach((message) => this.onHello(message))
     if (this.hasUnsaved()) this.saveLater()
   }
 
@@ -659,8 +692,8 @@ export class LiveNote {
     for (let left = 3; ; left--) {
       this.flush()
       if (!this.doc || !this.canEdit || this.conflict || !this.hasUnsaved()) return
-      const text = readText(this.doc)
-      if (!text.title.trim() && isSameText({ title: '', content: '' }, text)) return
+      const text = this.textToSave(this.doc)
+      if (!text) return
       const { seen } = this
       const version = this.backend.storedNote()?.version ?? 0
       this.unsavedSince = null
@@ -685,6 +718,16 @@ export class LiveNote {
     }
   }
 
+  /** A title made here goes into the document, so that everyone has the same one. */
+  private textToSave(doc: Y.Doc): NoteText | null {
+    const text = readText(doc)
+    if (text.title.trim()) return text
+    if (isSameText({ title: '', content: '' }, text)) return null
+    writeTitle(doc, this.backend.defaultTitle())
+    this.flush()
+    return readText(doc)
+  }
+
   private async storeGetsNewerThan(version: number): Promise<boolean> {
     const deadline = Date.now() + ANSWER_TIMEOUT_MS
     while (this.joined && Date.now() < deadline) {
@@ -699,10 +742,11 @@ export class LiveNote {
   private async overwrite(): Promise<void> {
     if (!this.doc) return
     this.flush()
+    const text = this.textToSave(this.doc) ?? readText(this.doc)
     const { seen } = this
     this.events.onSaveStatus('saving')
     try {
-      await this.backend.save(readText(this.doc), { overwrite: true })
+      await this.backend.save(text, { overwrite: true })
       this.setConflict(null)
       this.markSaved(seen)
       this.announceSaved()
