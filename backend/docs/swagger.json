@@ -1,8 +1,4 @@
 {
-    "schemes": [
-        "http",
-        "https"
-    ],
     "swagger": "2.0",
     "info": {
         "description": "A secure notes application with end-to-end encryption and collaboration features",
@@ -10,7 +6,6 @@
         "contact": {},
         "version": "1.0"
     },
-    "host": "localhost:8080",
     "basePath": "/api/v1",
     "paths": {
         "/account": {
@@ -293,6 +288,11 @@
         },
         "/audit-logs": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Retrieve audit logs for the authenticated user",
                 "consumes": [
                     "application/json"
@@ -3049,6 +3049,11 @@
         },
         "/profile": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Retrieve the authenticated user's profile information",
                 "consumes": [
                     "application/json"
@@ -5014,7 +5019,7 @@
     },
     "securityDefinitions": {
         "BearerAuth": {
-            "description": "Type \"Bearer\" followed by a space and the session token returned by /auth/login.",
+            "description": "The session token returned by /auth/login. Outside Swagger UI, send it as \"Bearer \u003ctoken\u003e\".",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"

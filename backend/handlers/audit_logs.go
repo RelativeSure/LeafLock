@@ -61,6 +61,7 @@ type GetAuditLogsResponse struct {
 // @Tags Audit Logs
 // @Accept json
 // @Produce json
+// @Security BearerAuth
 // @Param limit query int false "Limit" default(50)
 // @Param offset query int false "Offset" default(0)
 // @Success 200 {object} GetAuditLogsResponse

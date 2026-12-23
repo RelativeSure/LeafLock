@@ -6,14 +6,12 @@
 // @title LeafLock API
 // @description A secure notes application with end-to-end encryption and collaboration features
 // @version 1.0
-// @host localhost:8080
 // @BasePath /api/v1
-// @schemes http https
 //
 // @securityDefinitions.apikey BearerAuth
 // @in header
 // @name Authorization
-// @description Type "Bearer" followed by a space and the session token returned by /auth/login.
+// @description The session token returned by /auth/login. Outside Swagger UI, send it as "Bearer <token>".
 package main
 
 import (

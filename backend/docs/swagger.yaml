@@ -653,7 +653,6 @@ definitions:
     required:
     - name
     type: object
-host: localhost:8080
 info:
   contact: {}
   description: A secure notes application with end-to-end encryption and collaboration
@@ -879,6 +878,8 @@ paths:
             additionalProperties:
               type: string
             type: object
+      security:
+      - BearerAuth: []
       summary: Get user's own audit logs
       tags:
       - Audit Logs
@@ -2681,6 +2682,8 @@ paths:
             additionalProperties:
               type: string
             type: object
+      security:
+      - BearerAuth: []
       summary: Get user profile
       tags:
       - Profile
@@ -3321,13 +3324,10 @@ paths:
       summary: Use a template
       tags:
       - Templates
-schemes:
-- http
-- https
 securityDefinitions:
   BearerAuth:
-    description: Type "Bearer" followed by a space and the session token returned
-      by /auth/login.
+    description: The session token returned by /auth/login. Outside Swagger UI, send
+      it as "Bearer <token>".
     in: header
     name: Authorization
     type: apiKey

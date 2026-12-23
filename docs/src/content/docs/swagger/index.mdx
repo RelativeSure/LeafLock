@@ -1,23 +1,34 @@
 ---
-title: API Spec (OpenAPI)
-description: Read and regenerate the LeafLock API spec
+title: API Reference (Swagger)
+description: Read the LeafLock API in Swagger UI, call it and update the spec
 ---
 
 The backend serves a reference of its endpoints, generated from the annotations above each handler. [REST API](/api/rest-api/) explains the parts that need more than a schema.
 
-The spec is at `/api/v1/docs/openapi.json` (also `/swagger/openapi.json`), in Swagger 2.0 format. With `make up`, the backend is at `http://localhost:8080`.
+| Address | What it is |
+| --- | --- |
+| `/api/v1/docs` | Swagger UI: read the endpoints and call them. `/swagger` on the backend redirects here |
+| `/api/v1/docs/openapi.json` | The spec, in Swagger 2.0 format |
 
-`/api/v1/docs` and `/swagger` should show it in Swagger UI, but the page stays blank: it loads its scripts from `unpkg.com`, which the backend's Content-Security-Policy blocks. Until that is fixed, open the spec in a viewer of your own.
+With `make up`, open `http://localhost:3000/api/v1/docs`, or port 8080 for the backend directly. Neither address needs a login, in production too.
 
 ## Call an endpoint
 
-`POST /auth/login` returns a session token as `token`. With MFA on, `POST /auth/mfa/verify` does.
+1. Run `POST /auth/login` in Swagger UI and copy `token` from the response. With MFA on, `POST /auth/mfa/verify` returns it.
+2. Click **Authorize** and paste the token.
+3. Open an endpoint, click **Try it out**, then **Execute**. The request goes to the server you opened the page on, with your real data.
+
+With curl:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/v1/notes
 ```
 
-Notes come back as ciphertext, because only the browser has the keys.
+## Limits for API clients
+
+- A session token works for 24 hours. There are no API keys, so a script has to log in again.
+- Notes come back as ciphertext, and the server can't encrypt one for you. A client that reads or writes notes has to do what the browser does: see [Encryption](/architecture/encryption/).
+- Requests count toward the user's [rate limits](/api/rate-limits/), together with the app.
 
 ## Change the spec
 
@@ -38,4 +49,6 @@ After changing an endpoint, regenerate the spec and commit `backend/docs/`:
 make -C backend swagger
 ```
 
-The spec is embedded in the binary, so a running backend shows the change only after a rebuild.
+`TestSpecMatchesRoutes` (`backend/swagger_test.go`) fails when the spec and `backend/routes.go` list different endpoints. The spec is embedded in the binary, so a running backend shows the change only after a rebuild.
+
+Swagger UI itself comes from the Go module `github.com/swaggest/swgui`. The backend serves its files under `/api/v1/docs/assets/`, because the Content-Security-Policy allows no scripts from other sites.
