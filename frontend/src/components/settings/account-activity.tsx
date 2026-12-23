@@ -20,6 +20,8 @@ const ACTION_LABELS: Record<string, string> = {
   create_share_link: 'Created a share link',
   update_share_link: 'Changed a share link',
   revoke_share_link: 'Revoked a share link',
+  create_api_key: 'Created an API key',
+  revoke_api_key: 'Revoked an API key',
 }
 
 const PAGE_SIZE = 50

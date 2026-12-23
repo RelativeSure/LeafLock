@@ -285,6 +285,21 @@ BEGIN
 END $$;
 
 -- Audit log: SHA-256 of IP and user agent, plain JSON metadata
+-- API keys (#1074). A key works only while its session_epoch is the user's, so
+-- a password reset ends it.
+CREATE TABLE IF NOT EXISTS api_keys (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE NOT NULL,
+    name TEXT NOT NULL, -- plain text, chosen by the user
+    key_hash BYTEA NOT NULL UNIQUE, -- SHA-256; the key itself is never stored
+    access TEXT NOT NULL CHECK (access IN ('read', 'write')),
+    session_epoch INTEGER NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    last_used_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id);
+
 CREATE TABLE IF NOT EXISTS audit_log (
     id UUID PRIMARY KEY DEFAULT uuidv7(),
     user_id UUID REFERENCES users(id),

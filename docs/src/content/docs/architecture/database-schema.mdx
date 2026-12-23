@@ -36,6 +36,9 @@ Run `psql -d leaflock -f schema.sql` with the exported `DatabaseSchema` string t
   <Card title="share_links" icon="link">
     Share links: a SHA-256 of each token, the note key encrypted with the link secret, the link encrypted for its owner, optional Argon2id password, usage counter and expiry.
   </Card>
+  <Card title="api_keys" icon="seti:lock">
+    [API keys](/api/api-keys/): a SHA-256 of each key, its name (plain text), access, expiry and last use. `session_epoch` ends the key when the password is reset.
+  </Card>
   <Card title="audit_log" icon="shield">
     Captures administrative actions with encrypted IP/User-Agent fields for compliance.
   </Card>

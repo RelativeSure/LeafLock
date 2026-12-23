@@ -466,6 +466,8 @@ func TestPasswordResetEndsSessionsAPI(t *testing.T) {
 			fmt.Sprintf(`{"session_token":%q,"code":%q}`, pending, backupCodes[0]), out)
 	}
 	require.Equal(t, 200, f.do(t, "GET", "/profile", alice.token, "", nil))
+	_, key := f.apiKey(t, alice, "read")
+	require.Equal(t, 200, f.do(t, "GET", "/profile", key, "", nil))
 
 	resetToken, err := auth.NewPasswordManager(f.pool).CreateResetToken(ctx, alice.id, "", "")
 	require.NoError(t, err)
@@ -474,6 +476,7 @@ func TestPasswordResetEndsSessionsAPI(t *testing.T) {
 		fmt.Sprintf(`{"token":%q,"new_password":%q}`, resetToken, newPassword), nil))
 
 	require.Equal(t, 401, f.do(t, "GET", "/profile", alice.token, "", nil), "the old session")
+	require.Equal(t, 401, f.do(t, "GET", "/profile", key, "", nil), "the API key")
 	require.Equal(t, 401, f.do(t, "PUT", "/account/keys", alice.token, `{}`, nil), "the old session can't store a key")
 	var errBody struct {
 		Code string `json:"code"`

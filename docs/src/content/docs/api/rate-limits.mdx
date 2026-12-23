@@ -9,14 +9,14 @@ sidebar:
 
 ## Signed in: per user
 
-These limits follow the user, not the network. People who share an office address don't use up each other's requests, and one user has the same limit on all their devices together. The Redis key is `rl:<tier>:user:<user id>`.
+These limits follow the user, not the network. People who share an office address don't use up each other's requests, and one user has the same limit on all their devices and [API keys](/api/api-keys/) together. The Redis key is `rl:<tier>:user:<user id>`.
 
 | Tier | Limit | Routes |
 | --- | --- | --- |
-| `standardCRUD` | 100 per minute | Notes, versions, folders, tags, templates, saving settings, listing and revoking share links |
+| `standardCRUD` | 100 per minute | Notes, versions, folders, tags, templates, saving settings, listing and revoking share links, revoking an API key |
 | `collaboration` | 50 per minute | Sharing with people, `/collaborations` |
-| `lightweight` | 200 per minute | Reading settings, profile, activity, `/account/keys` and MFA status |
-| `auth` | 10 per 5 minutes | Turning MFA on or off, new backup codes |
+| `lightweight` | 200 per minute | Reading settings, profile, activity, `/account/keys`, API keys and MFA status |
+| `auth` | 10 per 5 minutes | Turning MFA on or off, new backup codes, creating an API key |
 | `importExport` | 10 per 5 minutes | `GET /account/export`, `DELETE /account` |
 | `shareLinkCreate` | 10 per 15 minutes | `POST /notes/:id/share-links` |
 

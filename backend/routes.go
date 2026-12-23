@@ -189,6 +189,16 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	// blocks public routes registered later (e.g. /share/:token) and turns
 	// unknown paths into 401 instead of 404.
 	protected := authedRouter{r: api, auth: []fiber.Handler{rateLimits.AuthFailureLimiter, authHandler.RequireSession}}
+	// Routes that also accept an API key (#1074). A key must never reach the
+	// account, its keys, MFA or sharing, empty the trash or delete versions.
+	// TestAPIKeyRoutes has the list.
+	keyOrSession := authedRouter{r: api, auth: []fiber.Handler{rateLimits.AuthFailureLimiter, authHandler.RequireSessionOrAPIKey}}
+
+	// API keys, managed with a session only
+	protected.Get("/api-keys", rateLimits.LightweightLimiter, authHandler.ListAPIKeys)
+	protected.Post("/api-keys", rateLimits.AuthLimiter, authHandler.CreateAPIKey) // checks the password
+	protected.Delete("/api-keys/:id", rateLimits.StandardCRUDLimiter, authHandler.RevokeAPIKey)
+
 	// MFA routes
 	protected.Get("/auth/mfa/status", rateLimits.LightweightLimiter, authHandler.GetMFAStatus)
 	protected.Post("/auth/mfa/setup", rateLimits.AuthLimiter, authHandler.BeginMFASetup)
@@ -199,48 +209,48 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 
 	// Notes routes
 	// Note: Specific routes MUST come before generic /:id routes to avoid route shadowing
-	protected.Get("/notes", rateLimits.StandardCRUDLimiter, notesHandler.GetNotes)
-	protected.Get("/notes/trash", rateLimits.StandardCRUDLimiter, notesHandler.GetTrash)
-	protected.Post("/notes/bulk/delete", rateLimits.StandardCRUDLimiter, notesHandler.BulkDeleteNotes)
-	protected.Post("/notes/bulk/restore", rateLimits.StandardCRUDLimiter, notesHandler.BulkRestoreNotes)
+	keyOrSession.Get("/notes", rateLimits.StandardCRUDLimiter, notesHandler.GetNotes)
+	keyOrSession.Get("/notes/trash", rateLimits.StandardCRUDLimiter, notesHandler.GetTrash)
+	keyOrSession.Post("/notes/bulk/delete", rateLimits.StandardCRUDLimiter, notesHandler.BulkDeleteNotes)
+	keyOrSession.Post("/notes/bulk/restore", rateLimits.StandardCRUDLimiter, notesHandler.BulkRestoreNotes)
 	protected.Post("/notes/bulk/permanent-delete", rateLimits.StandardCRUDLimiter, notesHandler.BulkPermanentlyDeleteNotes)
 	// Registered before /notes/:id/folder and /notes/:id/tags, which would match "bulk" as an id
-	protected.Post("/notes/bulk/folder", rateLimits.StandardCRUDLimiter, foldersHandler.BulkMoveNotesToFolder)
-	protected.Post("/notes/bulk/tags", rateLimits.StandardCRUDLimiter, tagsHandler.BulkUpdateNoteTags)
-	protected.Post("/notes", rateLimits.StandardCRUDLimiter, notesHandler.CreateNote)
+	keyOrSession.Post("/notes/bulk/folder", rateLimits.StandardCRUDLimiter, foldersHandler.BulkMoveNotesToFolder)
+	keyOrSession.Post("/notes/bulk/tags", rateLimits.StandardCRUDLimiter, tagsHandler.BulkUpdateNoteTags)
+	keyOrSession.Post("/notes", rateLimits.StandardCRUDLimiter, notesHandler.CreateNote)
 	protected.Get("/notes/lost-access", rateLimits.LightweightLimiter, collabHandler.GetLostAccess) // before /notes/:id
-	protected.Get("/notes/:id", rateLimits.StandardCRUDLimiter, notesHandler.GetNote)
-	protected.Put("/notes/:id", rateLimits.StandardCRUDLimiter, notesHandler.UpdateNote)
-	protected.Delete("/notes/:id", rateLimits.StandardCRUDLimiter, notesHandler.DeleteNote)
-	protected.Post("/notes/:id/restore", rateLimits.StandardCRUDLimiter, notesHandler.RestoreNote)
-	protected.Get("/notes/:id/versions", rateLimits.StandardCRUDLimiter, notesHandler.GetNoteVersions)
-	protected.Get("/notes/:id/versions/:version", rateLimits.StandardCRUDLimiter, notesHandler.GetNoteVersion)
+	keyOrSession.Get("/notes/:id", rateLimits.StandardCRUDLimiter, notesHandler.GetNote)
+	keyOrSession.Put("/notes/:id", rateLimits.StandardCRUDLimiter, notesHandler.UpdateNote)
+	keyOrSession.Delete("/notes/:id", rateLimits.StandardCRUDLimiter, notesHandler.DeleteNote)
+	keyOrSession.Post("/notes/:id/restore", rateLimits.StandardCRUDLimiter, notesHandler.RestoreNote)
+	keyOrSession.Get("/notes/:id/versions", rateLimits.StandardCRUDLimiter, notesHandler.GetNoteVersions)
+	keyOrSession.Get("/notes/:id/versions/:version", rateLimits.StandardCRUDLimiter, notesHandler.GetNoteVersion)
 	protected.Delete("/notes/:id/versions/:versionId", rateLimits.StandardCRUDLimiter, notesHandler.DeleteNoteVersion)
-	protected.Post("/notes/:id/versions/:version", rateLimits.StandardCRUDLimiter, notesHandler.RestoreNoteVersion)
+	keyOrSession.Post("/notes/:id/versions/:version", rateLimits.StandardCRUDLimiter, notesHandler.RestoreNoteVersion)
 	protected.Put("/notes/:id/retention", rateLimits.StandardCRUDLimiter, notesHandler.UpdateRetentionPolicy)
 	protected.Delete("/notes/:id/permanent", rateLimits.StandardCRUDLimiter, notesHandler.PermanentlyDeleteNote)
-	protected.Post("/notes/:id/pin", rateLimits.StandardCRUDLimiter, notesHandler.TogglePin)
+	keyOrSession.Post("/notes/:id/pin", rateLimits.StandardCRUDLimiter, notesHandler.TogglePin)
 
 	// Tags routes
-	protected.Get("/tags", rateLimits.StandardCRUDLimiter, tagsHandler.GetTags)
-	protected.Post("/tags", rateLimits.StandardCRUDLimiter, tagsHandler.CreateTag)
-	protected.Delete("/tags/:id", rateLimits.StandardCRUDLimiter, tagsHandler.DeleteTag)
-	protected.Post("/notes/:id/tags", rateLimits.StandardCRUDLimiter, tagsHandler.AssignTagToNote)
-	protected.Delete("/notes/:id/tags/:tag_id", rateLimits.StandardCRUDLimiter, tagsHandler.RemoveTagFromNote)
+	keyOrSession.Get("/tags", rateLimits.StandardCRUDLimiter, tagsHandler.GetTags)
+	keyOrSession.Post("/tags", rateLimits.StandardCRUDLimiter, tagsHandler.CreateTag)
+	keyOrSession.Delete("/tags/:id", rateLimits.StandardCRUDLimiter, tagsHandler.DeleteTag)
+	keyOrSession.Post("/notes/:id/tags", rateLimits.StandardCRUDLimiter, tagsHandler.AssignTagToNote)
+	keyOrSession.Delete("/notes/:id/tags/:tag_id", rateLimits.StandardCRUDLimiter, tagsHandler.RemoveTagFromNote)
 
 	// Folders routes
-	protected.Get("/folders", rateLimits.StandardCRUDLimiter, foldersHandler.GetFolders)
-	protected.Post("/folders", rateLimits.StandardCRUDLimiter, foldersHandler.CreateFolder)
-	protected.Delete("/folders/:id", rateLimits.StandardCRUDLimiter, foldersHandler.DeleteFolder)
-	protected.Post("/notes/:id/folder", rateLimits.StandardCRUDLimiter, foldersHandler.MoveNoteToFolder)
+	keyOrSession.Get("/folders", rateLimits.StandardCRUDLimiter, foldersHandler.GetFolders)
+	keyOrSession.Post("/folders", rateLimits.StandardCRUDLimiter, foldersHandler.CreateFolder)
+	keyOrSession.Delete("/folders/:id", rateLimits.StandardCRUDLimiter, foldersHandler.DeleteFolder)
+	keyOrSession.Post("/notes/:id/folder", rateLimits.StandardCRUDLimiter, foldersHandler.MoveNoteToFolder)
 
 	// Templates routes
-	protected.Get("/templates", rateLimits.StandardCRUDLimiter, templatesHandler.GetTemplates)
-	protected.Get("/templates/:id", rateLimits.StandardCRUDLimiter, templatesHandler.GetTemplate)
-	protected.Post("/templates", rateLimits.StandardCRUDLimiter, templatesHandler.CreateTemplate)
-	protected.Put("/templates/:id", rateLimits.StandardCRUDLimiter, templatesHandler.UpdateTemplate)
-	protected.Delete("/templates/:id", rateLimits.StandardCRUDLimiter, templatesHandler.DeleteTemplate)
-	protected.Post("/templates/:id/use", rateLimits.StandardCRUDLimiter, templatesHandler.UseTemplate)
+	keyOrSession.Get("/templates", rateLimits.StandardCRUDLimiter, templatesHandler.GetTemplates)
+	keyOrSession.Get("/templates/:id", rateLimits.StandardCRUDLimiter, templatesHandler.GetTemplate)
+	keyOrSession.Post("/templates", rateLimits.StandardCRUDLimiter, templatesHandler.CreateTemplate)
+	keyOrSession.Put("/templates/:id", rateLimits.StandardCRUDLimiter, templatesHandler.UpdateTemplate)
+	keyOrSession.Delete("/templates/:id", rateLimits.StandardCRUDLimiter, templatesHandler.DeleteTemplate)
+	keyOrSession.Post("/templates/:id/use", rateLimits.StandardCRUDLimiter, templatesHandler.UseTemplate)
 
 	// Collaboration routes
 	protected.Post("/notes/:id/share", rateLimits.CollaborationLimiter, collabHandler.ShareNote)
@@ -263,11 +273,11 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	api.Post("/share/:token", rateLimits.ShareViewLimiter, rateLimits.ShareViewFailureLimiter, shareLinkAccess, shareLinksHandler.GetSharedNote)
 
 	// Settings routes
-	protected.Get("/settings", rateLimits.LightweightLimiter, settingsHandler.GetSettings)
-	protected.Put("/settings", rateLimits.StandardCRUDLimiter, settingsHandler.UpdateSettings)
+	keyOrSession.Get("/settings", rateLimits.LightweightLimiter, settingsHandler.GetSettings)
+	keyOrSession.Put("/settings", rateLimits.StandardCRUDLimiter, settingsHandler.UpdateSettings)
 
 	// Profile routes
-	protected.Get("/profile", rateLimits.LightweightLimiter, profileHandler.GetProfile)
+	keyOrSession.Get("/profile", rateLimits.LightweightLimiter, profileHandler.GetProfile)
 
 	// Account management routes
 	protected.Delete("/account", rateLimits.ImportExportLimiter, accountHandler.DeleteAccount)

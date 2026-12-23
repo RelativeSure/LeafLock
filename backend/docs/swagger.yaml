@@ -1,5 +1,28 @@
 basePath: /api/v1
 definitions:
+  auth.APIKey:
+    properties:
+      access:
+        description: '"read" or "write"'
+        type: string
+      created_at:
+        type: string
+      expires_at:
+        type: string
+      id:
+        type: string
+      last_used_at:
+        type: string
+      name:
+        type: string
+    type: object
+  auth.APIKeyList:
+    properties:
+      api_keys:
+        items:
+          $ref: '#/definitions/auth.APIKey'
+        type: array
+    type: object
   auth.AuthRequest:
     properties:
       email:
@@ -33,6 +56,42 @@ definitions:
       user_id:
         type: string
       workspace_id:
+        type: string
+    type: object
+  auth.CreateAPIKeyRequest:
+    properties:
+      access:
+        enum:
+        - read
+        - write
+        type: string
+      expires_in_days:
+        enum:
+        - 30
+        - 90
+        - 365
+        type: integer
+      name:
+        type: string
+      password:
+        type: string
+    type: object
+  auth.CreateAPIKeyResponse:
+    properties:
+      access:
+        description: '"read" or "write"'
+        type: string
+      created_at:
+        type: string
+      expires_at:
+        type: string
+      id:
+        type: string
+      key:
+        type: string
+      last_used_at:
+        type: string
+      name:
         type: string
     type: object
   auth.ErrorResponse:
@@ -843,6 +902,96 @@ paths:
       summary: Set the encrypted account key
       tags:
       - Account
+  /api-keys:
+    get:
+      description: The user's API keys, newest first, including expired ones. The
+        keys themselves can't be shown again.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/auth.APIKeyList'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/auth.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List API keys
+      tags:
+      - API Keys
+    post:
+      consumes:
+      - application/json
+      description: 'Creates a key that programs can send as "Authorization: Bearer
+        llk_...". The response is the only time the key is shown.'
+      parameters:
+      - description: Name, access, lifetime and the account's password
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/auth.CreateAPIKeyRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/auth.CreateAPIKeyResponse'
+        "400":
+          description: Invalid name, access or lifetime
+          schema:
+            $ref: '#/definitions/auth.ErrorResponse'
+        "401":
+          description: No valid session
+          schema:
+            $ref: '#/definitions/auth.ErrorResponse'
+        "403":
+          description: Wrong password
+          schema:
+            $ref: '#/definitions/auth.ErrorResponse'
+        "409":
+          description: The user already has 20 keys
+          schema:
+            $ref: '#/definitions/auth.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create an API key
+      tags:
+      - API Keys
+  /api-keys/{id}:
+    delete:
+      parameters:
+      - description: API key ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/auth.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/auth.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Revoke an API key
+      tags:
+      - API Keys
   /audit-logs:
     get:
       consumes:
@@ -3326,8 +3475,8 @@ paths:
       - Templates
 securityDefinitions:
   BearerAuth:
-    description: The session token returned by /auth/login. Outside Swagger UI, send
-      it as "Bearer <token>".
+    description: The session token returned by /auth/login, or an API key (accepted
+      by some endpoints). Outside Swagger UI, send it as "Bearer <token>".
     in: header
     name: Authorization
     type: apiKey

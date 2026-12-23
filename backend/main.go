@@ -11,7 +11,7 @@
 // @securityDefinitions.apikey BearerAuth
 // @in header
 // @name Authorization
-// @description The session token returned by /auth/login. Outside Swagger UI, send it as "Bearer <token>".
+// @description The session token returned by /auth/login, or an API key (accepted by some endpoints). Outside Swagger UI, send it as "Bearer <token>".
 package main
 
 import (

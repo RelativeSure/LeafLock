@@ -305,3 +305,22 @@ export function normalizeNoteVersion(raw: unknown, noteId: string): NoteVersion 
     versionNumber: typeof versionNumber === 'number' ? versionNumber : Number(versionNumber) || 0,
   }
 }
+
+export type ApiKeyAccess = 'read' | 'write'
+
+/** `GET /api-keys`. The key itself is only in the answer to `POST /api-keys`. */
+export interface ApiKey {
+  id: string
+  name: string
+  access: ApiKeyAccess
+  created_at: string
+  expires_at: string
+  last_used_at: string | null
+}
+
+export interface CreateApiKeyRequest {
+  name: string
+  access: ApiKeyAccess
+  expires_in_days: number
+  password: string
+}

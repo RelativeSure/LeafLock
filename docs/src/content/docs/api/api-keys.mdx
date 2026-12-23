@@ -1,0 +1,73 @@
+---
+title: API Keys
+description: Create keys that let programs call the LeafLock API, and what a key can and can't do
+sidebar:
+  order: 4
+---
+
+An API key lets a script or another program call the API without your email, password or MFA code. Handler: `backend/auth/api_keys.go`.
+
+## Create and use a key
+
+1. Open **Settings > Security > API keys** and click **Create API key**.
+2. Pick a name, the access and how long it lasts: 30 days, 90 days or 1 year. Enter your password.
+3. Copy the key. The server stores only its SHA-256 hash, so nobody can show it again.
+
+Send it like a session token:
+
+```bash
+curl -H "Authorization: Bearer $LEAFLOCK_KEY" http://localhost:8080/api/v1/folders
+```
+
+It also works in [Swagger UI](/swagger/), under **Authorize**.
+
+## Access
+
+| Access | Requests |
+| --- | --- |
+| Read only | `GET` |
+| Read and write | All requests in the table below |
+
+| Area | What a key can use |
+| --- | --- |
+| Notes | List, read, create, change, pin, move to and from the trash, bulk actions, read and restore versions |
+| Folders, tags, templates | Everything |
+| Settings, profile | `GET` and `PUT /settings`, `GET /profile` |
+
+Every other endpoint that needs a session refuses keys, whatever their access: password, MFA, account keys, account export and deletion, account activity, sharing and share links, API keys themselves, and `/ws`. A key also can't empty the trash, delete a version or change how many versions a note keeps.
+
+**A read and write key can still destroy text.** It can overwrite notes, and each note keeps only its last 10, 20 or 50 versions, so enough saves or restores push the original out. It can also delete folders, tags and templates, and notes it moves to the trash are deleted for good after 30 days. Use read only unless the program has to write, and keep a [backup](/operations/backups/).
+
+**Notes stay encrypted.** The API returns the ciphertext of titles and content, and a key can't decrypt it. A program that saves a note has to encrypt it the way the browser does, or the app can't open it: see [Encryption](/architecture/encryption/). Names of folders and tags and the content of templates are readable.
+
+## When a key stops working
+
+- You revoke it in Settings. This works at once.
+- It expires.
+- You reset your password. This ends all your keys, like all sessions.
+- The account is deleted.
+
+## Errors
+
+| Status | `code` | Meaning |
+| --- | --- | --- |
+| 401 | `INVALID_TOKEN` | The key is unknown, revoked or expired |
+| 403 | `API_KEY_NOT_ALLOWED` | The endpoint doesn't accept keys |
+| 403 | `API_KEY_READ_ONLY` | The key may only read |
+| 429 | - | Over a [rate limit](/api/rate-limits/). Keys share the limits of their user, so a busy script can slow down the user's own app |
+
+## Endpoints
+
+These need a session. A key can't manage keys.
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /api-keys` | The user's keys: name, access, created, expires and last used (correct to about a minute) |
+| `POST /api-keys` | `{name, access, expires_in_days, password}`, with `access` `read` or `write` and `expires_in_days` 30, 90 or 365. Returns the key in `key`. 403 for a wrong password, 409 when the user has 20 keys |
+| `DELETE /api-keys/:id` | Revokes the key |
+
+Creating and revoking a key shows up under **Account activity**.
+
+## Let a new endpoint accept keys
+
+Routes registered through `protected` in `backend/routes.go` refuse keys. Register a route through `keyOrSession` to accept them, and add it to `apiKeyRoutes` in `backend/api_keys_test.go`: the test fails when the two differ. Think first of what somebody with a leaked key could do.

@@ -49,13 +49,19 @@ func setAuthLocals(c *fiber.Ctx, session *Session, isAdmin bool, token string) {
 
 // RequireSession rejects requests without a valid LeafLock session token and
 // stores user_id (uuid.UUID), session_epoch (int), is_admin and token in the
-// request locals.
+// request locals. It refuses API keys (RequireSessionOrAPIKey accepts them).
 func (h *Handler) RequireSession(c *fiber.Ctx) error {
 	token := bearerToken(c)
 	if token == "" {
 		return c.Status(fiber.StatusUnauthorized).JSON(ErrorResponse{
 			Error: "No authorization token provided",
 			Code:  ErrCodeInvalidToken,
+		})
+	}
+	if isAPIKey(token) {
+		return c.Status(fiber.StatusForbidden).JSON(ErrorResponse{
+			Error: "This endpoint doesn't accept API keys",
+			Code:  ErrCodeAPIKeyNotAllowed,
 		})
 	}
 

@@ -51,7 +51,7 @@ COMMIT;`}
   language="sql"
 />
 
-Run it in `psql` (Compose: `docker compose exec postgres psql -U postgres leaflock`). Deleting the user removes their workspace, notes, versions, folders, tags, templates, share links, collaborations and reset tokens. Their sessions stop working right away, because a session is only valid while its user exists. The encrypted session data (user ID, IP address, user agent) stays in Redis until it expires, at most 24 hours. `DELETE /api/v1/account` removes it as well.
+Run it in `psql` (Compose: `docker compose exec postgres psql -U postgres leaflock`). Deleting the user removes their workspace, notes, versions, folders, tags, templates, share links, collaborations, API keys and reset tokens. Their sessions stop working right away, because a session is only valid while its user exists. The encrypted session data (user ID, IP address, user agent) stays in Redis until it expires, at most 24 hours. `DELETE /api/v1/account` removes it as well.
 
 Notes the user created in someone else's workspace stay with that workspace's owner. Database backups still hold the user until they age out; say so in your reply to the request.
 
