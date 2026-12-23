@@ -174,6 +174,11 @@ export function NoteEditor() {
 
   /** Save pending edits now and wait until no save is in flight (5 s at most). */
   const settleSaves = async () => {
+    // The timer would save the same text again later
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current)
+      saveTimeoutRef.current = null
+    }
     const pending = pendingSaveRef.current
     if (pending) {
       pendingSaveRef.current = null
@@ -732,6 +737,7 @@ export function NoteEditor() {
             open={isHistoryOpen}
             onOpenChange={setIsHistoryOpen}
             current={{ title, content: displayContent }}
+            beforeRestore={settleSaves}
           />
         </>
       )}

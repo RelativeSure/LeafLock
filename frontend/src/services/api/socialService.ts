@@ -149,26 +149,11 @@ class SocialService extends ApiClient {
     return response?.share_links ?? []
   }
 
-  async getAllShareLinks(): Promise<ShareLink[]> {
-    const response = await this.request<{ share_links?: ShareLink[] }>('/share-links')
-    return response?.share_links ?? []
-  }
-
   // Links are addressed by ID: the server keeps only a hash of the token (#874)
   async revokeShareLink(linkId: string, rotation?: KeyRotationRequest): Promise<void> {
     await this.request(`/share-links/${linkId}/revoke`, {
       method: 'POST',
       body: JSON.stringify({ rotation }),
-    })
-  }
-
-  async updateShareLink(
-    linkId: string,
-    options: { expires_in: string }
-  ): Promise<{ message: string }> {
-    return this.request<{ message: string }>(`/share-links/${linkId}`, {
-      method: 'PUT',
-      body: JSON.stringify(options),
     })
   }
 

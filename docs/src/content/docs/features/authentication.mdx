@@ -28,7 +28,7 @@ Clients send the session token as `Authorization: Bearer <token>`. The middlewar
 - `RequireSession` returns 401 if the token is missing, unknown or expired, or if the password was reset after the login. On success it sets the locals `user_id` (`uuid.UUID`), `session_epoch` (`int`), `is_admin` and `token`.
 - `OptionalSession` sets the same locals when a valid token is present and otherwise lets the request through anonymously. No route uses it since `GET /announcements` was removed (#861).
 
-Both re-read `users.is_admin`, `users.deleted_at` and `users.session_epoch` on every request, so deleting a user, resetting a password or changing `is_admin` takes effect immediately. `RequireAdminMiddleware` (`auth/middleware.go`) then gates admin-only routes on `is_admin`.
+Both re-read `users.is_admin`, `users.deleted_at` and `users.session_epoch` on every request, so deleting a user, resetting a password or changing `is_admin` takes effect immediately. No route checks `is_admin` today.
 
 A password reset raises `users.session_epoch` in the same statement that changes the password. Each session and pending MFA login stores the number that login read together with the password hash, and is refused when it no longer matches. This doesn't depend on Redis, and a login that runs during the reset can't leave a valid session behind. The old session data stays in Redis, encrypted and unusable, until it expires. `PUT /account/keys` and `PUT /account/key-pair` compare the number again when they store a key, so a request that was already running during the reset gets 401 and stores nothing.
 

@@ -34,6 +34,12 @@ vi.mock('@/components/ui/textarea', () => ({
   ),
 }))
 
+vi.mock('../version-history-dialog', () => ({
+  VersionHistoryDialog: ({ beforeRestore }: { beforeRestore: () => Promise<void> }) => (
+    <button data-testid="before-restore" onClick={() => void beforeRestore()} />
+  ),
+}))
+
 vi.mock('../rich-text-editor', () => ({
   RichTextEditor: ({ value, onChange, disabled }: any) => (
     <div data-testid="rich-text-editor">
@@ -485,6 +491,21 @@ describe('NoteEditor', () => {
       })
       finishSave?.()
       await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Saved'))
+    })
+
+    it('saves a pending edit before a restore, and not again after it', async () => {
+      await renderEditor()
+      await waitFor(() => expect(screen.getByDisplayValue('Test Note')).toBeEnabled())
+      vi.useFakeTimers()
+      typeInBody('Typed just before the restore')
+      expect(mockUpdateNote).not.toHaveBeenCalled()
+
+      await act(async () => fireEvent.click(screen.getByTestId('before-restore')))
+      expect(mockUpdateNote).toHaveBeenCalledTimes(1)
+      expect(mockUpdateNote.mock.calls[0][1].content).toBe('Typed just before the restore')
+
+      await act(() => vi.advanceTimersByTimeAsync(5000))
+      expect(mockUpdateNote).toHaveBeenCalledTimes(1)
     })
 
     it('shows Save failed when the save errors', async () => {

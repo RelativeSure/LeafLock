@@ -17,10 +17,10 @@ UPDATE users SET is_admin = false WHERE id = 'user-uuid';`}
   language="sql"
 />
 
-`RequireSession` (`backend/auth/session_middleware.go`) re-reads `is_admin` on every request, so changes apply without a new login. `RequireAdminMiddleware` (`backend/auth/middleware.go`) gates admin-only routes.
+`RequireSession` (`backend/auth/session_middleware.go`) re-reads `is_admin` on every request, so changes apply without a new login. No endpoint checks it today: an admin has the same access as everyone else.
 
 <Aside type="note">
-Admins never receive decryption keys. They operate on metadata only; note contents remain encrypted end to end.
+Admins never receive decryption keys: note contents stay encrypted end to end.
 </Aside>
 
 ## SQL Reference
