@@ -88,14 +88,6 @@ export const handlers = [
     })
   }),
 
-  // Share links endpoints
-  http.get(`${API_BASE}/share-links`, () => {
-    return HttpResponse.json({
-      share_links: [],
-      total: 0,
-    })
-  }),
-
   // Health check
   http.get(`${API_BASE}/health/live`, () => {
     return HttpResponse.json({

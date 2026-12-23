@@ -58,7 +58,6 @@ Every frame is a JSON `WSMessage` (`backend/websocket/messages.go`):
 | `cursor` | client | Same as `edit` |
 | `presence` | client | Same as `edit` |
 | `presence` | server | Sent to the note's other users when someone connects or disconnects; `content` is `{"user_id", "status": "online" \| "offline"}` |
-| `notification` | server | Sent by `POST /api/v1/notifications/:user_id` (admin only) to every socket the target user has open |
 
 Other types are ignored. The server stores nothing it receives on the socket and doesn't look inside `content`; saving a note is still `PUT /api/v1/notes/:id`. A client that sends note text here must encrypt it first, as it does for the REST API.
 

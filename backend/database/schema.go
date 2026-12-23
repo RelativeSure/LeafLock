@@ -661,24 +661,8 @@ ALTER TABLE password_reset_tokens ADD COLUMN IF NOT EXISTS user_agent_hash BYTEA
 -- live only in the encrypted note content now, so drop the table and its rows.
 DROP TABLE IF EXISTS note_links;
 
--- In-app notifications (Phase 2.2)
-CREATE TABLE IF NOT EXISTS notifications (
-    id UUID PRIMARY KEY DEFAULT uuidv7(),
-    user_id UUID REFERENCES users(id) ON DELETE CASCADE NOT NULL,
-    type TEXT NOT NULL CHECK (type IN ('note_shared', 'note_commented', 'folder_shared', 'mention', 'system', 'collaboration_invite')),
-    title TEXT NOT NULL,
-    message TEXT NOT NULL,
-    action_url TEXT, -- Optional URL for clicking the notification
-    metadata JSONB DEFAULT '{}'::jsonb, -- Additional data (note_id, sender_id, etc.)
-    is_read BOOLEAN DEFAULT false,
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    read_at TIMESTAMPTZ
-);
-
--- Indexes for fast notification queries
-CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications(user_id);
-CREATE INDEX IF NOT EXISTS idx_notifications_created_at ON notifications(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_notifications_is_read ON notifications(is_read) WHERE is_read = false;
+-- Nothing in the app created or showed in-app notifications (#861)
+DROP TABLE IF EXISTS notifications;
 
 -- Note enhancements (Phase 2.4)
 ALTER TABLE notes ADD COLUMN IF NOT EXISTS color VARCHAR(7) DEFAULT '#3b82f6';
@@ -756,7 +740,6 @@ ALTER TABLE tags ALTER COLUMN id SET DEFAULT uuidv7();
 ALTER TABLE note_tags ALTER COLUMN id SET DEFAULT uuidv7();
 ALTER TABLE templates ALTER COLUMN id SET DEFAULT uuidv7();
 ALTER TABLE share_links ALTER COLUMN id SET DEFAULT uuidv7();
-ALTER TABLE notifications ALTER COLUMN id SET DEFAULT uuidv7();
 ALTER TABLE email_templates ALTER COLUMN id SET DEFAULT uuidv7();
 
 -- Nothing uses these once the defaults above have changed. Without CASCADE

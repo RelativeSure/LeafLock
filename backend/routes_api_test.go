@@ -107,7 +107,7 @@ func (f apiFixture) do(t *testing.T, method, path, token, body string, out any) 
 // user creates an account and signs it in through the API. It registers
 // through the service, because POST /auth/register depends on
 // ENABLE_REGISTRATION and a shared app_settings row.
-func (f apiFixture) user(t *testing.T, isAdmin bool) apiUser {
+func (f apiFixture) user(t *testing.T) apiUser {
 	t.Helper()
 	ctx := context.Background()
 	email := fmt.Sprintf("api-%s@example.com", uuid.NewString())
@@ -121,10 +121,6 @@ func (f apiFixture) user(t *testing.T, isAdmin bool) apiUser {
 		_, _ = f.pool.Exec(ctx, `DELETE FROM audit_log WHERE user_id = $1`, id)
 		_, _ = f.pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
 	})
-	if isAdmin {
-		_, err = f.pool.Exec(ctx, `UPDATE users SET is_admin = true WHERE id = $1`, id)
-		require.NoError(t, err)
-	}
 
 	return apiUser{id: id, token: f.login(t, creds), creds: creds}
 }
@@ -139,22 +135,13 @@ func (f apiFixture) login(t *testing.T, creds string) string {
 	return login.Token
 }
 
-func (f apiFixture) notification(t *testing.T, userID uuid.UUID, title string) uuid.UUID {
-	t.Helper()
-	var id uuid.UUID
-	require.NoError(t, f.pool.QueryRow(context.Background(), `
-		INSERT INTO notifications (user_id, type, title, message, metadata)
-		VALUES ($1, 'system', $2, 'message', '{"k":"v"}') RETURNING id`, userID, title).Scan(&id))
-	return id
-}
-
 // All requests come from one address, like people in one office (#853).
 func TestRateLimitsAPI(t *testing.T) {
 	const wrong = `{"email":"nobody@example.com","password":"Wrong-Passw0rd!"}`
 
 	t.Run("a user who reaches a limit doesn't stop the others", func(t *testing.T) {
 		f := newAPIFixtureWithLimits(t, appconfig.RateLimitModeStandard)
-		busy, other := f.user(t, false), f.user(t, false)
+		busy, other := f.user(t), f.user(t)
 		for range 100 {
 			require.Equal(t, 200, f.do(t, "GET", "/tags", busy.token, "", nil))
 		}
@@ -164,7 +151,7 @@ func TestRateLimitsAPI(t *testing.T) {
 
 	t.Run("signed-in requests are counted per user, not per address", func(t *testing.T) {
 		f := newAPIFixtureWithLimits(t, appconfig.RateLimitModeStandard)
-		u := f.user(t, false)
+		u := f.user(t)
 		f.mr.FlushAll()
 		u.token = f.login(t, u.creds)
 		for _, path := range []string{"/tags", "/settings", "/collaborations", "/account/export"} {
@@ -179,7 +166,7 @@ func TestRateLimitsAPI(t *testing.T) {
 
 	t.Run("20 people can sign in at the same time of day", func(t *testing.T) {
 		f := newAPIFixtureWithLimits(t, appconfig.RateLimitModeStandard)
-		u := f.user(t, false)
+		u := f.user(t)
 		for range 20 {
 			f.login(t, u.creds)
 		}
@@ -187,7 +174,7 @@ func TestRateLimitsAPI(t *testing.T) {
 
 	t.Run("10 failed logins stop the address", func(t *testing.T) {
 		f := newAPIFixtureWithLimits(t, appconfig.RateLimitModeStandard)
-		u := f.user(t, false)
+		u := f.user(t)
 		for range 10 {
 			require.Equal(t, 401, f.do(t, "POST", "/auth/login", "", wrong, nil))
 		}
@@ -197,7 +184,7 @@ func TestRateLimitsAPI(t *testing.T) {
 
 	t.Run("successful logins have a limit too", func(t *testing.T) {
 		f := newAPIFixtureWithLimits(t, appconfig.RateLimitModeStandard)
-		u := f.user(t, false) // signs in once
+		u := f.user(t) // signs in once
 		for range 59 {
 			f.login(t, u.creds)
 		}
@@ -224,7 +211,7 @@ func TestRateLimitsAPI(t *testing.T) {
 
 func TestProfileAPI(t *testing.T) {
 	f := newAPIFixture(t)
-	u := f.user(t, false)
+	u := f.user(t)
 
 	var p struct {
 		ID          string  `json:"id"`
@@ -244,117 +231,37 @@ func TestProfileAPI(t *testing.T) {
 	require.Equal(t, 401, f.do(t, "GET", "/profile", "", "", nil))
 }
 
-func TestNotificationsAPI(t *testing.T) {
+// These had no caller in the app and were removed (#861).
+func TestRemovedEndpointsAPI(t *testing.T) {
 	f := newAPIFixture(t)
-	alice := f.user(t, false)
-	bob := f.user(t, false)
-
-	first := f.notification(t, alice.id, "first")
-	second := f.notification(t, alice.id, "second")
-	bobs := f.notification(t, bob.id, "bob's")
-
-	type list struct {
-		Notifications []struct {
-			ID       string         `json:"id"`
-			Title    string         `json:"title"`
-			IsRead   bool           `json:"is_read"`
-			Metadata map[string]any `json:"metadata"`
-		} `json:"notifications"`
-		UnreadCount int `json:"unread_count"`
+	u := f.user(t)
+	id := uuid.NewString()
+	for _, route := range [][2]string{
+		{"GET", "/notifications"},
+		{"GET", "/notifications/unread-count"},
+		{"POST", "/notifications/read-all"},
+		{"POST", "/notifications/" + id},
+		{"POST", "/notifications/" + id + "/read"},
+		{"DELETE", "/notifications/" + id},
+		{"GET", "/share-links"},
+		{"PUT", "/share-links/" + id},
+	} {
+		require.Equal(t, 404, f.do(t, route[0], route[1], u.token, "", nil), route)
 	}
-	titles := func(l list) []string {
-		var out []string
-		for _, n := range l.Notifications {
-			out = append(out, n.Title)
-		}
-		return out
-	}
-	unread := func() int {
-		var c struct {
-			UnreadCount int `json:"unread_count"`
-		}
-		require.Equal(t, 200, f.do(t, "GET", "/notifications/unread-count", alice.token, "", &c))
-		return c.UnreadCount
-	}
+	// Their neighbour is still there
+	require.Equal(t, 404, f.do(t, "POST", "/share-links/"+id+"/revoke", u.token, "", nil))
+	require.Equal(t, 400, f.do(t, "POST", "/share-links/not-a-uuid/revoke", u.token, "", nil))
 
-	var l list
-	require.Equal(t, 200, f.do(t, "GET", "/notifications", alice.token, "", &l))
-	require.ElementsMatch(t, []string{"first", "second"}, titles(l), "only the caller's notifications")
-	require.Equal(t, 2, l.UnreadCount)
-	require.Equal(t, map[string]any{"k": "v"}, l.Notifications[0].Metadata)
-	require.Equal(t, 2, unread())
-
-	t.Run("read one", func(t *testing.T) {
-		require.Equal(t, 200, f.do(t, "POST", "/notifications/"+first.String()+"/read", alice.token, "", nil))
-		require.Equal(t, 1, unread())
-		var l list
-		require.Equal(t, 200, f.do(t, "GET", "/notifications?unread_only=true", alice.token, "", &l))
-		require.Equal(t, []string{"second"}, titles(l))
-	})
-
-	t.Run("another user's notification is not found", func(t *testing.T) {
-		require.Equal(t, 404, f.do(t, "POST", "/notifications/"+bobs.String()+"/read", alice.token, "", nil))
-		require.Equal(t, 404, f.do(t, "DELETE", "/notifications/"+bobs.String(), alice.token, "", nil))
-		var read bool
-		require.NoError(t, f.pool.QueryRow(context.Background(),
-			`SELECT is_read FROM notifications WHERE id = $1`, bobs).Scan(&read))
-		require.False(t, read)
-	})
-
-	t.Run("a malformed ID is not found", func(t *testing.T) {
-		require.Equal(t, 404, f.do(t, "POST", "/notifications/not-a-uuid/read", alice.token, "", nil))
-		require.Equal(t, 404, f.do(t, "DELETE", "/notifications/not-a-uuid", alice.token, "", nil))
-	})
-
-	t.Run("read-all reaches its own route", func(t *testing.T) {
-		// Registered before /notifications/:user_id, which is admin-only
-		require.Equal(t, 200, f.do(t, "POST", "/notifications/read-all", alice.token, "", nil))
-		require.Equal(t, 0, unread())
-	})
-
-	t.Run("delete", func(t *testing.T) {
-		require.Equal(t, 200, f.do(t, "DELETE", "/notifications/"+second.String(), alice.token, "", nil))
-		require.Equal(t, 404, f.do(t, "DELETE", "/notifications/"+second.String(), alice.token, "", nil))
-	})
-
-	t.Run("bad paging is clamped", func(t *testing.T) {
-		var l list
-		require.Equal(t, 200, f.do(t, "GET", "/notifications?limit=-1&offset=-5", alice.token, "", &l))
-		require.Equal(t, []string{"first"}, titles(l))
-	})
-}
-
-func TestCreateNotificationAPIIsAdminOnly(t *testing.T) {
-	f := newAPIFixture(t)
-	user := f.user(t, false)
-	admin := f.user(t, true)
-	body := `{"type":"system","title":"hello","message":"from the admin"}`
-	path := "/notifications/" + user.id.String()
-
-	require.Equal(t, 403, f.do(t, "POST", path, user.token, body, nil))
-
-	var n struct {
-		ID     string `json:"id"`
-		UserID string `json:"user_id"`
-	}
-	require.Equal(t, 201, f.do(t, "POST", path, admin.token, body, &n))
-	require.Equal(t, user.id.String(), n.UserID)
-
-	var count int
-	require.NoError(t, f.pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM notifications WHERE user_id = $1 AND title = 'hello'`, user.id).Scan(&count))
-	require.Equal(t, 1, count, "one notification created, none for anyone else")
-
-	require.Equal(t, 400, f.do(t, "POST", path, admin.token, `{"type":"bogus","title":"x","message":"y"}`, nil))
-	require.Equal(t, 400, f.do(t, "POST", "/notifications/not-a-uuid", admin.token, body, nil))
-	require.Equal(t, 404, f.do(t, "POST", "/notifications/"+uuid.NewString(), admin.token, body, nil))
+	var table *string
+	require.NoError(t, f.pool.QueryRow(context.Background(), `SELECT to_regclass('notifications')::text`).Scan(&table))
+	require.Nil(t, table, "the notifications table is dropped")
 }
 
 func TestAuditLogsAPI(t *testing.T) {
 	f := newAPIFixture(t)
 	ctx := context.Background()
-	alice := f.user(t, false)
-	bob := f.user(t, false)
+	alice := f.user(t)
+	bob := f.user(t)
 
 	// Start from a known set: drop what register and login wrote
 	_, err := f.pool.Exec(ctx, `DELETE FROM audit_log WHERE user_id = ANY($1)`, []uuid.UUID{alice.id, bob.id})
@@ -410,7 +317,7 @@ func TestAuditLogsAPI(t *testing.T) {
 
 func TestMFAAPI(t *testing.T) {
 	f := newAPIFixture(t)
-	u := f.user(t, false)
+	u := f.user(t)
 
 	status := func() (bool, int) {
 		var s struct {
@@ -551,7 +458,7 @@ func (f apiFixture) pendingMFA(t *testing.T, creds string) string {
 func TestPasswordResetEndsSessionsAPI(t *testing.T) {
 	f := newAPIFixture(t)
 	ctx := context.Background()
-	alice, bob := f.user(t, false), f.user(t, false)
+	alice, bob := f.user(t), f.user(t)
 	backupCodes := f.enableMFA(t, alice)
 	pending := f.pendingMFA(t, alice.creds)
 	verify := func(pending string, out any) int {
@@ -588,7 +495,7 @@ func TestPasswordResetEndsSessionsAPI(t *testing.T) {
 
 func TestDeleteAccountRemovesSessionsFromRedisAPI(t *testing.T) {
 	f := newAPIFixture(t)
-	alice, bob := f.user(t, false), f.user(t, false)
+	alice, bob := f.user(t), f.user(t)
 	require.Equal(t, 200, f.do(t, "POST", "/auth/login", "", alice.creds, nil))
 	f.enableMFA(t, alice)
 	f.pendingMFA(t, alice.creds)
@@ -633,7 +540,7 @@ func TestKeyStoredDuringPasswordResetIsRefusedAPI(t *testing.T) {
 			base64.StdEncoding.EncodeToString(make([]byte, 32)), key), "public_key"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
-			u := f.user(t, false)
+			u := f.user(t)
 			isPair := tc.storedColumn == "public_key"
 			// A key pair is stored only when there is an account key
 			_, err := f.pool.Exec(ctx, `
@@ -747,7 +654,7 @@ func TestOpenWebSocketIsCheckedAgainAPI(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			u, other := f.user(t, false), f.user(t, false)
+			u, other := f.user(t), f.user(t)
 			note := newNote(t, u)
 			ended, otherEnded := open(t, u, note), open(t, other, newNote(t, other))
 			select {
@@ -773,7 +680,7 @@ func TestOpenWebSocketIsCheckedAgainAPI(t *testing.T) {
 
 	// Last: it ends every session in the fixture's Redis
 	t.Run("session expiry", func(t *testing.T) {
-		u := f.user(t, false)
+		u := f.user(t)
 		ended := open(t, u, newNote(t, u))
 		f.mr.FastForward(auth.SessionDuration + time.Second)
 		select {

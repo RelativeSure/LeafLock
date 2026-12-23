@@ -18,7 +18,7 @@ import (
 )
 
 // MigrationSchemaVersion tracks the current schema version
-const MigrationSchemaVersion = "2026.12.23.002" // users.session_epoch
+const MigrationSchemaVersion = "2026.12.23.003" // drop notifications
 
 // minServerVersionNum is PostgreSQL 18, the first release with uuidv7(),
 // which the schema uses for every row ID (#862).

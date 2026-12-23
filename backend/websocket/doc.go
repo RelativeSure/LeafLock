@@ -4,8 +4,7 @@
 // before the upgrade. HandleWebSocket then checks that the user owns the note
 // or is a collaborator on it, registers the connection with the Hub and
 // forwards "edit", "cursor" and "presence" messages to the note's other
-// connections. The hub sends "presence" itself on connect and disconnect, and
-// NotificationsHandler pushes "notification" messages through BroadcastToUser.
+// connections. The hub sends "presence" itself on connect and disconnect.
 //
 // Every RecheckInterval, each open connection checks the session and the access
 // to the note again. It closes when either has ended, and follows a changed

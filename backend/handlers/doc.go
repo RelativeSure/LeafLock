@@ -1,6 +1,6 @@
 // Package handlers holds the HTTP handlers for /api/v1, one struct per area:
 // notes and their versions, bulk note changes, folders, tags, templates, share
-// links, collaboration, account, settings, profile, notifications and audit
+// links, collaboration, account, settings, profile and audit
 // logs. routes.go mounts them.
 //
 // Note titles and content arrive and leave as base64 ciphertext made in the

@@ -138,7 +138,7 @@ Return to the repository root before using make targets again: `cd ..`.
 - [docs/ADMIN.md](docs/ADMIN.md): operational guide for provisioning, upgrades, and backups
 - [docs/admin-panel.md](docs/admin-panel.md): UI walkthrough for administrators
 - [docs/rbac.md](docs/rbac.md) and [docs/rate-limiting.md](docs/rate-limiting.md): security controls and traffic management
-- [docs/swagger.md](docs/swagger.md): OpenAPI generation and API reference pointers
+- [API spec](docs/src/content/docs/swagger/index.mdx): read and regenerate the OpenAPI spec
 - [docs/SCRIPTS.md](docs/SCRIPTS.md): utility scripts used by automation and CI tasks
 
 ## Troubleshooting

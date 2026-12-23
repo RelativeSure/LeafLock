@@ -133,21 +133,6 @@ describe('socialService', () => {
       expect(result).toEqual(shareLinks)
     })
 
-    it('retrieves all share links', async () => {
-      const allShareLinks = [
-        { token: 'token-1', noteId: 'note-1' },
-        { token: 'token-2', noteId: 'note-2' },
-      ]
-
-      const { socialService, requestSpy } = await setupSocialService()
-      requestSpy.mockResolvedValue({ share_links: allShareLinks })
-
-      const result = await socialService.getAllShareLinks()
-
-      expect(requestSpy).toHaveBeenCalledWith('/share-links')
-      expect(result).toEqual(allShareLinks)
-    })
-
     it('revokes a share link', async () => {
       const { socialService, requestSpy } = await setupSocialService()
       requestSpy.mockResolvedValue({})
@@ -176,22 +161,6 @@ describe('socialService', () => {
         '/share/tok',
         expect.objectContaining({ method: 'POST', body: JSON.stringify({ password: 'blåbær' }) })
       )
-    })
-
-    it('updates a share link', async () => {
-      const { socialService, requestSpy } = await setupSocialService()
-      requestSpy.mockResolvedValue({ message: 'Share link updated successfully' })
-
-      const result = await socialService.updateShareLink('link-1', { expires_in: '30d' })
-
-      expect(requestSpy).toHaveBeenCalledWith(
-        '/share-links/link-1',
-        expect.objectContaining({
-          method: 'PUT',
-          body: JSON.stringify({ expires_in: '30d' }),
-        })
-      )
-      expect(result).toEqual({ message: 'Share link updated successfully' })
     })
   })
 })

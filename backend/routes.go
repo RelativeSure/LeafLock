@@ -159,11 +159,9 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	auditLogHandler := handlers.NewAuditLogHandler(db)
 	profileHandler := handlers.NewProfileHandler(db)
 
-	// Create WebSocket hub early so it can be passed to handlers
+	// WebSocket hub, used by /ws below
 	hub := websocketpkg.NewHub()
 	go hub.Run()
-
-	notificationsHandler := handlers.NewNotificationsHandler(db, hub)
 
 	// API group
 	api := app.Group("/api/v1")
@@ -255,9 +253,7 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 	// Share link routes (protected)
 	protected.Post("/notes/:id/share-links", rateLimits.ShareLinkCreateLimiter, shareLinksHandler.CreateShareLink)
 	protected.Get("/notes/:id/share-links", rateLimits.StandardCRUDLimiter, shareLinksHandler.GetNoteShareLinks)
-	protected.Get("/share-links", rateLimits.StandardCRUDLimiter, shareLinksHandler.GetAllUserShareLinks)
 	protected.Post("/share-links/:id/revoke", rateLimits.StandardCRUDLimiter, shareLinksHandler.RevokeShareLink)
-	protected.Put("/share-links/:id", rateLimits.StandardCRUDLimiter, shareLinksHandler.UpdateShareLink)
 
 	// Public share link route (no authentication required)
 	shareLinkAccess := middleware.ShareLinkMiddleware(db, handlerCrypto, rdb)
@@ -271,16 +267,6 @@ func setupRoutes(app *fiber.App, db *pgxpool.Pool, rdb *redis.Client, config *ap
 
 	// Profile routes
 	protected.Get("/profile", rateLimits.LightweightLimiter, profileHandler.GetProfile)
-
-	// Notification routes
-	protected.Get("/notifications", rateLimits.LightweightLimiter, notificationsHandler.GetNotifications)
-	protected.Get("/notifications/unread-count", rateLimits.LightweightLimiter, notificationsHandler.GetUnreadCount)
-	protected.Post("/notifications/read-all", rateLimits.StandardCRUDLimiter, notificationsHandler.MarkAllAsRead)
-	protected.Post("/notifications/:id/read", rateLimits.StandardCRUDLimiter, notificationsHandler.MarkAsRead)
-	// Sending arbitrary notifications to another user is an admin operation;
-	// share/collaboration notifications are created server-side.
-	protected.Post("/notifications/:user_id", rateLimits.StandardCRUDLimiter, authHandler.RequireAdminMiddleware, notificationsHandler.CreateNotification)
-	protected.Delete("/notifications/:id", rateLimits.StandardCRUDLimiter, notificationsHandler.DeleteNotification)
 
 	// Account management routes
 	protected.Delete("/account", rateLimits.ImportExportLimiter, accountHandler.DeleteAccount)

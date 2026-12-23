@@ -53,9 +53,7 @@ func newShareLinksTest(t *testing.T) *shareLinksTest {
 	})
 	s.app.Post("/notes/:id/share-links", links.CreateShareLink)
 	s.app.Get("/notes/:id/share-links", links.GetNoteShareLinks)
-	s.app.Get("/share-links", links.GetAllUserShareLinks)
 	s.app.Post("/share-links/:id/revoke", links.RevokeShareLink)
-	s.app.Put("/share-links/:id", links.UpdateShareLink)
 	s.app.Get("/notes/:id", notes.GetNote)
 	s.app.Put("/notes/:id", notes.UpdateNote)
 	return s
@@ -197,34 +195,23 @@ func TestListShareLinks(t *testing.T) {
 	s := newShareLinksTest(t)
 	id, token := s.create(fiber.Map{"expires_in": "24h", "max_uses": 5})
 
-	for _, path := range []string{s.notePath() + "/share-links", "/share-links"} {
-		status, body := s.call("GET", path, nil)
-		require.Equal(t, 200, status)
-		links := body["share_links"].([]any)
-		require.Len(t, links, 1, path)
-		link := links[0].(map[string]any)
-		require.Equal(t, id, link["id"])
-		require.Equal(t, float64(5), link["max_uses"])
-		raw, _ := json.Marshal(body)
-		require.False(t, strings.Contains(string(raw), token), "the server doesn't have the token")
-		if path == "/share-links" {
-			// What the browser needs to show the note's title
-			require.Equal(t, b64([]byte("t")), link["title_encrypted"])
-			require.Equal(t, b64(testEncryptedKey), link["note_key_encrypted"])
-			require.Equal(t, float64(1), link["note_key_epoch"])
-		} else {
-			require.Equal(t, b64(make([]byte, ownerLinkSize)), link["owner_link_encrypted"])
-			require.Equal(t, b64(testProof), link["access_proof"])
-		}
-	}
+	status, body := s.call("GET", s.notePath()+"/share-links", nil)
+	require.Equal(t, 200, status)
+	links := body["share_links"].([]any)
+	require.Len(t, links, 1)
+	link := links[0].(map[string]any)
+	require.Equal(t, id, link["id"])
+	require.Equal(t, float64(5), link["max_uses"])
+	require.Equal(t, b64(make([]byte, ownerLinkSize)), link["owner_link_encrypted"])
+	require.Equal(t, b64(testProof), link["access_proof"])
+	raw, _ := json.Marshal(body)
+	require.False(t, strings.Contains(string(raw), token), "the server doesn't have the token")
 
-	status, _ := s.call("GET", "/notes/invalid/share-links", nil)
+	status, _ = s.call("GET", "/notes/invalid/share-links", nil)
 	require.Equal(t, 400, status)
 	_, _, s.userID = versionsTestNote(t)
 	status, _ = s.call("GET", s.notePath()+"/share-links", nil)
 	require.Equal(t, 404, status)
-	_, body := s.call("GET", "/share-links", nil)
-	require.Empty(t, body["share_links"])
 }
 
 func TestRevokeShareLinkGivesTheNoteANewKey(t *testing.T) {
@@ -320,24 +307,6 @@ func TestRevokeShareLinkWithoutANewKey(t *testing.T) {
 	require.Equal(t, 403, status)
 	_, note := s.call("GET", s.notePath(), nil)
 	require.Equal(t, float64(1), note["key_epoch"])
-
-	status, _ = s.call("PUT", "/share-links/"+id, fiber.Map{"expires_in": "1h"})
-	require.Equal(t, 404, status, "a revoked link can't be extended")
-}
-
-func TestUpdateShareLinkExpiry(t *testing.T) {
-	s := newShareLinksTest(t)
-	id, token := s.create(fiber.Map{"expires_in": "1h"})
-	_, err := s.pool.Exec(context.Background(),
-		`UPDATE share_links SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, id)
-	require.NoError(t, err)
-
-	status, _ := s.call("PUT", "/share-links/"+id, fiber.Map{"expires_in": "2y"})
-	require.Equal(t, 400, status)
-	status, _ = s.call("PUT", "/share-links/"+id, fiber.Map{"expires_in": "7d"})
-	require.Equal(t, 200, status)
-	status, _ = s.call("GET", "/share/"+token, nil)
-	require.Equal(t, 200, status)
 }
 
 func TestParseDuration(t *testing.T) {
